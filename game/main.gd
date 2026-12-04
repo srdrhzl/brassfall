@@ -150,7 +150,7 @@ func _button(title: String, callback: Callable, disabled := false) -> void:
 		button.grab_focus.call_deferred()
 
 func _home() -> void:
-	_page("home", "KIYI TAHLİYESİ", "Brassfall")
+	_page("home", "KIYI TAHLİYESİ  /  v%s" % ProjectSettings.get_setting("application/config/version"), "Brassfall")
 	_button("Hikâye  ·  %d / 20 bölüm açık" % (unlocked+1), _chapter_list)
 	_button("Survival  ·  Sınırsız dalga", _brief.bind("survival", 0))
 	_button("Skor tablosu  ·  Bu cihaz", _scores)

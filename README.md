@@ -16,6 +16,12 @@ Godot 4.7.2 ve GDScript ile geliştirilen, yukarıdan kameralı tek oyunculu hay
 
 Açılış sahnesi için özel hazırlanmış sabit açılı çevre görseli, gerçek zamanlı oynanış ve efektlerle birleştirilir. Hikâyedeki her konum ayrı bir çevre görseli kullanır. Yedek çevreler prosedürel 3D olarak oluşturulur. Grafikler ve bölüm dengesi geliştirme aşamasındadır.
 
+## Hareket ve atış · v0.2.0
+
+Kahraman, yürüyenler ve özel harekâtçı sekiz yöne döner. Yürüyüş pozu kat edilen mesafeye göre ilerler. Atışlar namludan çıkar ve uçuş sırasında düşmanla temas ettiklerinde hasar verir.
+
+Hasar mesafesi için bir kare bir oyun birimidir. İlk iki karede tam isabet sıradan bir yürüyeni tek atışta düşürür. İki ile beş kare arasında hasar kademeli azalır. Beş kare ve ötesinde tam isabet yaklaşık üçte iki can götürür. Pompalıda toplam hasar saçmalar arasında bölünür. Zırhlı özel harekâtçı daha dayanıklıdır.
+
 ## Windows paketi
 
 Godot 4.7.2 dışa aktarma şablonları kurulu bir bilgisayarda proje kökünde aşağıdaki komutu çalıştırmadan önce `exports` klasörünü oluşturun.
