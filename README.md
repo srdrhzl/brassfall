@@ -16,9 +16,11 @@ Godot 4.7.2 ve GDScript ile geliştirilen, yukarıdan kameralı tek oyunculu hay
 
 Açılış sahnesi için özel hazırlanmış sabit açılı çevre görseli, gerçek zamanlı oynanış ve efektlerle birleştirilir. Hikâyedeki her konum ayrı bir çevre görseli kullanır. Yedek çevreler prosedürel 3D olarak oluşturulur. Grafikler ve bölüm dengesi geliştirme aşamasındadır.
 
-## Hareket ve atış · v0.2.0
+## Hareket ve atış · v0.3.0
 
-Kahraman, yürüyenler ve özel harekâtçı sekiz yöne döner. Yürüyüş pozu kat edilen mesafeye göre ilerler. Atışlar namludan çıkar ve uçuş sırasında düşmanla temas ettiklerinde hasar verir.
+Kahraman, yürüyenler ve özel harekâtçı sekiz yöne döner. Her yönde sekiz yürüyüş pozu ve ayrı bir bekleme pozu kullanılır. Kat edilen mesafe, ayak basışı ve adım sesleri birlikte ilerler. Geri yürürken döngü tersine işler.
+
+Mermi izi ve isabet testi görünen namlu ucundan aynı doğru boyunca ilerler. Ölümlerde dizler bükülür, kalça ve omuzlar zemine iner. Bazı öldürücü isabetlerde önkol veya alt bacak ayrılarak bağımsız yere düşer. Sahnede en fazla 16 ceset görünür.
 
 Hasar mesafesi için bir kare bir oyun birimidir. İlk iki karede tam isabet sıradan bir yürüyeni tek atışta düşürür. İki ile beş kare arasında hasar kademeli azalır. Beş kare ve ötesinde tam isabet yaklaşık üçte iki can götürür. Pompalıda toplam hasar saçmalar arasında bölünür. Zırhlı özel harekâtçı daha dayanıklıdır.
 
@@ -31,3 +33,15 @@ godot --headless --export-release "Windows Desktop" exports/Brassfall.exe
 ```
 
 Önceki [tarayıcı prototipi](prototype/index.html) indirildikten sonra tarayıcıda açılabilir. Önceki 2D ağ denemesi `arena.tscn` içinde bulunur.
+
+## Görsel inceleme
+
+| Alan | Gözlem |
+|---|---|
+| Bölüm çevreleri | Yirmi konum ayrı sabit resim kullanıyor. Örneğin Sis İstasyonu'ndaki merdiven arka plana çizilmiş. Basamak yüksekliği ve önünden geçen bir karakteri örtecek derinlik bilgisi eksik. |
+| Işık ve atmosfer | Karakter ışığı çizimlere işlenmiş. Bölümler aynı güneş düzenini kullanıyor. Gece Vardiyası gün ışığında görünüyor. |
+| Karakterler | Temas, yürüyüş ve ölüm hareketleri oyun içinde hesaplanıyor. Sekiz yönlü çizimler arasında dönüş ve birbirine benzeyen sürü üyeleri hâlâ görülebiliyor. |
+| Sunum ve yedek sahne | Brifing ve skor ekranları düz arka plan kullanıyor. Bölüm görseli yüklenemezse prosedürel 3D sahne ve basit karakter modelleri devreye giriyor. |
+| Prototipler | Eski HTML ve ağ arenası ayrı giriş noktaları. Windows paketinin başlangıç sahnesi game/main.tscn. |
+
+Referans görsele yaklaşmak için sıradaki öncelik, ilk bölümde araç ve kayalara derinlik, örtüşme ve çarpışma eklemek. İlk sahnede oyuncunun aracın arkasından geçişi ve aracın atışı kesmesi doğrulandıktan sonra bu yöntem diğer bölümlere uygulanabilir.

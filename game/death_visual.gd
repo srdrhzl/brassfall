@@ -1,0 +1,308 @@
+extends Node3D
+
+const WALKER_ART := preload("res://game/art/death/walker.png")
+const OFFICER_ART := preload("res://game/art/death/officer.png")
+const CELL := Vector2(192, 204)
+const ANCHOR_SPAN := 120.0
+# Atlas anchors lie at y=36 and y=156. Frontal segments precede rear segments.
+const WIDTHS := [0.76, 0.37, 0.30, 0.25, 0.30, 0.25, 0.35, 0.33, 0.35, 0.33]
+const PART_JOINTS := [
+	Vector2i(0, 1), Vector2i(2, 3),
+	Vector2i(4, 5), Vector2i(5, 6), Vector2i(7, 8), Vector2i(8, 9),
+	Vector2i(10, 11), Vector2i(11, 12), Vector2i(13, 14), Vector2i(14, 15),
+]
+const POSE_TIMES := [0.0, 0.22, 0.47, 0.68, 0.86]
+const REPLACE_TIME := 0.07
+const DETACH_TIME := 0.13
+const SHADOW_CODE := """
+shader_type spatial;
+render_mode unshaded, shadows_disabled, depth_draw_never, cull_disabled;
+
+uniform float opacity = 1.0;
+
+void fragment() {
+	float radius = length(UV * 2.0 - 1.0);
+	ALBEDO = vec3(0.052, 0.037, 0.030);
+	ALPHA = opacity * 0.48 * (1.0 - smoothstep(0.30, 1.0, radius));
+}
+"""
+
+var landed := false
+var loose_limb: Sprite3D
+
+static var _shadow_shader: Shader
+static var _shadow_plane: PlaneMesh
+
+var _actor: Node3D
+var _rig: Node3D
+var _camera: Camera3D
+var _origin: Vector3
+var _fall_axis: Vector3
+var _side_axis: Vector3
+var _impact: Vector3
+var _poses: Array[PackedVector3Array] = []
+var _parts: Array[Sprite3D] = []
+var _shadow: MeshInstance3D
+var _shadow_material: ShaderMaterial
+var _limb_shadow: MeshInstance3D
+var _scale := 1.0
+var _elapsed := 0.0
+var _lifetime := 0.0
+var _mirror := 1.0
+var _rear_at_rest := false
+var _view_offset := 0
+var _severed := -1
+var _loose_center: Vector3
+var _loose_velocity: Vector3
+var _loose_axis: Vector3
+var _loose_span := 0.0
+var _loose_spin := 0.0
+var _loose_landed := false
+
+
+static func spawn(parent: Node3D, actor: Node3D, camera: Camera3D, officer: bool, direction: Vector3, hit_point: Vector3, force: float, random: RandomNumberGenerator) -> Node3D:
+	var death := new()
+	death.name = "Death Visual"
+	death._actor = actor
+	death._camera = camera
+	death._origin = actor.global_position
+	death._impact = Vector3(direction.x, 0.0, direction.z).normalized()
+	var forward := -actor.global_basis.z
+	forward.y = 0.0
+	forward = forward.normalized()
+	if death._impact.is_zero_approx():
+		death._impact = -forward
+	var side := Vector3.UP.cross(death._impact)
+	var hit_side := (hit_point - death._origin).dot(side) if hit_point.is_finite() else 0.0
+	death._mirror = signf(hit_side) if absf(hit_side) > 0.12 else (-1.0 if random.randf() < 0.5 else 1.0)
+	death._fall_axis = (death._impact + side * death._mirror * random.randf_range(0.23, 0.65)).normalized()
+	death._side_axis = Vector3.UP.cross(death._fall_axis)
+	death._rear_at_rest = forward.dot(death._fall_axis) > 0.12
+	death._view_offset = 10 if death._rear_at_rest else 0
+	death._scale = 1.12 if officer else 1.0
+	death._lifetime = random.randf_range(7.0, 8.6)
+	death._choose_separation(hit_point, hit_side, force, random)
+	death._loose_spin = death._mirror * random.randf_range(4.0, 6.5)
+	death._make_poses()
+	parent.add_child(death, true)
+	death._rig = Node3D.new()
+	death._rig.name = "Collapse Rig"
+	death._rig.visible = false
+	death.add_child(death._rig)
+	actor.reparent(death)
+	death._make_parts(OFFICER_ART if officer else WALKER_ART)
+	death._shadow = death._make_shadow()
+	return death
+
+
+func _choose_separation(hit_point: Vector3, hit_side: float, force: float, random: RandomNumberGenerator) -> void:
+	if not hit_point.is_finite():
+		return
+	var off_center := smoothstep(0.08, 0.37, absf(hit_side))
+	var chance := force * lerpf(0.12, 0.58, off_center)
+	if random.randf() >= chance:
+		return
+	var height := hit_point.y - _origin.y
+	var leg_chance := 0.85 if height < 1.08 * _scale else (0.22 if force > 0.65 else 0.0)
+	var leg := random.randf() < leg_chance
+	var positive_side := hit_side * _mirror > 0.0 if absf(hit_side) > 0.065 else random.randf() < 0.5
+	_severed = (7 if positive_side else 9) if leg else (3 if positive_side else 5)
+
+
+func _make_poses() -> void:
+	# Shoulder and hip are shared by the trunk and limbs. The two boot
+	# contacts persist through the buckle before the limbs slide or fold.
+	var size := 1.05 if _rear_at_rest else 0.96
+	var reach := 0.10 if _rear_at_rest else -0.54
+	_poses.append(_pose(
+		Vector3(0, 1.08, 0), Vector3(0, 1.82, -0.11), Vector3(0, 2.23, -0.16),
+		Vector3(0.43, 1.59, reach * 0.45), Vector3(0.47, 1.40, reach),
+		Vector3(-0.36, 1.59, reach * 0.32), Vector3(-0.41, 1.35, reach * 0.83),
+		Vector3(0.23, 0.62, 0.06), Vector3(0.24, 0.14, -0.16),
+		Vector3(-0.25, 0.58, 0.15), Vector3(-0.24, 0.14, 0.20)))
+	_poses.append(_pose(
+		Vector3(0.03, 0.73, 0.12), Vector3(0.08, 1.44, 0.31), Vector3(0.11, 1.80, 0.46),
+		Vector3(0.60, 1.08, 0.24), Vector3(0.72, 0.81, 0.29),
+		Vector3(-0.59, 1.19, 0.20), Vector3(-0.74, 1.02, 0.37),
+		Vector3(0.29, 0.27, -0.33 * size), Vector3(0.24, 0.13, -0.16),
+		Vector3(-0.29, 0.35, -0.16 * size), Vector3(-0.24, 0.13, 0.20)))
+	_poses.append(_pose(
+		Vector3(0.11, 0.32, 0.36), Vector3(0.20, 0.68, 0.98 * size), Vector3(0.30, 0.90, 1.32 * size),
+		Vector3(0.60, 0.26, 0.89), Vector3(0.78, 0.12, 1.15),
+		Vector3(-0.49, 0.30, 0.94), Vector3(-0.67, 0.15, 1.18),
+		Vector3(0.30, 0.15, -0.24), Vector3(0.45, 0.12, -0.71),
+		Vector3(-0.33, 0.31, -0.06), Vector3(-0.27, 0.12, -0.52)))
+	_poses.append(_pose(
+		Vector3(0.13, 0.18, 0.39), Vector3(0.26, 0.19, 1.06 * size), Vector3(0.37, 0.21, 1.47 * size),
+		Vector3(0.63, 0.12, 0.73), Vector3(0.85, 0.11, 0.96),
+		Vector3(-0.39, 0.12, 1.02), Vector3(-0.57, 0.10, 1.31),
+		Vector3(0.36, 0.12, -0.20), Vector3(0.53, 0.12, -0.68),
+		Vector3(-0.39, 0.14, -0.05), Vector3(-0.45, 0.11, -0.48)))
+	_poses.append(_pose(
+		Vector3(0.14, 0.17, 0.40), Vector3(0.26, 0.18, 1.07 * size), Vector3(0.39, 0.15, 1.47 * size),
+		Vector3(0.67, 0.11, 0.71), Vector3(0.87, 0.10, 0.97),
+		Vector3(-0.42, 0.11, 1.02), Vector3(-0.62, 0.09, 1.26),
+		Vector3(0.37, 0.11, -0.21), Vector3(0.55, 0.11, -0.67),
+		Vector3(-0.39, 0.13, -0.08), Vector3(-0.48, 0.10, -0.50)))
+
+
+func _pose(hip: Vector3, chest: Vector3, crown: Vector3,
+		elbow_a: Vector3, palm_a: Vector3, elbow_b: Vector3, palm_b: Vector3,
+		knee_a: Vector3, foot_a: Vector3, knee_b: Vector3, foot_b: Vector3) -> PackedVector3Array:
+	var spine := (chest - hip).normalized()
+	var neck := chest.lerp(crown, 0.18)
+	var shoulder := chest - spine * 0.10
+	var shoulder_side := Vector3(0.27, 0.0, -spine.x * 0.12)
+	var hips_side := Vector3(0.16, 0, 0.0)
+	return PackedVector3Array([
+		chest, hip, crown, neck,
+		shoulder + shoulder_side, elbow_a, palm_a,
+		shoulder - shoulder_side, elbow_b, palm_b,
+		hip + hips_side, knee_a, foot_a, hip - hips_side, knee_b, foot_b,
+	])
+
+
+func _make_parts(atlas: Texture2D) -> void:
+	for index in PART_JOINTS.size():
+		var part := Sprite3D.new()
+		part.name = "Body Part %d" % index
+		part.texture = atlas
+		part.region_enabled = true
+		var cell := index + _view_offset
+		part.region_rect = Rect2(Vector2(cell % 5, floori(cell / 5.0)) * CELL, CELL)
+		part.pixel_size = 1.0 / ANCHOR_SPAN
+		part.offset.y = -6.0
+		part.alpha_cut = SpriteBase3D.ALPHA_CUT_OPAQUE_PREPASS
+		part.double_sided = false
+		part.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_rig.add_child(part)
+		_parts.append(part)
+
+
+func _make_shadow() -> MeshInstance3D:
+	if _shadow_shader == null:
+		_shadow_shader = Shader.new()
+		_shadow_shader.code = SHADOW_CODE
+		_shadow_plane = PlaneMesh.new()
+		_shadow_plane.size = Vector2.ONE
+	if _shadow_material == null:
+		_shadow_material = ShaderMaterial.new()
+		_shadow_material.shader = _shadow_shader
+	var shadow := MeshInstance3D.new()
+	shadow.name = "Ground Contact"
+	shadow.mesh = _shadow_plane
+	shadow.material_override = _shadow_material
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_rig.add_child(shadow)
+	return shadow
+
+
+func _process(delta: float) -> void:
+	_elapsed += delta
+	if _elapsed < REPLACE_TIME:
+		return
+	if not _rig.visible:
+		_actor.hide()
+		_actor.queue_free()
+		_rig.visible = true
+	if _elapsed >= _lifetime:
+		queue_free()
+		return
+	if landed and (_severed < 0 or (_loose_landed and _loose_velocity.length_squared() < 0.002)) and _elapsed < _lifetime - 0.70:
+		return
+	landed = _elapsed >= POSE_TIMES[-1]
+	var opacity := 1.0 - smoothstep(_lifetime - 0.70, _lifetime, _elapsed)
+	var stage := 0
+	while stage < POSE_TIMES.size() - 2 and _elapsed >= POSE_TIMES[stage + 1]:
+		stage += 1
+	var progress := inverse_lerp(POSE_TIMES[stage], POSE_TIMES[stage + 1], _elapsed)
+	progress = smoothstep(0.0, 1.0, progress)
+	var loss := _severed >= 0 and _elapsed >= DETACH_TIME
+	for index in _parts.size():
+		var joints: Vector2i = PART_JOINTS[index]
+		var start := _joint(joints.x, stage, progress)
+		var finish := _joint(joints.y, stage, progress)
+		var part := _parts[index]
+		if loss and index == _severed:
+			if not is_instance_valid(loose_limb):
+				_separate(part, start, finish)
+			_advance_limb(delta, opacity)
+		else:
+			_place_part(part, start, finish, WIDTHS[index] * _scale, opacity, _layer(index))
+	_update_shadow(stage, progress, opacity)
+
+
+func _joint(index: int, stage: int, progress: float) -> Vector3:
+	var local: Vector3 = _poses[stage][index].lerp(_poses[stage + 1][index], progress)
+	return _origin + (_fall_axis * local.z + _side_axis * local.x * _mirror + Vector3.UP * local.y) * _scale
+
+
+func _layer(index: int) -> float:
+	# At intersecting joints, keep sleeves above the torso only on the near side.
+	if index == 1:
+		return 0.018
+	if index < 2:
+		return 0.0
+	var near_side := _side_axis.dot(_camera.global_basis.z) * _mirror > 0.0
+	var first_side := index in [2, 3, 6, 7]
+	var is_near := first_side == near_side
+	var distal := (index % 2) == 1
+	return (0.034 if is_near else -0.034) + (0.006 if distal else 0.0)
+
+
+func _place_part(part: Sprite3D, start: Vector3, finish: Vector3, width: float, opacity: float, layer: float) -> void:
+	var normal := _camera.global_basis.z
+	var axis := start - finish
+	var projected := axis.slide(normal)
+	var span := maxf(projected.length(), axis.length() * 0.21)
+	var up := projected.normalized() if not projected.is_zero_approx() else _camera.global_basis.y
+	var across := up.cross(normal)
+	var part_basis := Basis(across * (width * ANCHOR_SPAN / 124.0), up * span, normal)
+	part.global_transform = Transform3D(part_basis, (start + finish) * 0.5 + normal * layer)
+	part.modulate = Color(0.96, 0.92, 0.89, opacity)
+
+
+func _separate(part: Sprite3D, start: Vector3, finish: Vector3) -> void:
+	loose_limb = part
+	part.name = "Detached Leg" if _severed >= 7 else "Detached Arm"
+	_loose_center = (start + finish) * 0.5
+	_loose_axis = (start - finish).normalized()
+	_loose_span = start.distance_to(finish)
+	var throw_side := 1.0 if _severed in [3, 7] else -1.0
+	_loose_velocity = _impact * 1.05 + _side_axis * _mirror * throw_side * 3.25 + Vector3.UP * 1.55
+	_limb_shadow = _make_shadow()
+
+
+func _advance_limb(delta: float, opacity: float) -> void:
+	if not _loose_landed:
+		_loose_velocity.y -= delta * 10.4
+		_loose_center += _loose_velocity * delta
+		_loose_axis = _loose_axis.rotated(_fall_axis, _loose_spin * delta)
+		var floor_height := _origin.y + 0.11 + absf(_loose_axis.y) * _loose_span * 0.5
+		if _loose_center.y <= floor_height:
+			_loose_landed = true
+			_loose_center.y = floor_height
+	else:
+		var flat := _loose_axis.slide(Vector3.UP).normalized()
+		if flat.is_zero_approx():
+			flat = _side_axis
+		_loose_axis = _loose_axis.slerp(flat, minf(1.0, delta * 15.0))
+		_loose_center.y = _origin.y + 0.11 + absf(_loose_axis.y) * _loose_span * 0.5
+		_loose_velocity.y = 0.0
+		_loose_center += _loose_velocity * delta
+		_loose_velocity *= exp(-delta * 13.0)
+	var extent := _loose_axis * _loose_span * 0.5
+	_place_part(loose_limb, _loose_center + extent, _loose_center - extent, WIDTHS[_severed] * _scale, opacity, 0.04)
+	_limb_shadow.global_position = Vector3(_loose_center.x, _origin.y + 0.023, _loose_center.z)
+	_limb_shadow.rotation.y = atan2(_loose_axis.x, _loose_axis.z)
+	_limb_shadow.scale = Vector3(WIDTHS[_severed] * 1.55, 1.0, _loose_span * 1.60) * _scale
+
+
+func _update_shadow(stage: int, progress: float, opacity: float) -> void:
+	var contact := _joint(1, stage, progress).lerp(_joint(0, stage, progress), 0.23)
+	var extension := smoothstep(0.13, 0.70, _elapsed)
+	_shadow.global_position = Vector3(contact.x, _origin.y + 0.019, contact.z)
+	_shadow.rotation.y = atan2(_fall_axis.x, _fall_axis.z)
+	_shadow.scale = Vector3(lerpf(1.10, 1.43, extension), 1.0, lerpf(0.91, 2.92, extension)) * _scale
+	_shadow_material.set_shader_parameter("opacity", opacity)

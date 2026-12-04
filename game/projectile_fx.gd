@@ -12,7 +12,7 @@ class Tracer extends Node3D:
 
 	func draw_segment(tail: Vector3, head: Vector3) -> void:
 		var length := tail.distance_to(head)
-		position = head
+		global_position = head
 		glow.visible = length > 0.01
 		core.visible = glow.visible
 		if length <= 0.01:
@@ -81,15 +81,18 @@ func add_tracer(at: Vector3, rifle: bool) -> Tracer:
 
 
 func blood_spray(point: Vector3, direction: Vector3, count: int) -> void:
+	var spread_axis := direction.slide(Vector3.UP).normalized()
+	if spread_axis.is_zero_approx():
+		spread_axis = Vector3.FORWARD
 	for index in count:
 		if droplets.size() >= MAX_DROPLETS:
 			break
 		var drop := Droplet.new()
 		drop.mesh = _mesh(self, bead, blood[index % blood.size()])
-		drop.mesh.position = point
+		drop.mesh.global_position = point
 		var size := random.randf_range(0.069, 0.142)
 		drop.mesh.scale = Vector3(size, size * 0.80, size * 1.50)
-		var outward := direction.rotated(Vector3.UP, random.randf_range(-1.32, 1.32))
+		var outward := spread_axis.rotated(Vector3.UP, random.randf_range(-1.32, 1.32))
 		if index % 3 == 0:
 			outward *= -0.46
 		drop.velocity = outward * random.randf_range(1.45, 4.5)
@@ -123,11 +126,11 @@ func advance(delta: float) -> void:
 	for i in range(droplets.size() - 1, -1, -1):
 		var drop := droplets[i]
 		drop.time -= delta
-		drop.mesh.position += drop.velocity * delta
+		drop.mesh.global_position += drop.velocity * delta
 		drop.velocity += Vector3.DOWN * 15.0 * delta
-		if drop.mesh.position.y <= 0.035 and drop.leaves_stain:
-			_add_stain(drop.mesh.position)
-		if drop.time <= 0.0 or drop.mesh.position.y <= 0.035:
+		if drop.mesh.global_position.y <= 0.035 and drop.leaves_stain:
+			_add_stain(drop.mesh.global_position)
+		if drop.time <= 0.0 or drop.mesh.global_position.y <= 0.035:
 			drop.mesh.queue_free()
 			droplets.remove_at(i)
 		elif drop.time < 0.13:
@@ -146,7 +149,7 @@ func _add_stain(at: Vector3) -> void:
 	if stains.size() >= MAX_STAINS:
 		stains.pop_front().queue_free()
 	var stain := _mesh(self, stain_mesh, dried_blood)
-	stain.position = Vector3(at.x, 0.013, at.z)
+	stain.global_position = Vector3(at.x, 0.013, at.z)
 	stain.scale = Vector3(random.randf_range(0.12, 0.29), 1.0, random.randf_range(0.09, 0.20))
 	stain.rotation.y = random.randf_range(0.0, TAU)
 	stains.append(stain)

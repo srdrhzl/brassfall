@@ -1,8 +1,13 @@
 extends Node3D
 
+signal foot_planted(world_position: Vector3)
+
 const HEIGHTS := {"hero": 2.45, "walker": 2.14, "officer": 2.40}
 const GAIT_LENGTHS := {"hero": 1.72, "walker": 1.14, "officer": 1.34}
 const TURN_HYSTERESIS := 0.05
+const TURN_SPEED := 28.0
+const MAX_WALK_STEP := 0.42
+const FOOTSTEP_MIN_TRAVEL := 0.14
 const SHOTGUN_MUZZLES := [
 	Vector2(0.947, 0.195), Vector2(0.600, 0.375), Vector2(0.081, 0.201), Vector2(0.630, 0.033),
 ]
@@ -21,6 +26,8 @@ class Sheet extends RefCounted:
 	var frames: Array[Frame] = []
 	var directions := 4
 	var poses := 1
+	var contacts: Array[int] = [0]
+	var idle := -1
 	var scale_height := 0.0
 
 static var _sheets: Dictionary = {}
@@ -31,14 +38,19 @@ var _sprite: Sprite3D
 var _sheet: Sheet
 var _role: String
 var _facing := -1
+var _view_angle := 0.0
 var _frame := -1
-var _stride := 0.0
-var _gait := 0.0
 var _phase := 0.0
 var _gait_length := 1.0
 var _walking := false
 var _backpedaling := false
+var _rest_pose := 0
+var _settle_remaining := 0.0
+var _idle_delay := 0.0
+var _travel_since_footstep := 0.0
 var _last_step_position := Vector3.ZERO
+var _last_visual_origin := Vector3.ZERO
+var _movement_direction := Vector3.ZERO
 var _stance := -1
 var _planted_foot := Vector3.ZERO
 var _foot_shift := Vector3.ZERO
@@ -58,6 +70,7 @@ static func attach(actor: Node3D, role: String, camera: Camera3D) -> Node3D:
 	art._camera = camera
 	art._role = role
 	art._last_step_position = actor.global_position
+	art._last_visual_origin = actor.global_position
 	art.top_level = true
 	actor.add_child(art)
 	art._make_sprite()
@@ -90,7 +103,16 @@ static func _load_sheet(path: String, role: String, motion: bool) -> Sheet:
 		return null
 	pixels.convert(Image.FORMAT_RGBA8)
 
-	var grid := Vector2i(8, 4) if motion else Vector2i(2, 2)
+	var metadata := _read_metadata(path + ".json") if motion else {}
+	var sheet := Sheet.new()
+	sheet.texture = texture
+	if motion:
+		sheet.directions = 8
+		var poses := _whole_number(metadata.get("poses"), 4, 16)
+		sheet.poses = poses if poses > 0 else 4
+		sheet.idle = _whole_number(metadata.get("idle"), sheet.poses, sheet.poses)
+		sheet.contacts = _contact_rows(metadata.get("contacts"), sheet.poses)
+	var grid := Vector2i(sheet.directions, maxi(sheet.poses, sheet.idle + 1)) if motion else Vector2i(2, 2)
 	var atlas_size := pixels.get_size()
 	if atlas_size.x % grid.x != 0 or atlas_size.y % grid.y != 0:
 		return null
@@ -98,12 +120,6 @@ static func _load_sheet(path: String, role: String, motion: bool) -> Sheet:
 	if cell_size.x < 2 or cell_size.y < 2:
 		return null
 
-	var sheet := Sheet.new()
-	sheet.texture = texture
-	if motion:
-		sheet.directions = grid.x
-		sheet.poses = grid.y
-	var metadata := _read_metadata(path + ".json") if motion else {}
 	var anchor := _normalized_point(metadata.get("anchor"), Vector2(-1.0, -1.0))
 	var muzzles: Variant = metadata.get("muzzles")
 	var feet: Variant = metadata.get("feet")
@@ -126,7 +142,7 @@ static func _load_sheet(path: String, role: String, motion: bool) -> Sheet:
 			if feet is Array and index < feet.size():
 				foot = _normalized_point(feet[index], foot / Vector2(cell_size)) * Vector2(cell_size)
 			frame.boot = Vector2(origin) + foot
-			if floori(index / float(grid.x)) % 2 == 0:
+			if sheet.contacts.has(floori(index / float(grid.x))):
 				contact_heights.append(maxf(1.0, pivot.y - bounds.position.y))
 			if role.begins_with("hero"):
 				var point := _estimate_muzzle(bounds, index % grid.x, Vector2(cell_size))
@@ -160,6 +176,23 @@ static func _read_metadata(path: String) -> Dictionary:
 		return {}
 	var metadata: Variant = JSON.parse_string(file.get_as_text())
 	return metadata if metadata is Dictionary else {}
+
+
+static func _whole_number(value: Variant, minimum: int, maximum: int) -> int:
+	if value is float or value is int:
+		var number := float(value)
+		if number >= minimum and number <= maximum and number == floor(number):
+			return int(number)
+	return -1
+
+
+static func _contact_rows(value: Variant, poses: int) -> Array[int]:
+	if value is Array and value.size() == 2:
+		var first := _whole_number(value[0], 0, poses - 2)
+		var second := _whole_number(value[1], first + 1, poses - 1)
+		if first >= 0 and second > first:
+			return [first, second]
+	return [0, floori(poses * 0.5)]
 
 
 static func _normalized_component(value: Variant, padding := 0.0) -> bool:
@@ -238,11 +271,17 @@ func _fitted_gait_length() -> float:
 		return nominal
 	# In the profile facings the foot's visual shift has no pitch foreshortening.
 	var spans: Array[float] = []
-	for direction in [0, 4]:
-		for contact_row in [0, 2]:
+	for direction in [0, floori(_sheet.directions * 0.5)]:
+		for contact_index in _sheet.contacts.size():
+			var contact_row := _sheet.contacts[contact_index]
+			var next_row := _sheet.contacts[(contact_index + 1) % _sheet.contacts.size()]
+			var difference := posmod(next_row - contact_row, _sheet.poses)
+			var sample_distance := maxi(1, floori(difference * 0.5))
+			var passing_row := (contact_row + sample_distance) % _sheet.poses
 			var contact := _sheet.frames[contact_row * _sheet.directions + direction]
-			var passing := _sheet.frames[(contact_row + 1) * _sheet.directions + direction]
-			spans.append(absf((contact.boot.x - contact.pivot.x) - (passing.boot.x - passing.pivot.x)))
+			var passing := _sheet.frames[passing_row * _sheet.directions + direction]
+			var span := absf((contact.boot.x - contact.pivot.x) - (passing.boot.x - passing.pivot.x))
+			spans.append(span / sample_distance)
 	spans.sort()
 	var stride_length := (spans[1] + spans[2]) * 0.5 * _sheet.poses * float(HEIGHTS[_role]) / _sheet.scale_height
 	return clampf(stride_length, nominal * 0.80, nominal * 1.25)
@@ -260,7 +299,7 @@ func set_rifle_equipped(equipped: bool) -> bool:
 
 
 func muzzle_position() -> Vector3:
-	_update_sprite()
+	_update_sprite(0.0, true)
 	var frame := _sheet.frames[_frame]
 	var local := (frame.muzzle - frame.pivot) * _sprite.pixel_size
 	return global_transform * Vector3(local.x, -local.y, 0.13)
@@ -274,59 +313,123 @@ func play_recoil() -> void:
 	_recoil_time = 0.085
 
 
-func set_motion(stride: float, gait: float) -> void:
+func set_motion(_stride: float, _gait: float) -> void:
 	var position_now := _actor.global_position
 	var movement := position_now - _last_step_position
 	_last_step_position = position_now
 	movement.y = 0.0
 	var distance := movement.length()
-	_walking = distance > 0.001 and distance < 1.0
+	var was_walking := _walking
+	_walking = distance > 0.001 and distance < MAX_WALK_STEP
+	if distance >= MAX_WALK_STEP:
+		_stance = -1
+		_foot_shift = Vector3.ZERO
+		_travel_since_footstep = 0.0
+		_settle_remaining = 0.0
+		_idle_delay = 0.0
 	if _walking:
+		_settle_remaining = 0.0
+		_idle_delay = 0.0
+		_travel_since_footstep += distance
+		_movement_direction = movement / distance
 		var forward := -_actor.global_basis.z
 		forward.y = 0.0
-		var alignment := forward.normalized().dot(movement / distance)
+		var alignment := forward.normalized().dot(_movement_direction)
 		_backpedaling = alignment < (-0.25 if _backpedaling else -0.45)
 		var signed_distance := -distance if _backpedaling else distance
-		_phase = fposmod(_phase + signed_distance / _gait_length, 1.0)
-	_stride = clampf(stride, 0.0, 1.0) if _walking else 0.0
-	_gait = gait
+		var end_phase := _phase + signed_distance / _gait_length
+		if _travel_since_footstep >= FOOTSTEP_MIN_TRAVEL and _sheet.poses > 1:
+			_emit_crossed_contacts(_phase, end_phase)
+		_phase = fposmod(end_phase, 1.0)
+	elif was_walking and distance < MAX_WALK_STEP:
+		_begin_rest()
+
+
+func _begin_rest() -> void:
+	_travel_since_footstep = 0.0
+	var nearest := 1.0
+	for row in _sheet.contacts:
+		var distance := wrapf(float(row) / _sheet.poses - _phase, -0.5, 0.5)
+		if absf(distance) < absf(nearest):
+			nearest = distance
+			_rest_pose = row
+	_settle_remaining = nearest if _sheet.poses > 1 else 0.0
+	_idle_delay = 0.045
+
+
+func _settle_to_rest(delta: float) -> void:
+	if not is_zero_approx(_settle_remaining):
+		var change := clampf(_settle_remaining, -2.7 * delta, 2.7 * delta)
+		_settle_remaining -= change
+		_phase = fposmod(_phase + change, 1.0)
+		if is_zero_approx(_settle_remaining):
+			_phase = float(_rest_pose) / _sheet.poses
+	else:
+		_idle_delay = maxf(0.0, _idle_delay - delta)
+
+
+func _emit_crossed_contacts(start: float, finish: float) -> void:
+	for row in _sheet.contacts:
+		var contact := float(row) / _sheet.poses
+		if finish < start:
+			contact += ceilf(start - contact) - 1.0
+			if contact < finish:
+				continue
+		else:
+			contact += floorf(start - contact) + 1.0
+			if contact > finish:
+				continue
+		foot_planted.emit(_boot_on_floor(row))
+		_travel_since_footstep = 0.0
+
+
+func _boot_on_floor(row: int) -> Vector3:
+	var frame := _sheet.frames[row * _sheet.directions + maxi(0, _facing)]
+	var boot := (frame.boot - frame.pivot) * (float(HEIGHTS[_role]) / _sheet.scale_height)
+	var axes := _camera.global_basis
+	var actor_origin := _actor.global_position
+	var visible_boot := actor_origin + axes.x * boot.x - axes.y * boot.y + _foot_shift
+	var screen := _camera.unproject_position(visible_boot)
+	var ray_origin := _camera.project_ray_origin(screen)
+	var ray := _camera.project_ray_normal(screen)
+	var ground: Variant = Plane(Vector3.UP, actor_origin.y).intersects_ray(ray_origin, ray)
+	return ground if ground is Vector3 else actor_origin
 
 
 func _process(delta: float) -> void:
 	_hit_time = maxf(0.0, _hit_time - delta)
 	_recoil_time = maxf(0.0, _recoil_time - delta)
 	_sprite.modulate = Color.WHITE.lerp(Color(1.22, 0.62, 0.54), _hit_time / 0.14)
+	if not _walking:
+		_settle_to_rest(delta)
 	_update_sprite(delta)
 
 
-func _update_sprite(delta := 0.0) -> void:
+func _update_sprite(delta := 0.0, instant_turn := false) -> void:
 	var camera_axes := _camera.global_basis.orthonormalized()
 	var direction := -_actor.global_basis.z
 	direction.y = 0.0
 	var origin := _actor.global_position
 	var projected := _camera.unproject_position(origin + direction) - _camera.unproject_position(origin)
 	var angle := projected.angle()
+	if _facing < 0 or instant_turn:
+		_view_angle = angle
+	else:
+		_view_angle = rotate_toward(_view_angle, angle, delta * TURN_SPEED)
 	var arc := TAU / _sheet.directions
-	if _facing < 0 or absf(wrapf(angle - _facing * arc, -PI, PI)) > arc * 0.5 + TURN_HYSTERESIS:
-		_facing = posmod(roundi(angle / arc), _sheet.directions)
+	if _facing < 0 or instant_turn or absf(wrapf(_view_angle - _facing * arc, -PI, PI)) > arc * 0.5 + TURN_HYSTERESIS:
+		_facing = posmod(roundi(_view_angle / arc), _sheet.directions)
 
 	var pose := floori(_phase * _sheet.poses)
-	if not _walking and _sheet.poses > 1:
-		# Contact poses are the two resting positions. A stop keeps the nearer
-		# foot down instead of freezing on a passing pose.
-		pose = roundi(pose * 0.5) * 2 % _sheet.poses
+	if not _walking and is_zero_approx(_settle_remaining) and _idle_delay <= 0.0:
+		pose = _sheet.idle if _sheet.idle >= 0 else _rest_pose
 	var frame_index := pose * _sheet.directions + _facing
 	if frame_index != _frame:
 		_apply_frame(frame_index)
 
-	var rock := _actor.rotation.z - projected.normalized().x * (_recoil_time / 0.085) * 0.065
-	var lift := 0.0
-	if _sheet.poses == 1:
-		var step := sin(_gait) * _stride
-		rock += step * 0.035
-		lift = absf(step) * 0.027
+	var rock := _actor.rotation.z - projected.normalized().x * (_recoil_time / 0.085) * 0.047
 	_update_foot_plant(pose, camera_axes, origin, delta)
-	global_transform = Transform3D(camera_axes * Basis(Vector3.BACK, rock), origin + camera_axes.y * lift + _foot_shift)
+	global_transform = Transform3D(camera_axes * Basis(Vector3.BACK, rock), origin + _foot_shift)
 
 
 func _update_foot_plant(pose: int, camera_axes: Basis, origin: Vector3, delta: float) -> void:
@@ -335,7 +438,8 @@ func _update_foot_plant(pose: int, camera_axes: Basis, origin: Vector3, delta: f
 		var frame := _sheet.frames[_frame]
 		var pixels := (frame.boot - frame.pivot) * _sprite.pixel_size
 		var foot := origin + camera_axes.x * pixels.x - camera_axes.y * pixels.y
-		var stance := _facing * 2 + floori(pose * 0.5)
+		var second_foot := int(pose >= _sheet.contacts[1] or pose < _sheet.contacts[0])
+		var stance := _facing * _sheet.contacts.size() + second_foot
 		if stance != _stance:
 			_stance = stance
 			_planted_foot = foot
@@ -346,7 +450,18 @@ func _update_foot_plant(pose: int, camera_axes: Basis, origin: Vector3, delta: f
 		target += camera_axes.y * clampf(drift.dot(camera_axes.y) * 0.65, -0.045, 0.045)
 	else:
 		_stance = -1
-	_foot_shift = _foot_shift.lerp(target, 1.0 - exp(-22.0 * delta))
+	if delta <= 0.0:
+		return
+	var shift := _foot_shift.lerp(target, 1.0 - exp(-22.0 * delta))
+	if _walking:
+		var projected_movement := _movement_direction - camera_axes.z * _movement_direction.dot(camera_axes.z)
+		var screen_forward := projected_movement.normalized()
+		var moved := maxf(0.0, (origin - _last_visual_origin).dot(screen_forward))
+		var correction := (shift - _foot_shift).dot(screen_forward)
+		# Never let the stance correction pull the visible body backwards.
+		shift += screen_forward * maxf(0.0, -moved * 0.72 - correction)
+	_foot_shift = shift
+	_last_visual_origin = origin
 
 
 func _apply_frame(index: int) -> void:
