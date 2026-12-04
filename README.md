@@ -1,5 +1,7 @@
 # Brassfall
 
+[Geliştirme defteri](docs/GELISTIRME_DEFTERI.md) · İstekler, sorunlar, çözümler ve açık işler.
+
 Godot 4.7.2 ve GDScript ile geliştirilen, yukarıdan kameralı tek oyunculu hayatta kalma oyunu. Godot editöründe `project.godot` dosyasını açıp **F5** ile ana menüden başlatın.
 
 - **Hikâye** dört perdede 20 bölüm içerir. Bir bölüm bitince sıradaki açılır. Açık bölümler cihazda kaydedilir. Dönüşmüş özel harekâtçı yalnızca yakından saldırır ve otomatik tüfeğini düşürür.
@@ -18,6 +20,10 @@ Godot 4.7.2 ve GDScript ile geliştirilen, yukarıdan kameralı tek oyunculu hay
 | Duraklat | Esc | Menü |
 
 Açılış sahnesi için özel hazırlanmış sabit açılı çevre görseli, gerçek zamanlı oynanış ve efektlerle birleştirilir. Hikâyedeki her konum ayrı bir çevre görseli kullanır. Yedek çevreler prosedürel 3D olarak oluşturulur. Grafikler ve bölüm dengesi geliştirme aşamasındadır.
+
+## Mermi izi ve çatışma ışığı · v0.4.6
+
+İnce altın sarısı iz, atış anındaki namlu ucundan merminin o anki konumuna uzanır. Sekmede yüzeyden yeni bir iz başlar. Seri ateşte mermi uçlarının ve isabetlerin sıcak ışığı zeminde üst üste biner.
 
 ## Atış efektleri · v0.4.5
 

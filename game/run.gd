@@ -152,6 +152,7 @@ var sphere_geometry := SphereMesh.new()
 var limb_geometry := CapsuleMesh.new()
 var enemies: Array[Fighter] = []
 var projectiles: Array[Projectile] = []
+var combat_glow := preload("res://game/combat_glow.gd").new()
 var gun_vfx := preload("res://game/gun_vfx.gd").new()
 var casings := preload("res://game/casings.gd").new()
 var casing_audio := preload("res://game/casing_audio.gd").new()
@@ -216,6 +217,9 @@ func _ready() -> void:
 	projectile_fx = ProjectileFX.new()
 	projectile_fx.camera = camera
 	add_child(projectile_fx)
+	combat_glow.camera = camera
+	combat_glow.reference_stage = using_reference_stage
+	add_child(combat_glow)
 	add_child(gun_vfx)
 	add_child(casings)
 	add_child(casing_audio)
@@ -273,6 +277,7 @@ func _physics_process(delta: float) -> void:
 	recoil = move_toward(recoil, 0.0, delta * 5.8)
 	feedback_time = maxf(0.0, feedback_time - delta)
 	_move_player(delta)
+	combat_glow.advance(delta)
 	_process_effects(delta)
 	_process_projectiles(delta)
 	_process_weapon(delta)
@@ -445,6 +450,7 @@ func _start_reload() -> void:
 func _fire() -> void:
 	ammo[selected_weapon] -= 1
 	var rifle := selected_weapon == 1
+	combat_glow.shot_fired(rifle)
 	fire_delay += SHOT_INTERVALS[selected_weapon]
 	recoil = 0.46 if rifle else 1.0
 	shot_voices[selected_weapon].play()
@@ -536,6 +542,7 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 	projectile.pellet_count = count
 	if index == 0:
 		projectile.tracer = projectile_fx.add_tracer(muzzle, rifle, true)
+		combat_glow.begin_projectile(projectile.tracer.get_instance_id(), muzzle, direction, rifle, true)
 	projectiles.append(projectile)
 
 
@@ -585,9 +592,8 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 	projectile.position = start + direction * step
 	projectile.traveled += step
 	if projectile.tracer != null:
-		var trail_length := 0.94 if projectile.pellet_count == 1 else 0.65
-		var extent := minf(trail_length, projectile.segment_origin.distance_to(projectile.position))
-		projectile.tracer.draw_segment(projectile.position - direction * extent, projectile.position)
+		projectile.tracer.draw_segment(projectile.segment_origin, projectile.position)
+		combat_glow.move_projectile(projectile.tracer.get_instance_id(), projectile.position, direction)
 	if is_instance_valid(target):
 		_projectile_impact(projectile, target, projectile.position, hit_region)
 		_finish_tracer(projectile)
@@ -623,6 +629,7 @@ func _strike_surface(projectile: Projectile, normal: Vector3, surface: StringNam
 	var incidence := -projectile.direction.dot(normal)
 	var hard := surface != ProjectileSurfaces.EARTH
 	if projectile.pellet == 0:
+		combat_glow.impact(point, normal, surface)
 		var surface_basis := Basis(Quaternion(Vector3.UP, normal))
 		if surface != ProjectileSurfaces.METAL:
 			gun_vfx.burst("Impact_Concrete" if hard else "Impact_Dirt", point, surface_basis)
@@ -645,12 +652,14 @@ func _strike_surface(projectile: Projectile, normal: Vector3, surface: StringNam
 	projectile.segment_origin = projectile.position
 	if had_tracer:
 		projectile.tracer = projectile_fx.add_tracer(projectile.position, false, false)
+		combat_glow.begin_projectile(projectile.tracer.get_instance_id(), projectile.position, outgoing, projectile.pellet_count == 1, false)
 	return true
 
 
 func _finish_tracer(projectile: Projectile) -> void:
 	if projectile.tracer != null:
-		effects.append({"node": projectile.tracer, "time": 0.034, "kind": "flash"})
+		combat_glow.end_projectile(projectile.tracer.get_instance_id())
+		effects.append({"node": projectile.tracer, "time": ProjectileFX.TRACER_FADE, "kind": "tracer"})
 		projectile.tracer = null
 
 
@@ -825,6 +834,7 @@ func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, 
 			enemy.zombie_rig.react_to_hit(projectile.direction, 0.15 if count == 1 else 0.24)
 		_play_impact(point, count, head)
 		var impact_axis := -projectile.direction
+		combat_glow.impact(point, impact_axis, &"flesh")
 		gun_vfx.burst("Impact_Flesh", point, Basis(Quaternion(Vector3.UP, impact_axis)))
 		if not (head and enemy.hp <= 0):
 			projectile_fx.mark_entry(enemy, point)
@@ -1551,6 +1561,9 @@ func _process_effects(delta: float) -> void:
 		if effect.time <= 0.0:
 			node.queue_free()
 			effects.remove_at(i)
+		elif effect.kind == "tracer":
+			var tracer := node as ProjectileFX.Tracer
+			tracer.streak.set_instance_shader_parameter("visibility_weight", effect.time / ProjectileFX.TRACER_FADE)
 		elif effect.kind == "spark":
 			node.position += Vector3(effect.velocity) * delta
 			effect.velocity += Vector3.DOWN * delta * 5.4

@@ -13,20 +13,8 @@ const SPLASH_COOLDOWN := 0.09
 const FALL_ACCELERATION := Vector3.DOWN * GRAVITY
 const TRACER_PRESET := "res://addons/pd_gun_vfx/effects/Tracer_Yellow_PSX.tscn"
 const TRACER_TINT := Color(1.0, 0.85, 0.4, 0.49)
-const STREAK_SOURCE := """
-shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
-
-uniform vec4 tint : source_color = vec4(1.0);
-
-void fragment() {
-	vec2 cell = (floor(UV * vec2(12.0, 24.0)) + 0.5) / vec2(12.0, 24.0);
-	float head = 1.0 - cell.y;
-	float mask = 1.0 - smoothstep(0.0, 0.12 + 0.25 * head, abs(cell.x - 0.5));
-	ALBEDO = tint.rgb;
-	ALPHA = mask * head * tint.a;
-}
-"""
+const STREAK_SHADER := preload("res://game/tracer.gdshader")
+const TRACER_FADE := 0.085
 
 
 class Tracer extends Node3D:
@@ -119,7 +107,7 @@ func _ready() -> void:
 func add_tracer(at: Vector3, rifle: bool, primary: bool) -> Tracer:
 	var tracer := Tracer.new()
 	add_child(tracer)
-	tracer.width = 0.15 if rifle else (0.115 if primary else 0.07)
+	tracer.width = 0.105 if rifle else (0.09 if primary else 0.062)
 	tracer.view = camera
 	tracer.streak = _mesh(tracer, streak_quad, streak_material)
 	tracer.draw_segment(at, at)
@@ -348,24 +336,18 @@ func _mesh(parent: Node3D, geometry: Mesh, material: Material) -> MeshInstance3D
 
 
 func _create_streak_material() -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = STREAK_SHADER
+	material.set_shader_parameter("tint", TRACER_TINT)
 	if ResourceLoader.exists(TRACER_PRESET, "PackedScene"):
-		# Use the purchased tracer's pixel mask and shader on the actual swept segment.
 		var preset: Node3D = load(TRACER_PRESET).instantiate()
 		var bullet := preset.get_node_or_null("Bullet") as GPUParticles3D
-		var material: ShaderMaterial
 		if bullet != null and bullet.draw_pass_1 is QuadMesh:
-			material = bullet.draw_pass_1.material.duplicate() as ShaderMaterial
+			var source := bullet.draw_pass_1.material as ShaderMaterial
+			if source:
+				material.set_shader_parameter("tex", source.get_shader_parameter("tex"))
 		preset.free()
-		if material != null:
-			material.set_shader_parameter("tint", TRACER_TINT)
-			material.set_shader_parameter("intensity", 1.2)
-			return material
-	var shader := Shader.new()
-	shader.code = STREAK_SOURCE
-	var fallback := ShaderMaterial.new()
-	fallback.shader = shader
-	fallback.set_shader_parameter("tint", TRACER_TINT)
-	return fallback
+	return material
 
 
 func _color(color: Color) -> StandardMaterial3D:
