@@ -17,6 +17,7 @@ const CAPACITY := [4, 24]
 const HIT_RADIUS := 0.47
 const WALKER_RADIUS := 0.42
 const PELLET_ANGLES := [0.0, -0.022, 0.022, -0.044, 0.044]
+const PELLET_SPEEDS := [23.0, 24.2, 22.5, 21.6, 24.6]
 const POINT_BLANK := 2.0
 const DISTANT := 5.0
 const BULLET_HEIGHT := 1.37
@@ -324,7 +325,7 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 	projectile.launch_position = projectile.shot_position + direction * barrel_distance
 	projectile.muzzle_offset = muzzle - projectile.launch_position - Vector3.UP * BULLET_HEIGHT
 	projectile.direction = direction
-	projectile.speed = 31.0 if rifle else 23.0
+	projectile.speed = 31.0 if rifle else PELLET_SPEEDS[index]
 	projectile.reach = 16.0 if rifle else 8.0
 	projectile.salvo = salvo
 	projectile.pellet = index
@@ -347,7 +348,7 @@ func _process_projectiles(delta: float) -> void:
 				target = enemy
 		projectile.traveled += step
 		var head := _tracer_point(projectile, projectile.traveled)
-		var tail_length := 0.94 if projectile.pellet_count == 1 else 0.69
+		var tail_length := 0.94 if projectile.pellet_count == 1 else (0.65 if projectile.pellet == 0 else 0.38)
 		var tail := _tracer_point(projectile, maxf(0.0, projectile.traveled - tail_length))
 		if is_instance_valid(target):
 			head = start + projectile.direction * step + Vector3.UP * BULLET_HEIGHT

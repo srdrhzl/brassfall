@@ -60,7 +60,7 @@ func _ready() -> void:
 	bead.rings = 4
 	stain_mesh.radial_segments = 10
 	stain_mesh.height = 0.01
-	trail_glow = _color(Color(1.0, 0.46, 0.17, 0.23))
+	trail_glow = _color(Color(1.0, 0.46, 0.17, 0.16))
 	trail_glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	trail_glow.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	trail_core = _color(Color("#fff0bd"))
@@ -71,11 +71,11 @@ func _ready() -> void:
 func add_tracer(at: Vector3, rifle: bool) -> Tracer:
 	var tracer := Tracer.new()
 	add_child(tracer)
-	tracer.width = 0.041 if rifle else 0.030
+	tracer.width = 0.041 if rifle else 0.023
 	tracer.glow = _mesh(tracer, box, trail_glow)
 	tracer.core = _mesh(tracer, box, trail_core)
 	tracer.tip = _mesh(tracer, bead, trail_core)
-	tracer.tip.scale = Vector3.ONE * (0.086 if rifle else 0.068)
+	tracer.tip.scale = Vector3.ONE * (0.086 if rifle else 0.055)
 	tracer.draw_segment(at, at)
 	return tracer
 
