@@ -21,6 +21,10 @@ var clip: StringName = &"idle"
 var spine := -1
 var spine_rotation := Quaternion.IDENTITY
 var spine_twisted := false
+var upper_spine := -1
+var upper_spine_rotation := Quaternion.IDENTITY
+var upper_spine_aimed := false
+var weapon_mount_rest: Basis
 var feet := PackedInt32Array()
 var foot_down := PackedByteArray([0, 0])
 var backpedaling := false
@@ -54,6 +58,7 @@ static func attach(actor: Node3D) -> Node3D:
 	hero.scale = Vector3.ONE * MODEL_SCALE
 	hero.weapon_mount = mount
 	hero.weapon_attachment = mount.get_parent() as BoneAttachment3D
+	hero.weapon_mount_rest = mount.basis
 	hero.rifle = rifle_node
 	hero.rifle_muzzle = muzzle
 	hero.skeleton = rigs[0] as Skeleton3D
@@ -93,6 +98,7 @@ func _build_animation(source: AnimationPlayer) -> void:
 	shot.fadein_time = 0.03
 	shot.fadeout_time = 0.10
 	spine = skeleton.find_bone("Spine")
+	upper_spine = skeleton.find_bone("Spine2")
 	if spine >= 0:
 		shot.filter_enabled = true
 		var fire_clip := source.get_animation(&"fire")
@@ -151,6 +157,11 @@ func move(step: Vector3, jogging: bool, delta: float) -> void:
 		playback.travel(next_clip)
 		clip = next_clip
 	animation.set("parameters/Pace/scale", pace)
+	if upper_spine_aimed:
+		skeleton.set_bone_pose_rotation(upper_spine, upper_spine_rotation)
+		upper_spine_aimed = false
+	elif upper_spine < 0:
+		weapon_mount.basis = weapon_mount_rest
 	if spine_twisted:
 		skeleton.set_bone_pose_rotation(spine, spine_rotation)
 		spine_twisted = false
@@ -159,6 +170,27 @@ func move(step: Vector3, jogging: bool, delta: float) -> void:
 		_twist_torso()
 	_sync_weapon_mount()
 	_step_contacts(speed)
+
+
+func aim_pivot() -> Vector3:
+	if upper_spine >= 0:
+		return skeleton.to_global(skeleton.get_bone_global_pose(upper_spine).origin)
+	return weapon_mount.global_position
+
+
+func rotate_upper_body(swing: Basis) -> void:
+	if upper_spine < 0:
+		weapon_mount.global_basis = swing * weapon_mount.global_basis
+		return
+	# Retarget the shoulders with the gun so both hands stay in their authored grips.
+	if not upper_spine_aimed:
+		upper_spine_rotation = skeleton.get_bone_pose_rotation(upper_spine)
+		upper_spine_aimed = true
+	var pose := skeleton.get_bone_global_pose(upper_spine)
+	var skeleton_axes := skeleton.global_basis.orthonormalized()
+	pose.basis = skeleton_axes.transposed() * swing * skeleton_axes * pose.basis
+	skeleton.set_bone_global_pose(upper_spine, pose)
+	_sync_weapon_mount()
 
 
 func _twist_torso() -> void:

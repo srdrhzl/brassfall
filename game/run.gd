@@ -35,7 +35,6 @@ const EXTRACTION := Vector3(8.4, 0, 4.7)
 const CAPACITY := [4, 24]
 const HIT_RADIUS := 0.47
 const WALKER_RADIUS := 0.42
-const PELLET_ANGLES := [0.0, -0.022, 0.022, -0.044, 0.044]
 const PELLET_SPEEDS := [23.0, 24.2, 22.5, 21.6, 24.6]
 const SHOT_INTERVALS := [0.63, 0.11]
 const POINT_BLANK := 2.0
@@ -125,6 +124,8 @@ var player_velocity := Vector3.ZERO
 var player_jogging := false
 var using_pad := false
 var aiming_at_cursor := false
+var cursor_target := Vector3.ZERO
+var weapon_target := Vector3.ZERO
 var last_mouse_aim := -MOUSE_AIM_GRACE
 var salvo := 0
 var using_reference_stage := false
@@ -150,6 +151,7 @@ var relay_tags: Array[Label3D] = []
 var player: Fighter
 var camera: Camera3D
 var weapon: Node3D
+var muzzle_marker: Node3D
 var rifle_drop: Node3D
 var infected_audio := preload("res://game/infected_audio.gd").new()
 var footsteps := preload("res://game/footsteps.gd").new()
@@ -197,6 +199,7 @@ func _ready() -> void:
 	player = _create_fighter(false, true)
 	player.position = Vector3(-3.8, 0, 6.5) if using_coastal_plate else Vector3(-1.2, 0, 4.2)
 	_set_weapon(0)
+	_aim_weapon()
 	if mode == "story":
 		_create_objectives()
 	_create_hud()
@@ -286,7 +289,8 @@ func _move_player(delta: float) -> void:
 	elif not using_pad and (age - last_mouse_aim < MOUSE_AIM_GRACE or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
 		aiming_at_cursor = true
 		var target_height := player.global_position.y + BULLET_HEIGHT
-		var offset := _cursor_aim_point(get_viewport().get_mouse_position(), target_height, true) - player.global_position
+		cursor_target = _cursor_aim_point(get_viewport().get_mouse_position(), target_height, true)
+		var offset := cursor_target - player.global_position
 		offset.y = 0.0
 		if offset.length_squared() > 0.09:
 			aim = offset.normalized()
@@ -299,7 +303,7 @@ func _move_player(delta: float) -> void:
 	_animate_fighter(player, clampf(speed / max_speed, 0.0, 1.0), delta)
 	player.body.rotation.x = recoil * 0.12
 	weapon.position.z = (-0.28 + recoil * 0.23) * FIGHTER_MODEL_SCALE
-	weapon.rotation.x = sin(maxf(0.0, reload_delay) * 4.2) * 0.31 + recoil * 0.16
+	weapon.rotation = Vector3(sin(maxf(0.0, reload_delay) * 4.2) * 0.31 + recoil * 0.16, 0.0, 0.0)
 
 
 func _cursor_aim_point(point: Vector2, muzzle_height: float, ground_on_miss := false) -> Vector3:
@@ -382,6 +386,7 @@ func _process_weapon(delta: float) -> void:
 			ammo[selected_weapon] = CAPACITY[selected_weapon]
 	if Input.is_action_just_pressed("reload"):
 		_start_reload()
+	_aim_weapon()
 	if Input.is_action_pressed("fire") and fire_delay <= 0.000001 and reload_delay <= 0.0:
 		if ammo[selected_weapon] == 0:
 			_start_reload()
@@ -405,23 +410,13 @@ func _fire() -> void:
 	recoil = 0.46 if rifle else 1.0
 	shot_voices[selected_weapon].play()
 	var muzzle := _weapon_muzzle()
-	var target := _cursor_aim_point(get_viewport().get_mouse_position(), muzzle.y, true) if aiming_at_cursor else _directional_aim_point(muzzle.y)
-	var launch := muzzle
-	var chamber := Vector3(player.global_position.x, muzzle.y, player.global_position.z)
-	if (target - muzzle).dot(aim) <= 0.0 and (target - chamber).dot(aim) > 0.0:
-		# A close target can sit inside the weapon's visible span.
-		launch = chamber
-	var shot_direction := launch.direction_to(target)
-	if shot_direction.dot(aim) <= 0.0:
-		shot_direction = aim
+	var shot_direction := -muzzle_marker.global_basis.z.normalized()
 	salvo += 1
-	var angles := [0.0] if rifle else PELLET_ANGLES
-	for index in angles.size():
-		_launch_projectile(launch, shot_direction.rotated(Vector3.UP, angles[index]), rifle, index, angles.size())
+	var count := 1 if rifle else PELLET_SPEEDS.size()
+	for index in count:
+		_launch_projectile(muzzle, shot_direction, rifle, index, count)
 	if is_instance_valid(player.mocap):
 		player.mocap.play_shot(rifle)
-	elif is_instance_valid(player.visual_actor) and player.visual_actor.has_method("play_recoil"):
-		player.visual_actor.call("play_recoil")
 	_muzzle_flash(muzzle, shot_direction, rifle)
 
 
@@ -430,17 +425,16 @@ func _muzzle_flash(muzzle: Vector3, shot_direction: Vector3, rifle: bool) -> voi
 	var barrel := Basis.looking_at(shot_direction, up_hint)
 	# The authored muzzle points along +Y. Casings use the gun's +X and world up.
 	var orientation := Basis(barrel.x, -barrel.z, barrel.y)
-	if gun_vfx.burst("Muzzle_Flash_Rifle" if rifle else "Muzzle_Flash_Shotgun", muzzle, orientation):
+	gun_vfx.barrel_smoke(muzzle, orientation)
+	if gun_vfx.burst("Muzzle_Flash_Rifle" if rifle else "Muzzle_Flash_Shotgun", muzzle, orientation, muzzle_marker):
 		var port := muzzle - shot_direction * (0.48 if rifle else 0.41)
 		gun_vfx.burst("Shell_Eject_Brass" if rifle else "Shell_Eject_Shotgun", port, player.global_basis.orthonormalized())
 		return
-	var sparks_direction := shot_direction.slide(Vector3.UP).normalized()
-	_add_sparks(to_local(muzzle), global_basis.inverse() * (aim if sparks_direction.is_zero_approx() else sparks_direction), 3 if rifle else 7)
-	var flash_center := muzzle + shot_direction * (0.13 if rifle else 0.16)
+	var flash_center := muzzle + shot_direction * (0.23 if rifle else 0.28)
 	var flash := _mesh(self, sphere_geometry, to_local(flash_center), Vector3.ONE, _material(Color("#ffe8aa"), true))
 	var up := Vector3.RIGHT if absf(shot_direction.y) > 0.98 else Vector3.UP
 	flash.look_at(flash_center + shot_direction, up)
-	flash.scale = Vector3(0.13, 0.13, 0.34) if rifle else Vector3(0.23, 0.20, 0.42)
+	flash.scale = Vector3(0.18, 0.18, 0.46) if rifle else Vector3(0.31, 0.27, 0.56)
 	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var muzzle_light := OmniLight3D.new()
 	muzzle_light.light_color = Color("#ffcc85")
@@ -448,17 +442,35 @@ func _muzzle_flash(muzzle: Vector3, shot_direction: Vector3, rifle: bool) -> voi
 	muzzle_light.omni_range = 3.8
 	add_child(muzzle_light)
 	muzzle_light.global_position = muzzle
-	effects.append({"node": flash, "time": 0.034, "kind": "flash"})
-	effects.append({"node": muzzle_light, "time": 0.046, "kind": "flash"})
+	effects.append({"node": flash, "time": 0.034, "kind": "muzzle", "tip": muzzle_marker, "offset": muzzle.distance_to(flash_center)})
+	effects.append({"node": muzzle_light, "time": 0.046, "kind": "muzzle", "tip": muzzle_marker, "offset": 0.0})
 
 
 func _weapon_muzzle() -> Vector3:
-	if is_instance_valid(player.mocap) and selected_weapon == 1:
-		return player.mocap.rifle_muzzle.global_position
-	if is_instance_valid(player.visual_actor) and player.visual_actor.visible:
-		return player.visual_actor.call("muzzle_position")
-	# The shared weapon model has its barrel tip at this local coordinate.
-	return weapon.to_global(Vector3(0, 0.048, -0.705))
+	return muzzle_marker.global_position
+
+
+func _aim_weapon() -> void:
+	var muzzle := _weapon_muzzle()
+	weapon_target = cursor_target if aiming_at_cursor else _directional_aim_point(muzzle.y)
+	var mocap := player.mocap
+	var pivot := mocap.aim_pivot() if is_instance_valid(mocap) else weapon.global_position
+	var offset := muzzle - pivot
+	var axis := -muzzle_marker.global_basis.z.normalized()
+	var target := weapon_target - pivot
+	if target.is_zero_approx():
+		target = aim
+	# Find a point on the bore at the same radius from the pivot as the target.
+	# Rotating that radius onto the target aims the offset muzzle without moving the grip.
+	var reach := maxf(target.length(), (offset + axis * 0.02).length())
+	var along := offset.dot(axis)
+	var lateral_squared := offset.length_squared() - along * along
+	var bore := offset + axis * (sqrt(maxf(0.0, reach * reach - lateral_squared)) - along)
+	var swing := Basis(Quaternion(bore.normalized(), target.normalized()))
+	if is_instance_valid(mocap):
+		mocap.rotate_upper_body(swing)
+	else:
+		weapon.global_basis = swing * weapon.global_basis
 
 
 func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index: int, count: int) -> void:
@@ -471,7 +483,8 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 	projectile.salvo = salvo
 	projectile.pellet = index
 	projectile.pellet_count = count
-	projectile.tracer = projectile_fx.add_tracer(muzzle, rifle, index == 0)
+	if index == 0:
+		projectile.tracer = projectile_fx.add_tracer(muzzle, rifle, true)
 	projectiles.append(projectile)
 
 
@@ -502,22 +515,27 @@ func _process_projectiles(delta: float) -> void:
 				hit_region = int(interval.z)
 		projectile.traveled += step
 		var head := projectile.launch_position + direction * projectile.traveled
-		var tail_length := 0.94 if projectile.pellet_count == 1 else (0.65 if projectile.pellet == 0 else 0.38)
-		var tail := projectile.launch_position + direction * maxf(0.0, projectile.traveled - tail_length)
-		projectile.tracer.draw_segment(tail, head)
+		var tracer := projectile.tracer
+		if tracer != null:
+			var tail_length := 0.94 if projectile.pellet_count == 1 else 0.65
+			var tail := projectile.launch_position + direction * maxf(0.0, projectile.traveled - tail_length)
+			tracer.draw_segment(tail, head)
 		if is_instance_valid(target):
 			_projectile_impact(projectile, target, head, hit_region)
-			effects.append({"node": projectile.tracer, "time": 0.026, "kind": "flash"})
+			if tracer != null:
+				effects.append({"node": tracer, "time": 0.026, "kind": "flash"})
 			projectiles.remove_at(index)
 		elif hits_floor:
 			var surface_fx := "Impact_Concrete" if projectile_fx.ground_surface == &"concrete" else "Impact_Dirt"
 			if projectile.pellet == 0 and not gun_vfx.burst(surface_fx, head, Basis.IDENTITY):
 				var tangent := direction.slide(Vector3.UP).normalized()
 				_add_sparks(to_local(head), global_basis.inverse() * (aim if tangent.is_zero_approx() else tangent), 2)
-			effects.append({"node": projectile.tracer, "time": 0.026, "kind": "flash"})
+			if tracer != null:
+				effects.append({"node": tracer, "time": 0.026, "kind": "flash"})
 			projectiles.remove_at(index)
 		elif projectile.traveled >= projectile.reach:
-			projectile.tracer.queue_free()
+			if tracer != null:
+				tracer.queue_free()
 			projectiles.remove_at(index)
 
 
@@ -1164,17 +1182,14 @@ func _set_weapon(index: int) -> void:
 			weapon = _mounted_shotgun(player.mocap.weapon_mount)
 		weapon.visible = index == 0
 		player.mocap.equip_rifle(index == 1)
+		muzzle_marker = player.mocap.rifle_muzzle if index == 1 else weapon.get_node(^"Muzzle")
 		return
 	if is_instance_valid(weapon):
 		weapon.queue_free()
 	weapon = _weapon_model(player, index == 1)
 	weapon.position = Vector3(0.28, 0.91, -0.25) * FIGHTER_MODEL_SCALE
 	weapon.scale = Vector3.ONE * FIGHTER_MODEL_SCALE
-	if is_instance_valid(player.visual_actor):
-		var baked_weapon: bool = player.visual_actor.call("set_rifle_equipped", index == 1)
-		player.visual_actor.visible = baked_weapon
-		player.body.visible = not baked_weapon
-		weapon.visible = not baked_weapon
+	muzzle_marker = weapon.get_node(^"Muzzle")
 
 
 func _mounted_shotgun(mount: Node3D) -> Node3D:
@@ -1196,6 +1211,7 @@ func _mounted_shotgun(mount: Node3D) -> Node3D:
 	magazine.rotation.x = PI * 0.5
 	var pump := _mesh(model, tube, Vector3(0, -0.013, -0.403), Vector3(0.094, 0.102, 0.091), wood)
 	pump.rotation.x = PI * 0.5
+	_add_muzzle_marker(model)
 	return model
 
 
@@ -1213,7 +1229,15 @@ func _weapon_model(parent: Node3D, rifle: bool) -> Node3D:
 		_mesh(model, box_geometry, Vector3(0, 0.12, -0.26), Vector3(0.075, 0.09, 0.19), stock)
 	else:
 		_mesh(model, box_geometry, Vector3(0, -0.023, -0.42), Vector3(0.16, 0.12, 0.26), stock)
+	_add_muzzle_marker(model)
 	return model
+
+
+func _add_muzzle_marker(model: Node3D) -> void:
+	var marker := Node3D.new()
+	marker.name = "Muzzle"
+	marker.position = Vector3(0, 0.048, -0.705)
+	model.add_child(marker)
 
 
 func _create_fighter(officer: bool, is_player := false) -> Fighter:
@@ -1287,8 +1311,8 @@ func _create_fighter(officer: bool, is_player := false) -> Fighter:
 			fighter.mocap.foot_planted.connect(_foot_contact.bind(true))
 			fighter.body.hide()
 			return fighter
-	if using_reference_stage:
-		var role := "hero" if is_player else ("officer" if officer else "walker")
+	if using_reference_stage and not is_player:
+		var role := "officer" if officer else "walker"
 		fighter.visual_actor = ActorArt.attach(fighter, role, camera)
 		if is_instance_valid(fighter.visual_actor) and fighter.visual_actor.has_signal("foot_planted"):
 			fighter.visual_actor.connect("foot_planted", _foot_contact.bind(is_player))
@@ -1406,6 +1430,12 @@ func _process_effects(delta: float) -> void:
 		if effect.time <= 0.0:
 			node.queue_free()
 			effects.remove_at(i)
+		elif effect.kind == "muzzle" and is_instance_valid(effect.tip):
+			var tip: Node3D = effect.tip
+			var axis := -tip.global_basis.z.normalized()
+			node.global_position = tip.global_position + axis * float(effect.offset)
+			if node is MeshInstance3D:
+				node.look_at(node.global_position + axis, Vector3.RIGHT if absf(axis.y) > 0.98 else Vector3.UP)
 		elif effect.kind == "spark":
 			node.position += Vector3(effect.velocity) * delta
 			effect.velocity += Vector3.DOWN * delta * 5.4
@@ -1542,7 +1572,7 @@ func _update_hud() -> void:
 	help_hud.text = "Sol çubuk yürü   ·   LB koş   ·   Sağ çubuk nişan   ·   RT ateş" if using_pad else "WASD yürü   ·   Shift koş   ·   Sol tık ateş   ·   R doldur   ·   Tab silah"
 	crosshair.visible = using_pad
 	if using_pad:
-		crosshair.position = camera.unproject_position(_directional_aim_point(_weapon_muzzle().y)) - crosshair.size * 0.5
+		crosshair.position = camera.unproject_position(weapon_target) - crosshair.size * 0.5
 
 
 func _show_feedback(message: String) -> void:

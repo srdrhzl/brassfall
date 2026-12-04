@@ -19,6 +19,10 @@ Godot 4.7.2 ve GDScript ile geliştirilen, yukarıdan kameralı tek oyunculu hay
 
 Açılış sahnesi için özel hazırlanmış sabit açılı çevre görseli, gerçek zamanlı oynanış ve efektlerle birleştirilir. Hikâyedeki her konum ayrı bir çevre görseli kullanır. Yedek çevreler prosedürel 3D olarak oluşturulur. Grafikler ve bölüm dengesi geliştirme aşamasındadır.
 
+## Namlu ve atış doğrultusu · v0.4.4
+
+Otomatik tüfek ve pompalıda atışın başlangıç noktası görünen namlu ucudur. Silah hedefin yüksekliğine döner ve mermi namlu ekseninde ilerler. Pompalının saçmaları da aynı çizgiyi izler. Namlu alevi yüzde 35 büyütüldü. Her atışta uçtan kısa süreli duman çıkar.
+
 ## Hareket ve temas · v0.4.3
 
 Oyuncu yürüyüşten koşuya geçerken hızlanır ve dururken yavaşlar. Zombiler yakın saldırıya dönerek girer. El temasları saldırı kaydındaki uzanma hareketine göre değerlendirilir. Özel harekâtçının üzerindeki tüfek bulunduğu konumdan düşer ve zemine oturur.
