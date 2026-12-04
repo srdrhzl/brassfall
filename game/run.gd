@@ -655,7 +655,7 @@ func _set_weapon(index: int) -> void:
 	reload_delay = 0.0
 	if is_instance_valid(player.mocap):
 		if not is_instance_valid(weapon):
-			weapon = _weapon_model(player.mocap.weapon_mount, false)
+			weapon = _mounted_shotgun(player.mocap.weapon_mount)
 		weapon.visible = index == 0
 		player.mocap.equip_rifle(index == 1)
 		return
@@ -669,6 +669,28 @@ func _set_weapon(index: int) -> void:
 		player.visual_actor.visible = baked_weapon
 		player.body.visible = not baked_weapon
 		weapon.visible = not baked_weapon
+
+
+func _mounted_shotgun(mount: Node3D) -> Node3D:
+	var model := Node3D.new()
+	model.name = "Shotgun"
+	mount.add_child(model)
+	var dark := _material(Color("#343733"))
+	var steel := _material(Color("#717976"))
+	var wood := _material(Color("#795033"))
+	var stock := _mesh(model, box_geometry, Vector3(0, -0.036, 0.148), Vector3(0.086, 0.105, 0.32), wood)
+	stock.rotation.x = -0.10
+	_mesh(model, box_geometry, Vector3(0, -0.052, 0.31), Vector3(0.086, 0.107, 0.025), dark)
+	_mesh(model, box_geometry, Vector3(0, 0.024, -0.14), Vector3(0.093, 0.097, 0.27), dark)
+	var tube := CylinderMesh.new()
+	tube.radial_segments = 12
+	var barrel := _mesh(model, tube, Vector3(0, 0.048, -0.485), Vector3(0.061, 0.22, 0.061), steel)
+	barrel.rotation.x = PI * 0.5
+	var magazine := _mesh(model, tube, Vector3(0, -0.006, -0.45), Vector3(0.044, 0.18, 0.044), dark)
+	magazine.rotation.x = PI * 0.5
+	var pump := _mesh(model, tube, Vector3(0, -0.013, -0.403), Vector3(0.094, 0.102, 0.091), wood)
+	pump.rotation.x = PI * 0.5
+	return model
 
 
 func _weapon_model(parent: Node3D, rifle: bool) -> Node3D:
