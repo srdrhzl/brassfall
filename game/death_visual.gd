@@ -1,5 +1,7 @@
 extends Node3D
 
+enum Part { LEFT_ARM = 3, RIGHT_ARM = 5, LEFT_LEG = 7, RIGHT_LEG = 9 }
+
 const WALKER_ART := preload("res://game/art/death/walker.png")
 const OFFICER_ART := preload("res://game/art/death/officer.png")
 const CELL := Vector2(192, 204)
@@ -28,7 +30,7 @@ void fragment() {
 """
 
 var landed := false
-var loose_limb: Sprite3D
+var loose_limb: Node3D
 
 static var _shadow_shader: Shader
 static var _shadow_plane: PlaneMesh
@@ -58,9 +60,13 @@ var _loose_axis: Vector3
 var _loose_span := 0.0
 var _loose_spin := 0.0
 var _loose_landed := false
+var _missing_part := -1
+var _native_death_time := 0.0
+var _limb_only := false
+var _loose_initial_axis: Vector3
 
 
-static func spawn(parent: Node3D, actor: Node3D, camera: Camera3D, officer: bool, direction: Vector3, hit_point: Vector3, force: float, random: RandomNumberGenerator) -> Node3D:
+static func spawn(parent: Node3D, actor: Node3D, camera: Camera3D, officer: bool, direction: Vector3, hit_point: Vector3, force: float, random: RandomNumberGenerator, missing_leg := 0, motion: Node3D = null) -> Node3D:
 	var death := new()
 	death.name = "Death Visual"
 	death._actor = actor
@@ -81,18 +87,96 @@ static func spawn(parent: Node3D, actor: Node3D, camera: Camera3D, officer: bool
 	death._view_offset = 10 if death._rear_at_rest else 0
 	death._scale = 1.12 if officer else 1.0
 	death._lifetime = random.randf_range(7.0, 8.6)
-	death._choose_separation(hit_point, hit_side, force, random)
+	if missing_leg == 0:
+		death._choose_separation(hit_point, hit_side, force, random)
+	else:
+		death._missing_part = Part.LEFT_LEG if missing_leg < 0 else Part.RIGHT_LEG
 	death._loose_spin = death._mirror * random.randf_range(4.0, 6.5)
-	death._make_poses()
 	parent.add_child(death, true)
+	actor.reparent(death)
 	death._rig = Node3D.new()
 	death._rig.name = "Collapse Rig"
-	death._rig.visible = false
 	death.add_child(death._rig)
-	actor.reparent(death)
+	if is_instance_valid(motion) and motion.has_method("play_death"):
+		death._native_death_time = float(motion.call("play_death", direction, missing_leg != 0))
+	if death._native_death_time > 0.0:
+		death._detach_native_hit(actor, motion, hit_point, officer)
+		for child in actor.get_children():
+			if child is Label3D:
+				child.hide()
+		death._shadow = death._make_shadow()
+		return death
+	death._rig.visible = false
+	death._make_poses()
+	if missing_leg != 0:
+		death._elapsed = POSE_TIMES[2]
 	death._make_parts(OFFICER_ART if officer else WALKER_ART)
 	death._shadow = death._make_shadow()
 	return death
+
+
+func _detach_native_hit(actor: Node3D, motion: Node3D, hit_point: Vector3, officer: bool) -> void:
+	if _severed < 0 or not motion.has_method("limb_segment"):
+		return
+	var hit_side := (hit_point - _origin).dot(actor.global_basis.x)
+	var left := hit_side < 0.0 if absf(hit_side) > 0.10 else _severed in [Part.LEFT_ARM, Part.LEFT_LEG]
+	var arm := _severed in [Part.LEFT_ARM, Part.RIGHT_ARM]
+	var side := -1.0 if left else 1.0
+	var name_prefix := "left" if left else "right"
+	var part := StringName(name_prefix + ("_arm" if arm else "_leg"))
+	var part_index := (Part.LEFT_ARM if left else Part.RIGHT_ARM) if arm else (Part.LEFT_LEG if left else Part.RIGHT_LEG)
+	var joints: PackedVector3Array = motion.call("limb_segment", part)
+	if joints.size() != 2:
+		return
+	var source: MeshInstance3D = motion.call("limb_mesh", part)
+	var detached := spawn_lost_limb(self, _camera, _origin.y, officer, part_index, actor.global_basis.x * side, joints, _impact, source)
+	loose_limb = detached.get("loose_limb")
+	motion.call("set_limb_lost", part)
+
+
+static func spawn_lost_limb(parent: Node3D, camera: Camera3D, floor_y: float, officer: bool, part_index: int, side_axis: Vector3, segment: PackedVector3Array, direction: Vector3, source: MeshInstance3D) -> Node3D:
+	var limb := new()
+	limb.name = "Detached Limb"
+	limb._limb_only = true
+	limb._severed = part_index
+	limb._camera = camera
+	limb._origin = Vector3(segment[0].x, floor_y, segment[0].z)
+	limb._scale = 1.12 if officer else 1.0
+	limb._lifetime = 7.5
+	limb._side_axis = side_axis.normalized()
+	limb._impact = direction.slide(Vector3.UP).normalized()
+	limb._fall_axis = limb._impact if not limb._impact.is_zero_approx() else limb._side_axis.cross(Vector3.UP).normalized()
+	limb._loose_spin = 5.4
+	parent.add_child(limb, true)
+	limb._rig = Node3D.new()
+	limb.add_child(limb._rig)
+	var pivot := (segment[0] + segment[1]) * 0.5
+	var part := limb._bake_limb(source, pivot)
+	if part == null:
+		part = limb._make_part(OFFICER_ART if officer else WALKER_ART, part_index, 0)
+		limb._rig.add_child(part)
+	limb._separate(part, segment[0], segment[1])
+	limb._loose_velocity = limb._impact * 0.65 + side_axis * 2.9 + Vector3.UP * 1.42
+	limb._advance_limb(0.0, 1.0)
+	return limb
+
+
+func _bake_limb(source: MeshInstance3D, pivot: Vector3) -> Node3D:
+	if not is_instance_valid(source) or source.skin == null or DisplayServer.get_name() == "headless":
+		return null
+	var baked := source.bake_mesh_from_current_skeleton_pose()
+	if baked == null or baked.get_surface_count() == 0:
+		return null
+	var holder := Node3D.new()
+	_rig.add_child(holder)
+	holder.global_position = pivot
+	var part := MeshInstance3D.new()
+	part.mesh = baked
+	for surface in baked.get_surface_count():
+		part.set_surface_override_material(surface, source.get_active_material(surface))
+	holder.add_child(part)
+	part.global_transform = source.global_transform
+	return holder
 
 
 func _choose_separation(hit_point: Vector3, hit_side: float, force: float, random: RandomNumberGenerator) -> void:
@@ -164,20 +248,26 @@ func _pose(hip: Vector3, chest: Vector3, crown: Vector3,
 
 func _make_parts(atlas: Texture2D) -> void:
 	for index in PART_JOINTS.size():
-		var part := Sprite3D.new()
-		part.name = "Body Part %d" % index
-		part.texture = atlas
-		part.region_enabled = true
-		var cell := index + _view_offset
-		part.region_rect = Rect2(Vector2(cell % 5, floori(cell / 5.0)) * CELL, CELL)
-		part.pixel_size = 1.0 / ANCHOR_SPAN
-		part.offset.y = -6.0
-		part.alpha_cut = SpriteBase3D.ALPHA_CUT_OPAQUE_PREPASS
-		part.double_sided = false
-		part.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var part := _make_part(atlas, index, _view_offset)
+		part.visible = index != _missing_part
 		_rig.add_child(part)
 		_parts.append(part)
+
+
+func _make_part(atlas: Texture2D, index: int, view_offset: int) -> Sprite3D:
+	var part := Sprite3D.new()
+	part.name = "Body Part %d" % index
+	part.texture = atlas
+	part.region_enabled = true
+	var cell := index + view_offset
+	part.region_rect = Rect2(Vector2(cell % 5, floori(cell / 5.0)) * CELL, CELL)
+	part.pixel_size = 1.0 / ANCHOR_SPAN
+	part.offset.y = -6.0
+	part.alpha_cut = SpriteBase3D.ALPHA_CUT_OPAQUE_PREPASS
+	part.double_sided = false
+	part.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return part
 
 
 func _make_shadow() -> MeshInstance3D:
@@ -200,19 +290,29 @@ func _make_shadow() -> MeshInstance3D:
 
 func _process(delta: float) -> void:
 	_elapsed += delta
+	if _elapsed >= _lifetime:
+		queue_free()
+		return
+	var opacity := 1.0 - smoothstep(_lifetime - 0.70, _lifetime, _elapsed)
+	if _limb_only:
+		_advance_limb(delta, opacity)
+		landed = _loose_landed
+		_shadow_material.set_shader_parameter("opacity", opacity)
+		return
+	if _native_death_time > 0.0:
+		landed = _elapsed >= _native_death_time
+		var extension := smoothstep(0.13, minf(1.15, _native_death_time), _elapsed)
+		_place_shadow(_origin + _fall_axis * extension * 0.47, extension, opacity)
+		return
 	if _elapsed < REPLACE_TIME:
 		return
 	if not _rig.visible:
 		_actor.hide()
 		_actor.queue_free()
 		_rig.visible = true
-	if _elapsed >= _lifetime:
-		queue_free()
-		return
 	if landed and (_severed < 0 or (_loose_landed and _loose_velocity.length_squared() < 0.002)) and _elapsed < _lifetime - 0.70:
 		return
 	landed = _elapsed >= POSE_TIMES[-1]
-	var opacity := 1.0 - smoothstep(_lifetime - 0.70, _lifetime, _elapsed)
 	var stage := 0
 	while stage < POSE_TIMES.size() - 2 and _elapsed >= POSE_TIMES[stage + 1]:
 		stage += 1
@@ -263,11 +363,12 @@ func _place_part(part: Sprite3D, start: Vector3, finish: Vector3, width: float, 
 	part.modulate = Color(0.96, 0.92, 0.89, opacity)
 
 
-func _separate(part: Sprite3D, start: Vector3, finish: Vector3) -> void:
+func _separate(part: Node3D, start: Vector3, finish: Vector3) -> void:
 	loose_limb = part
 	part.name = "Detached Leg" if _severed >= 7 else "Detached Arm"
 	_loose_center = (start + finish) * 0.5
 	_loose_axis = (start - finish).normalized()
+	_loose_initial_axis = _loose_axis
 	_loose_span = start.distance_to(finish)
 	var throw_side := 1.0 if _severed in [3, 7] else -1.0
 	_loose_velocity = _impact * 1.05 + _side_axis * _mirror * throw_side * 3.25 + Vector3.UP * 1.55
@@ -278,7 +379,7 @@ func _advance_limb(delta: float, opacity: float) -> void:
 	if not _loose_landed:
 		_loose_velocity.y -= delta * 10.4
 		_loose_center += _loose_velocity * delta
-		_loose_axis = _loose_axis.rotated(_fall_axis, _loose_spin * delta)
+		_loose_axis = _loose_axis.rotated(_fall_axis, _loose_spin * delta).normalized()
 		var floor_height := _origin.y + 0.11 + absf(_loose_axis.y) * _loose_span * 0.5
 		if _loose_center.y <= floor_height:
 			_loose_landed = true
@@ -287,13 +388,17 @@ func _advance_limb(delta: float, opacity: float) -> void:
 		var flat := _loose_axis.slide(Vector3.UP).normalized()
 		if flat.is_zero_approx():
 			flat = _side_axis
-		_loose_axis = _loose_axis.slerp(flat, minf(1.0, delta * 15.0))
+		_loose_axis = _loose_axis.lerp(flat, 1.0 - exp(-delta * 15.0)).normalized()
 		_loose_center.y = _origin.y + 0.11 + absf(_loose_axis.y) * _loose_span * 0.5
 		_loose_velocity.y = 0.0
 		_loose_center += _loose_velocity * delta
 		_loose_velocity *= exp(-delta * 13.0)
 	var extent := _loose_axis * _loose_span * 0.5
-	_place_part(loose_limb, _loose_center + extent, _loose_center - extent, WIDTHS[_severed] * _scale, opacity, 0.04)
+	if loose_limb is Sprite3D:
+		_place_part(loose_limb as Sprite3D, _loose_center + extent, _loose_center - extent, WIDTHS[_severed] * _scale, opacity, 0.04)
+	else:
+		var rotation_from_start := Basis(Quaternion(_loose_initial_axis, _loose_axis))
+		loose_limb.global_transform = Transform3D(rotation_from_start, _loose_center)
 	_limb_shadow.global_position = Vector3(_loose_center.x, _origin.y + 0.023, _loose_center.z)
 	_limb_shadow.rotation.y = atan2(_loose_axis.x, _loose_axis.z)
 	_limb_shadow.scale = Vector3(WIDTHS[_severed] * 1.55, 1.0, _loose_span * 1.60) * _scale
@@ -302,6 +407,10 @@ func _advance_limb(delta: float, opacity: float) -> void:
 func _update_shadow(stage: int, progress: float, opacity: float) -> void:
 	var contact := _joint(1, stage, progress).lerp(_joint(0, stage, progress), 0.23)
 	var extension := smoothstep(0.13, 0.70, _elapsed)
+	_place_shadow(contact, extension, opacity)
+
+
+func _place_shadow(contact: Vector3, extension: float, opacity: float) -> void:
 	_shadow.global_position = Vector3(contact.x, _origin.y + 0.019, contact.z)
 	_shadow.rotation.y = atan2(_fall_axis.x, _fall_axis.z)
 	_shadow.scale = Vector3(lerpf(1.10, 1.43, extension), 1.0, lerpf(0.91, 2.92, extension)) * _scale

@@ -3,3 +3,5 @@ exports/
 
 # Locally generated from the licensed Rifle Starter package
 /game/art/hero_mocap*
+/game/art/zombie_mocap*
+/game/art/officer_mocap*

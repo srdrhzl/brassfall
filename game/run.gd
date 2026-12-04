@@ -8,9 +8,12 @@ const Scenery := preload("res://game/scenery.gd")
 const ReferenceStage := preload("res://game/reference_stage.gd")
 const ActorArt := preload("res://game/actor_art.gd")
 const MocapHero := preload("res://game/mocap_hero.gd")
+const MocapZombie := preload("res://game/mocap_zombie.gd")
 const ProjectileFX := preload("res://game/projectile_fx.gd")
 const DeathVisual := preload("res://game/death_visual.gd")
 const CORPSE_LIMIT := 16
+const LEG_DAMAGE_SCALE := 0.48
+const LEG_BREAK_DAMAGE := 20
 const ARENA := Vector2(12.0, 8.0)
 const WALK_SPEED := 2.35
 const JOG_SPEED := 5.2
@@ -26,7 +29,11 @@ const POINT_BLANK := 2.0
 const DISTANT := 5.0
 const BULLET_HEIGHT := 1.37
 const TORSO_HALF_HEIGHT := 0.87
+const MOCAP_TORSO_HALF_HEIGHT := 0.72
 const MOUSE_AIM_GRACE := 1.2
+const UPRIGHT_CONTACT_WINDOWS := [Vector2(0.065, 0.21), Vector2(0.48, 0.70)]
+const CRAWL_CONTACT_WINDOWS := [Vector2(0.43, 0.72)]
+const FALLBACK_CONTACT_WINDOWS := [Vector2(0.35, 0.64)]
 const ACCENT := Color("#efaa68")
 const MINT := Color("#82d6ba")
 const INK := Color("#172126")
@@ -36,6 +43,8 @@ class Fighter extends Node3D:
 	var body: Node3D
 	var visual_actor: Node3D
 	var mocap: MocapHero
+	var zombie_rig: MocapZombie
+	var carried_rifle: Node3D
 	var left_leg: Node3D
 	var right_leg: Node3D
 	var left_arm: Node3D
@@ -46,8 +55,20 @@ class Fighter extends Node3D:
 	var stride := 0.0
 	var pace := 1.0
 	var attack := 0.0
+	var hunger := 0.0
+	var chasing := false
+	var crawling := false
+	var missing_leg := 0
+	var crawl_applied := false
+	var swing_time := -1.0
+	var swing_duration := 0.9
+	var swing_connected := false
+	var swing_hands := PackedVector3Array()
+	var attack_cooldown := 0.0
 	var stagger := 0.0
 	var last_hit_salvo := -1
+	var left_leg_damage := 0
+	var right_leg_damage := 0
 
 
 class Projectile:
@@ -70,6 +91,7 @@ var wave := 1
 var score := 0
 var wave_spawned := 0
 var wave_quota := 0
+var chapter_wave_size := 0
 var wave_delay := 1.4
 var spawn_delay := 0.1
 var waiting_relay := false
@@ -102,6 +124,7 @@ var projectiles: Array[Projectile] = []
 var projectile_fx: ProjectileFX
 var effects: Array[Dictionary] = []
 var corpses: Array[Node3D] = []
+var detached_limbs: Array[Node3D] = []
 var relays: Array[Node3D] = []
 var relay_lights: Array[MeshInstance3D] = []
 var relay_tags: Array[Label3D] = []
@@ -109,6 +132,7 @@ var player: Fighter
 var camera: Camera3D
 var weapon: Node3D
 var rifle_drop: Node3D
+var infected_audio := preload("res://game/infected_audio.gd").new()
 var footsteps := preload("res://game/footsteps.gd").new()
 var rifle_drop_model: Node3D
 var extraction_marker: Node3D
@@ -135,6 +159,7 @@ func _ready() -> void:
 	limb_geometry.rings = 5
 	var chapters: Array = Story.chapters()
 	chapter = chapters[clampi(chapter_index, 0, chapters.size() - 1)]
+	chapter_wave_size = _story_wave_size(chapters)
 	var tint: Color = chapter.color if mode == "story" else Color("#537e7d")
 	_create_camera()
 	var layout := int(chapter.layout) if mode == "story" else 0
@@ -145,6 +170,7 @@ func _ready() -> void:
 	projectile_fx = ProjectileFX.new()
 	projectile_fx.camera = camera
 	add_child(projectile_fx)
+	add_child(infected_audio)
 	add_child(footsteps)
 	player = _create_fighter(false, true)
 	player.position = Vector3(-3.8, 0, 6.5) if using_coastal_plate else Vector3(-1.2, 0, 4.2)
@@ -254,7 +280,7 @@ func _cursor_aim_point(point: Vector2, muzzle_height: float) -> Vector3:
 	var nearest := INF
 	var midpoint := 0.0
 	for enemy in enemies:
-		var interval := _body_interval(origin, ray, enemy)
+		var interval := _shot_interval(origin, ray, enemy)
 		if interval.x < nearest:
 			nearest = interval.x
 			midpoint = (interval.x + interval.y) * 0.5
@@ -281,6 +307,18 @@ func _directional_aim_point(muzzle_height: float) -> Vector3:
 			nearest = ahead
 			target = origin + aim * ahead
 			target.y = _hit_center(enemy).y
+			if Input.is_action_pressed("aim_low") and not enemy.crawling:
+				var aim_line := target
+				var best_offset := INF
+				for side in [-1, 1]:
+					var joints := _leg_segment(enemy, side)
+					if joints.size() != 2:
+						continue
+					var calf := (joints[0] + joints[1]) * 0.5
+					var lateral := Vector2(aim_line.x - calf.x, aim_line.z - calf.z).length_squared()
+					if lateral < best_offset:
+						best_offset = lateral
+						target = calf
 	return target
 
 
@@ -391,18 +429,26 @@ func _process_projectiles(delta: float) -> void:
 		var start := projectile.launch_position + direction * projectile.traveled
 		var step := minf(projectile.speed * delta, projectile.reach - projectile.traveled)
 		var target: Fighter
+		var hit_leg := 0
+		# Bound the full horizontal sweep, including the extended crawl pose.
+		var end := start + direction * step
+		var sweep := Rect2(Vector2(start.x, start.z), Vector2.ZERO).expand(Vector2(end.x, end.z)).grow(3.0)
 		for enemy in enemies:
-			var entry := _body_interval(start, direction, enemy).x
-			if entry <= step:
-				step = entry
+			var at := enemy.global_position
+			if not sweep.has_point(Vector2(at.x, at.z)):
+				continue
+			var interval := _shot_interval(start, direction, enemy)
+			if interval.x <= step:
+				step = interval.x
 				target = enemy
+				hit_leg = int(interval.z)
 		projectile.traveled += step
 		var head := projectile.launch_position + direction * projectile.traveled
 		var tail_length := 0.94 if projectile.pellet_count == 1 else (0.65 if projectile.pellet == 0 else 0.38)
 		var tail := projectile.launch_position + direction * maxf(0.0, projectile.traveled - tail_length)
 		projectile.tracer.draw_segment(tail, head)
 		if is_instance_valid(target):
-			_projectile_impact(projectile, target, head)
+			_projectile_impact(projectile, target, head, hit_leg)
 			effects.append({"node": projectile.tracer, "time": 0.037, "kind": "flash"})
 			projectiles.remove_at(index)
 		elif projectile.traveled >= projectile.reach:
@@ -411,15 +457,30 @@ func _process_projectiles(delta: float) -> void:
 
 
 func _hit_center(enemy: Fighter) -> Vector3:
-	var height := (0.88 * FIGHTER_MODEL_SCALE) if enemy.body.visible else 1.48
+	if enemy.crawling:
+		return enemy.to_global(Vector3(0.0, 0.47, -0.22))
+	var height := (0.88 * FIGHTER_MODEL_SCALE) if is_instance_valid(enemy.body) and enemy.body.visible else 1.48
 	return enemy.global_position + Vector3.UP * height
 
 
 func _body_interval(origin: Vector3, direction: Vector3, enemy: Fighter) -> Vector2:
 	var radius := HIT_RADIUS if enemy.officer else WALKER_RADIUS
 	var radii := Vector3(radius, TORSO_HALF_HEIGHT, radius)
-	# Transform the torso ellipsoid to a unit sphere while retaining world-distance parameters.
-	var offset := (origin - _hit_center(enemy)) / radii
+	var offset := origin - _hit_center(enemy)
+	if enemy.crawling:
+		radii = Vector3(radius, 0.31, 0.58)
+		var axes := enemy.global_basis.orthonormalized().transposed()
+		return _ellipsoid_interval(axes * offset, axes * direction, radii)
+	if is_instance_valid(enemy.zombie_rig):
+		# Leave the shins reachable along the actual low shot line below the waist.
+		offset -= Vector3.UP * 0.10
+		radii.y = MOCAP_TORSO_HALF_HEIGHT
+	return _ellipsoid_interval(offset, direction, radii)
+
+
+func _ellipsoid_interval(offset_world: Vector3, direction: Vector3, radii: Vector3) -> Vector2:
+	# Transform to a unit sphere while retaining world-distance parameters.
+	var offset := offset_world / radii
 	var scaled_direction := direction / radii
 	var direction_squared := scaled_direction.length_squared()
 	var projected := offset.dot(scaled_direction)
@@ -434,7 +495,47 @@ func _body_interval(origin: Vector3, direction: Vector3, enemy: Fighter) -> Vect
 	return Vector2(entry, exit)
 
 
-func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3) -> void:
+func _shot_interval(origin: Vector3, direction: Vector3, enemy: Fighter) -> Vector3:
+	var torso := _body_interval(origin, direction, enemy)
+	var closest := Vector3(torso.x, torso.y, 0.0)
+	for side in [-1, 1]:
+		if enemy.missing_leg == side:
+			continue
+		var joints := _leg_segment(enemy, side)
+		if joints.size() != 2:
+			continue
+		var shin := joints[1] - joints[0]
+		if shin.length_squared() < 0.015:
+			continue
+		var length := shin.length()
+		var vertical := shin / length
+		var perpendicular := Vector3.FORWARD if absf(vertical.dot(Vector3.RIGHT)) > 0.85 else Vector3.RIGHT
+		var across := perpendicular.cross(vertical).normalized()
+		var axes := Basis(across, vertical, across.cross(vertical)).transposed()
+		var middle := (joints[0] + joints[1]) * 0.5
+		var radius := 0.18 if enemy.officer else 0.15
+		var leg := _ellipsoid_interval(axes * (origin - middle), axes * direction, Vector3(radius, length * 0.5 + 0.10, radius))
+		if leg.x < closest.x:
+			closest = Vector3(leg.x, leg.y, side)
+	return closest
+
+
+func _leg_part(side: int) -> StringName:
+	return &"left_leg" if side < 0 else &"right_leg"
+
+
+func _leg_segment(enemy: Fighter, side: int) -> PackedVector3Array:
+	if is_instance_valid(enemy.zombie_rig) and enemy.zombie_rig.has_method("limb_segment"):
+		var posed: PackedVector3Array = enemy.zombie_rig.call("limb_segment", _leg_part(side))
+		if posed.size() == 2:
+			return posed
+	var joint := enemy.left_leg if side < 0 else enemy.right_leg
+	if not is_instance_valid(joint):
+		return PackedVector3Array()
+	return PackedVector3Array([joint.to_global(Vector3(0, -0.28, 0)), joint.to_global(Vector3(0, -0.57, -0.04))])
+
+
+func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, hit_leg := 0) -> void:
 	var offset := projectile.shot_position - enemy.global_position
 	var distance := Vector2(offset.x, offset.z).length()
 	var falloff := lerpf(1.0, 2.0 / 3.0, smoothstep(POINT_BLANK, DISTANT, distance))
@@ -442,7 +543,9 @@ func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3) 
 	var pellet := projectile.pellet
 	var count := projectile.pellet_count
 	# Partition the rounded damage of one trigger across its pellets.
-	enemy.hp -= floori(float(budget * (pellet + 1)) / count) - floori(float(budget * pellet) / count)
+	var damage := floori(float(budget * (pellet + 1)) / count) - floori(float(budget * pellet) / count)
+	var leg_damage := maxi(1, roundi(damage * LEG_DAMAGE_SCALE))
+	enemy.hp -= damage if hit_leg == 0 else leg_damage
 	var first_hit := enemy.last_hit_salvo != projectile.salvo
 	if first_hit:
 		enemy.last_hit_salvo = projectile.salvo
@@ -453,6 +556,50 @@ func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3) 
 	if enemy.hp <= 0:
 		var impact_force := 0.22 if count == 1 else lerpf(1.0, 0.25, smoothstep(POINT_BLANK, DISTANT, distance))
 		_kill(enemy, projectile.direction, point, impact_force)
+	elif hit_leg != 0:
+		_damage_leg(enemy, hit_leg, leg_damage, projectile.direction)
+
+
+func _damage_leg(enemy: Fighter, side: int, damage: int, direction: Vector3) -> void:
+	if enemy.missing_leg != 0:
+		return
+	if side < 0:
+		enemy.left_leg_damage += damage
+	else:
+		enemy.right_leg_damage += damage
+	var accumulated := enemy.left_leg_damage if side < 0 else enemy.right_leg_damage
+	if accumulated < LEG_BREAK_DAMAGE + (4 if enemy.officer else 0):
+		return
+	var segment := _leg_segment(enemy, side)
+	var leg := _leg_part(side)
+	if segment.size() == 2:
+		var source: MeshInstance3D
+		if is_instance_valid(enemy.zombie_rig) and enemy.zombie_rig.has_method("limb_mesh"):
+			source = enemy.zombie_rig.call("limb_mesh", leg) as MeshInstance3D
+		var side_axis := enemy.global_basis.x.normalized() * side
+		var index := DeathVisual.Part.LEFT_LEG if side < 0 else DeathVisual.Part.RIGHT_LEG
+		_prune_effect_nodes(detached_limbs)
+		detached_limbs.append(DeathVisual.spawn_lost_limb(self, camera, enemy.global_position.y, enemy.officer, index, side_axis, segment, direction, source))
+	enemy.missing_leg = side
+	enemy.crawling = true
+	enemy.attack = 0.0
+	enemy.stagger = maxf(enemy.stagger, 0.28)
+	if is_instance_valid(enemy.zombie_rig) and enemy.zombie_rig.has_method("set_limb_lost"):
+		enemy.zombie_rig.call("set_limb_lost", leg)
+	else:
+		_shorten_fallback_leg(enemy.left_leg if side < 0 else enemy.right_leg)
+
+
+func _shorten_fallback_leg(joint: Node3D) -> void:
+	if not is_instance_valid(joint):
+		return
+	for child in joint.get_children():
+		if child is MeshInstance3D:
+			if child.mesh == limb_geometry:
+				child.position.y *= 0.49
+				child.scale.y *= 0.49
+			else:
+				child.hide()
 
 
 func _walker_health() -> int:
@@ -466,10 +613,24 @@ func _play_hit(fighter: Fighter) -> void:
 
 func _prepare_wave() -> void:
 	wave_spawned = 0
-	wave_quota = Survival.quota(wave) if mode == "survival" else int(chapter.quota)
+	wave_quota = Survival.quota(wave) if mode == "survival" else chapter_wave_size + mini(3, wave - 1)
 	spawn_delay = 0.15
 	wave_delay = 1.4 if wave == 1 else 1.2
 	waiting_relay = false
+
+
+func _story_wave_size(chapters: Array) -> int:
+	var prior_total := 0
+	var minimum := 0
+	var quota := 0
+	for index in range(clampi(chapter_index, 0, chapters.size() - 1) + 1):
+		var entry: Dictionary = chapters[index]
+		var count := int(entry.waves)
+		var extra := floori(count * (count - 1) * 0.5)
+		minimum = maxi(minimum, int(entry.quota))
+		quota = maxi(minimum, ceili(float(prior_total + 1 - extra) / count))
+		prior_total = quota * count + extra
+	return quota
 
 
 func _process_wave(delta: float) -> void:
@@ -478,12 +639,12 @@ func _process_wave(delta: float) -> void:
 	if wave_delay > 0.0:
 		wave_delay -= delta
 		return
-	var cap := Survival.cap_enemies(wave) if mode == "survival" else mini(16, 5 + floori(chapter_index / 2.0))
+	var cap := Survival.cap_enemies(wave) if mode == "survival" else mini(14, 5 + floori(chapter_index / 2.0))
 	if wave_spawned < wave_quota:
 		spawn_delay -= delta
 		if spawn_delay <= 0.0 and enemies.size() < cap:
 			_spawn_enemy()
-			spawn_delay = 0.60 if mode == "survival" else maxf(0.39, 0.78 - chapter_index * 0.02)
+			spawn_delay = lerpf(0.78, 0.41, _infected_pressure())
 		return
 	if not enemies.is_empty():
 		return
@@ -516,40 +677,166 @@ func _spawn_enemy() -> void:
 		if point.distance_squared_to(player.position) > 40.0:
 			break
 	enemy.gait = random.randf_range(0.0, TAU)
-	var speed := Survival.speed(wave) if mode == "survival" else 1.36 + 0.06 * chapter_index + 0.09 * (wave - 1)
-	enemy.pace = speed * random.randf_range(0.87, 1.14) * (1.13 if officer else 1.0)
+	enemy.pace = random.randf_range(0.91, 1.12) * (1.08 if officer else 1.0)
 	enemies.append(enemy)
 	wave_spawned += 1
 	if officer:
 		_show_feedback("Dönüşmüş özel harekâtçı yaklaşıyor")
 
 
+func _infected_pressure() -> float:
+	if mode == "survival":
+		return Survival.pressure(wave)
+	return clampf((chapter_index + 0.55 * (wave - 1)) / 20.0, 0.0, 1.0)
+
+
 func _move_enemies(delta: float) -> void:
+	var pressure := _infected_pressure()
 	for enemy in enemies:
 		var offset := player.position - enemy.position
 		var distance := offset.length()
-		enemy.attack = maxf(0.0, enemy.attack - delta)
 		enemy.stagger = maxf(0.0, enemy.stagger - delta)
-		enemy.rotation.y = lerp_angle(enemy.rotation.y, atan2(-offset.x, -offset.z), minf(delta * 11.0, 1.0))
-		var pace := enemy.pace * (0.22 if enemy.stagger > 0.0 else 1.0)
-		if distance > 0.8:
-			var direction := Vector3.ZERO
-			for neighbor in enemies:
-				if neighbor == enemy:
-					continue
-				var separation := enemy.position - neighbor.position
-				var spacing := separation.length_squared()
-				if spacing > 0.001 and spacing < 0.67:
-					direction += separation.normalized() * (1.0 - sqrt(spacing) / 0.82)
-			direction += offset.normalized()
-			_move_in_arena(enemy, direction.limit_length() * pace * delta, 0.4)
-		elif enemy.attack <= 0.0:
-			enemy.attack = 0.88
-			if immunity <= 0.0:
-				_damage_player(27 if enemy.officer else 18)
-				if ended:
-					return
-		_animate_fighter(enemy, pace / 2.4, delta)
+		enemy.attack_cooldown = maxf(0.0, enemy.attack_cooldown - delta)
+		if distance < lerpf(5.0, 10.3, pressure):
+			enemy.hunger = move_toward(enemy.hunger, 1.0, delta * lerpf(0.48, 1.24, pressure))
+		else:
+			enemy.hunger = move_toward(enemy.hunger, 0.0, delta * 0.34)
+		enemy.chasing = enemy.hunger > (0.36 if enemy.chasing else 0.66)
+		if enemy.crawling and not enemy.crawl_applied:
+			_enter_enemy_crawl(enemy)
+		if enemy.swing_time >= 0.0:
+			_advance_enemy_swing(enemy, pressure, delta)
+			if ended:
+				return
+			continue
+		if enemy.zombie_rig != null and enemy.zombie_rig.collapse_left > 0.0:
+			enemy.zombie_rig.locomote(&"crawl", 0.0, delta)
+			continue
+
+		var facing := atan2(-offset.x, -offset.z)
+		if distance > 0.001:
+			enemy.rotation.y = lerp_angle(enemy.rotation.y, facing, minf(delta * 11.0, 1.0))
+		var attack_reach := (1.05 if enemy.crawling else 0.96)
+		if distance <= attack_reach and enemy.attack_cooldown <= 0.0 and enemy.stagger <= 0.0:
+			if distance > 0.001:
+				enemy.rotation.y = facing
+			_begin_enemy_swing(enemy)
+			continue
+
+		var animation: StringName = &"walk"
+		var pace := lerpf(0.70, 0.94, pressure)
+		if enemy.crawling:
+			animation = &"crawl"
+			pace = lerpf(0.41, 0.73, pressure)
+		elif enemy.chasing:
+			animation = &"chase"
+			pace = lerpf(1.35, 2.06, pressure)
+			if pressure > 0.41 and enemy.hunger > 0.82 and enemy.pace >= 1.01:
+				animation = &"sprint"
+				pace = lerpf(1.85, 3.15, pressure)
+		pace *= enemy.pace * (0.22 if enemy.stagger > 0.0 else 1.0)
+		var before := enemy.position
+		if distance > attack_reach * 0.81:
+			var step := minf(pace * delta, distance - attack_reach * 0.81)
+			_move_in_arena(enemy, _enemy_separation(enemy, offset) * step, 0.4)
+		var speed := enemy.position.distance_to(before) / delta
+		if enemy.zombie_rig != null:
+			if speed < 0.004 and not enemy.crawling:
+				animation = &"idle"
+			enemy.zombie_rig.locomote(animation, speed, delta)
+		else:
+			_animate_fighter(enemy, speed / 2.15, delta)
+
+
+func _enemy_separation(enemy: Fighter, offset: Vector3) -> Vector3:
+	var direction := offset.normalized()
+	for neighbor in enemies:
+		if neighbor == enemy:
+			continue
+		var separation := enemy.position - neighbor.position
+		var spacing := separation.length_squared()
+		if spacing > 0.001 and spacing < 0.67:
+			direction += separation.normalized() * (1.0 - sqrt(spacing) / 0.82)
+	return direction.limit_length()
+
+
+func _enter_enemy_crawl(enemy: Fighter) -> void:
+	enemy.crawl_applied = true
+	enemy.swing_time = -1.0
+	enemy.swing_hands.clear()
+	enemy.attack = 0.0
+	enemy.attack_cooldown = 0.38
+	if enemy.zombie_rig != null:
+		enemy.zombie_rig.enter_crawl()
+	else:
+		if is_instance_valid(enemy.visual_actor):
+			enemy.visual_actor.hide()
+		enemy.body.show()
+
+
+func _begin_enemy_swing(enemy: Fighter) -> void:
+	enemy.swing_time = 0.0
+	enemy.swing_connected = false
+	enemy.swing_duration = 0.92
+	if enemy.zombie_rig != null:
+		enemy.swing_duration = enemy.zombie_rig.begin_attack(enemy.crawling)
+	else:
+		_animate_fighter(enemy, 0.0, 0.0)
+	enemy.attack = enemy.swing_duration
+	enemy.swing_hands = _enemy_hands(enemy)
+	infected_audio.windup(enemy.global_position, player.global_position, camera.global_basis.x, enemy.hunger, enemy.crawling)
+
+
+func _advance_enemy_swing(enemy: Fighter, pressure: float, delta: float) -> void:
+	var previous := enemy.swing_time
+	enemy.swing_time = minf(enemy.swing_time + delta, enemy.swing_duration)
+	enemy.attack = enemy.swing_duration - enemy.swing_time
+	if enemy.zombie_rig != null:
+		enemy.zombie_rig.advance_attack(enemy.swing_time - previous)
+	else:
+		_animate_fighter(enemy, 0.0, delta)
+	var hands_now := _enemy_hands(enemy)
+	if not enemy.swing_connected:
+		_check_enemy_contact(enemy, previous, hands_now)
+	enemy.swing_hands = hands_now
+	if enemy.swing_time >= enemy.swing_duration:
+		enemy.swing_time = -1.0
+		enemy.attack = 0.0
+		enemy.attack_cooldown = lerpf(0.66, 0.32, pressure)
+
+
+func _enemy_hands(enemy: Fighter) -> PackedVector3Array:
+	if enemy.zombie_rig != null:
+		return enemy.zombie_rig.hand_positions()
+	return PackedVector3Array([
+		enemy.left_arm.to_global(Vector3(0, -0.49, 0)),
+		enemy.right_arm.to_global(Vector3(0, -0.49, 0)),
+	])
+
+
+func _check_enemy_contact(enemy: Fighter, previous: float, hands_now: PackedVector3Array) -> void:
+	var span := enemy.swing_time - previous
+	if span <= 0.0:
+		return
+	var windows := FALLBACK_CONTACT_WINDOWS
+	if enemy.zombie_rig != null:
+		windows = CRAWL_CONTACT_WINDOWS if enemy.crawling else UPRIGHT_CONTACT_WINDOWS
+	var hero_bottom := player.global_position + Vector3.UP * 0.13
+	var hero_top := player.global_position + Vector3.UP * 1.64
+	for window: Vector2 in windows:
+		var from := maxf(previous, window.x * enemy.swing_duration)
+		var to := minf(enemy.swing_time, window.y * enemy.swing_duration)
+		if from > to:
+			continue
+		for index in mini(enemy.swing_hands.size(), hands_now.size()):
+			var a := enemy.swing_hands[index].lerp(hands_now[index], (from - previous) / span)
+			var b := enemy.swing_hands[index].lerp(hands_now[index], (to - previous) / span)
+			var nearest := Geometry3D.get_closest_points_between_segments(a, b, hero_bottom, hero_top)
+			if nearest[0].distance_squared_to(nearest[1]) <= 0.47 * 0.47:
+				enemy.swing_connected = true
+				if immunity <= 0.0:
+					_damage_player(12 if enemy.crawling else (27 if enemy.officer else 18))
+				return
 
 
 func _damage_player(damage: int) -> void:
@@ -566,13 +853,19 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, impact_forc
 	enemies.erase(enemy)
 	score += Survival.kill_points(wave) if mode == "survival" else (180 if enemy.officer else 100)
 	if enemy.officer and not has_rifle and not is_instance_valid(rifle_drop):
+		if is_instance_valid(enemy.carried_rifle):
+			enemy.carried_rifle.hide()
 		_spawn_rifle(enemy.position)
-	for index in range(corpses.size() - 1, -1, -1):
-		if not is_instance_valid(corpses[index]):
-			corpses.remove_at(index)
-	if corpses.size() >= CORPSE_LIMIT:
-		corpses.pop_front().queue_free()
-	corpses.append(DeathVisual.spawn(self, enemy, camera, enemy.officer, direction, point, impact_force, random))
+	_prune_effect_nodes(corpses)
+	corpses.append(DeathVisual.spawn(self, enemy, camera, enemy.officer, direction, point, impact_force, random, enemy.missing_leg, enemy.zombie_rig))
+
+
+func _prune_effect_nodes(nodes: Array[Node3D]) -> void:
+	for index in range(nodes.size() - 1, -1, -1):
+		if not is_instance_valid(nodes[index]):
+			nodes.remove_at(index)
+	if nodes.size() >= CORPSE_LIMIT:
+		nodes.pop_front().queue_free()
 
 
 func _finish(victory: bool) -> void:
@@ -720,6 +1013,14 @@ func _create_fighter(officer: bool, is_player := false) -> Fighter:
 	fighter.body = Node3D.new()
 	fighter.body.scale = Vector3.ONE * FIGHTER_MODEL_SCALE
 	fighter.add_child(fighter.body)
+	if not is_player:
+		fighter.zombie_rig = MocapZombie.attach(fighter, officer) as MocapZombie
+		if fighter.zombie_rig != null:
+			fighter.body.hide()
+			if officer:
+				_attach_slung_rifle(fighter)
+				_world_label(fighter, "ÖZEL HAREKÂT", 2.72, Color("#ddece6"))
+			return fighter
 	var torso_color := Color("#c57743") if is_player else Color("#77776c")
 	if officer:
 		torso_color = Color("#384d5c")
@@ -782,6 +1083,19 @@ func _create_fighter(officer: bool, is_player := false) -> Fighter:
 	return fighter
 
 
+func _attach_slung_rifle(officer: Fighter) -> void:
+	var carrier := officer.zombie_rig.model.find_child("Back carrier", true, false) as Node3D
+	if carrier == null:
+		return
+	var gun := _weapon_model(carrier, true)
+	# Mount in world units so the imported skeleton's centimeter scale is immaterial.
+	var basis_on_back := officer.global_basis.orthonormalized().rotated(officer.global_basis.x.normalized(), deg_to_rad(85))
+	basis_on_back = basis_on_back.rotated(officer.global_basis.z.normalized(), deg_to_rad(-29))
+	gun.global_transform = Transform3D(basis_on_back.scaled(Vector3.ONE * 0.90),
+			carrier.global_position + officer.global_basis.z.normalized() * 0.11)
+	officer.carried_rifle = gun
+
+
 func _foot_contact(at: Vector3, is_player: bool) -> void:
 	if not is_instance_valid(player) or ended:
 		return
@@ -806,10 +1120,16 @@ func _animate_fighter(fighter: Fighter, stride: float, delta: float) -> void:
 	if is_instance_valid(fighter.visual_actor):
 		fighter.visual_actor.call("set_motion", fighter.stride, fighter.gait)
 	if fighter != player:
-		fighter.body.rotation.x = -0.17 + fighter.stagger * 0.65
-		var reach := 0.65 if fighter.attack > 0.66 else 0.0
+		fighter.body.rotation.x = -1.14 if fighter.crawling else (-0.17 + fighter.stagger * 0.65)
+		if fighter.crawling:
+			fighter.body.position.y = 0.31
+			fighter.body.position.z = 0.76
+		var phase := fighter.swing_time / fighter.swing_duration
+		var reach := sin(PI * clampf((phase - 0.17) / 0.67, 0.0, 1.0)) * 0.68
 		fighter.left_arm.rotation.x = 0.92 - step * 0.21 + reach
 		fighter.right_arm.rotation.x = 1.08 + step * 0.29 + reach
+		fighter.left_arm.rotation.z = reach * 0.38
+		fighter.right_arm.rotation.z = -reach * 0.38
 
 
 func _world_label(parent: Node3D, message: String, height: float, color: Color) -> Label3D:

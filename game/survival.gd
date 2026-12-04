@@ -13,12 +13,16 @@ static func quota(wave: int) -> int:
 
 
 static func cap_enemies(wave: int) -> int:
-	return mini(24, 5 + floori((maxi(1, wave) - 1) / 2.0))
+	return 5 + floori((clampi(wave, 1, 27) - 1) / 2.0)
 
 
 static func speed(wave: int) -> float:
+	return lerpf(1.35, 2.06, pressure(wave))
+
+
+static func pressure(wave: int) -> float:
 	var difficulty := maxi(1, wave) - 1
-	return 1.35 + 1.45 * (1.0 - exp(-0.075 * difficulty))
+	return 1.0 - exp(-0.065 * difficulty)
 
 
 static func kill_points(wave: int) -> int:

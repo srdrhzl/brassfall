@@ -10,6 +10,7 @@ Godot 4.7.2 ve GDScript ile geliştirilen, yukarıdan kameralı tek oyunculu hay
 | Hareket | WASD / yön tuşları | Sol çubuk |
 | Koşu | Shift'i basılı tut | LB'yi basılı tut |
 | Nişan ve ateş | Fare, sol tık | Sağ çubuk, sağ tetik |
+| Bacağa nişan al | Fareyi baldıra getir | LT basılıyken sağ çubuk |
 | Silahı al / görev hedefini kullan | F | A |
 | Doldur | R | X |
 | Silah değiştir | Tab | Y |
@@ -17,9 +18,23 @@ Godot 4.7.2 ve GDScript ile geliştirilen, yukarıdan kameralı tek oyunculu hay
 
 Açılış sahnesi için özel hazırlanmış sabit açılı çevre görseli, gerçek zamanlı oynanış ve efektlerle birleştirilir. Hikâyedeki her konum ayrı bir çevre görseli kullanır. Yedek çevreler prosedürel 3D olarak oluşturulur. Grafikler ve bölüm dengesi geliştirme aşamasındadır.
 
-## Hareket ve atış · v0.3.1
+## Zombiler · v0.4.0
 
-Zombiler, özel harekâtçı ve yedek kahraman çizimleri sekiz yöne döner. Her yönde sekiz yürüyüş pozu ve ayrı bir bekleme pozu kullanılır. Kat edilen mesafe, ayak basışı ve adım sesleri birlikte ilerler. Geri yürürken döngü tersine işler.
+Yürüyenler uzaktan ağır adımlarla yaklaşır. Oyuncu yakındayken açlıkları artar ve kovalamaya geçerler. Hikâyenin ilerleyen bölümlerinde ve Survival'ın ileri dalgalarında daha uzaktan hızlanır, saldırılar arasında daha kısa dinlenir ve sahaya daha sık girerler. Yakın saldırı oyuncunun yanında başlar. Hasar, saldırı hareketindeki elin oyuncuya temas ettiği anda uygulanır.
+
+Baldıra yeterli hasar alan ve hâlâ canlı olan zombi bacağını kaybeder. Yere düşüp kollarıyla ilerler ve oyuncuya uzanır. Dönüşmüş özel harekâtçının da puanı ve tüfeği son vuruşta verilir.
+
+Projede yerel olarak açılmış Zombie Starter paketinden iki özel modeli oluşturmak için aşağıdaki komutları çalıştırın.
+
+```sh
+blender --background --python tools/build_zombie_mocap.py -- \
+  --source "/path/to/FBX_Zombie_27_Starter" --output-dir game/art
+godot --headless --editor --import
+```
+
+## Kahraman ve atış
+
+Yedek karakter çizimleri sekiz yöne döner. Her yönde sekiz yürüyüş pozu ve ayrı bir bekleme pozu kullanılır. Kat edilen mesafe, ayak basışı ve adım sesleri birlikte ilerler. Geri yürürken döngü tersine işler.
 
 Mermi izi ve isabet testi görünen namlu ucundan aynı doğru boyunca ilerler. Ölümlerde dizler bükülür, kalça ve omuzlar zemine iner. Bazı öldürücü isabetlerde önkol veya alt bacak ayrılarak bağımsız yere düşer. Sahnede en fazla 16 ceset görünür.
 
