@@ -10,6 +10,7 @@ const ActorArt := preload("res://game/actor_art.gd")
 const MocapHero := preload("res://game/mocap_hero.gd")
 const MocapZombie := preload("res://game/mocap_zombie.gd")
 const ProjectileFX := preload("res://game/projectile_fx.gd")
+const ProjectileSurfaces := preload("res://game/projectile_surfaces.gd")
 const CombatAudio := preload("res://game/combat_audio.gd")
 const DeathVisual := preload("res://game/death_visual.gd")
 const CORPSE_LIMIT := 16
@@ -36,7 +37,13 @@ const CAPACITY := [4, 24]
 const HIT_RADIUS := 0.47
 const WALKER_RADIUS := 0.42
 const PELLET_SPEEDS := [23.0, 24.2, 22.5, 21.6, 24.6]
+const RICOCHET_OFFSET := 0.028
+const RICOCHET_SPEED := 0.61
+const RICOCHET_REACH := 3.6
+const RICOCHET_DAMAGE := 0.45
 const SHOT_INTERVALS := [0.63, 0.11]
+const SHOTGUN_EJECT_TIME := 0.25
+const SHOTGUN_CYCLE_TIME := 0.45
 const POINT_BLANK := 2.0
 const DISTANT := 5.0
 const BULLET_HEIGHT := 1.37
@@ -87,7 +94,8 @@ class Fighter extends Node3D:
 
 
 class Projectile:
-	var launch_position: Vector3
+	var position: Vector3
+	var segment_origin: Vector3
 	var shot_position: Vector3
 	var direction: Vector3
 	var traveled := 0.0
@@ -97,6 +105,7 @@ class Projectile:
 	var pellet: int
 	var pellet_count: int
 	var tracer: ProjectileFX.Tracer
+	var ricocheted := false
 
 var mode := "story"
 var chapter_index := 0
@@ -116,6 +125,9 @@ var immunity := 0.0
 var fire_delay := 0.0
 var recoil := 0.0
 var reload_delay := 0.0
+var shotgun_cycle := -1.0
+var shotgun_exit := Transform3D.IDENTITY
+var shotgun_carrier_velocity := Vector3.ZERO
 var selected_weapon := 0
 var ammo := [4, 24]
 var has_rifle := false
@@ -141,7 +153,11 @@ var limb_geometry := CapsuleMesh.new()
 var enemies: Array[Fighter] = []
 var projectiles: Array[Projectile] = []
 var gun_vfx := preload("res://game/gun_vfx.gd").new()
+var casings := preload("res://game/casings.gd").new()
+var casing_audio := preload("res://game/casing_audio.gd").new()
 var projectile_fx: ProjectileFX
+var projectile_surfaces: ProjectileSurfaces
+var coastal_rocks: Node3D
 var effects: Array[Dictionary] = []
 var corpses: Array[Node3D] = []
 var detached_limbs: Array[Node3D] = []
@@ -185,15 +201,26 @@ func _ready() -> void:
 	var tint: Color = chapter.color if mode == "story" else Color("#537e7d")
 	_create_camera()
 	var layout := int(chapter.layout) if mode == "story" else 0
-	using_reference_stage = ReferenceStage.build(self, camera, layout)
+	var plate_size := ReferenceStage.build(self, camera, layout)
+	using_reference_stage = plate_size != Vector2.ZERO
+	projectile_surfaces = ProjectileSurfaces.new(layout, camera, plate_size)
 	using_coastal_plate = layout == 0 and using_reference_stage
+	if using_coastal_plate:
+		coastal_rocks = Node3D.new()
+		coastal_rocks.name = "Painted rock colliders"
+		add_child(coastal_rocks)
+		_update_coastal_rocks()
+		get_viewport().size_changed.connect(_update_coastal_rocks)
 	if not using_reference_stage:
 		Scenery.build(self, layout, tint, ARENA)
 	projectile_fx = ProjectileFX.new()
 	projectile_fx.camera = camera
 	add_child(projectile_fx)
 	add_child(gun_vfx)
-	projectile_fx.ground_surface = &"concrete" if layout >= 5 and layout < 15 else &"earth"
+	add_child(casings)
+	add_child(casing_audio)
+	casings.casing_contact.connect(_on_casing_contact)
+	projectile_fx.surface_at = projectile_surfaces.floor_at
 	add_child(infected_audio)
 	add_child(footsteps)
 	player = _create_fighter(false, true)
@@ -206,6 +233,13 @@ func _ready() -> void:
 	_create_audio()
 	_prepare_wave()
 	_update_hud()
+
+
+func _update_coastal_rocks() -> void:
+	for rock in coastal_rocks.get_children():
+		coastal_rocks.remove_child(rock)
+		rock.queue_free()
+	projectile_surfaces.add_coastal_rocks(coastal_rocks)
 
 
 func _exit_tree() -> void:
@@ -316,6 +350,10 @@ func _cursor_aim_point(point: Vector2, muzzle_height: float, ground_on_miss := f
 		if interval.x < nearest:
 			nearest = interval.x
 			midpoint = (interval.x + interval.y) * 0.5
+	var pick := PhysicsRayQueryParameters3D.create(origin, origin + ray * camera.far, ProjectileSurfaces.LAYER)
+	var surface := get_world_3d().direct_space_state.intersect_ray(pick)
+	if not surface.is_empty() and origin.distance_to(surface.position) < nearest:
+		return Vector3(surface.position) - Vector3(surface.normal) * 0.06
 	if nearest < INF:
 		return origin + ray * midpoint
 	var intersection: Variant = Plane(Vector3.UP, ProjectileFX.FLOOR_Y if ground_on_miss else muzzle_height).intersects_ray(origin, ray)
@@ -387,6 +425,7 @@ func _process_weapon(delta: float) -> void:
 	if Input.is_action_just_pressed("reload"):
 		_start_reload()
 	_aim_weapon()
+	_advance_shotgun_cycle(delta)
 	if Input.is_action_pressed("fire") and fire_delay <= 0.000001 and reload_delay <= 0.0:
 		if ammo[selected_weapon] == 0:
 			_start_reload()
@@ -411,6 +450,13 @@ func _fire() -> void:
 	shot_voices[selected_weapon].play()
 	var muzzle := _weapon_muzzle()
 	var shot_direction := -muzzle_marker.global_basis.z.normalized()
+	var port := _ejection_port(rifle)
+	if rifle:
+		casings.eject(port, true, player_velocity)
+	else:
+		shotgun_cycle = 0.0
+		shotgun_exit = port
+		shotgun_carrier_velocity = player_velocity
 	salvo += 1
 	var count := 1 if rifle else PELLET_SPEEDS.size()
 	for index in count:
@@ -420,30 +466,34 @@ func _fire() -> void:
 	_muzzle_flash(muzzle, shot_direction, rifle)
 
 
-func _muzzle_flash(muzzle: Vector3, shot_direction: Vector3, rifle: bool) -> void:
-	var up_hint := Vector3.RIGHT if absf(shot_direction.y) > 0.98 else Vector3.UP
-	var barrel := Basis.looking_at(shot_direction, up_hint)
-	# The authored muzzle points along +Y. Casings use the gun's +X and world up.
-	var orientation := Basis(barrel.x, -barrel.z, barrel.y)
-	gun_vfx.barrel_smoke(muzzle, orientation)
-	if gun_vfx.burst("Muzzle_Flash_Rifle" if rifle else "Muzzle_Flash_Shotgun", muzzle, orientation, muzzle_marker):
-		var port := muzzle - shot_direction * (0.48 if rifle else 0.41)
-		gun_vfx.burst("Shell_Eject_Brass" if rifle else "Shell_Eject_Shotgun", port, player.global_basis.orthonormalized())
+func _ejection_port(rifle: bool) -> Transform3D:
+	# Offset in barrel coordinates so the port stays on the receiver while aiming up or down.
+	var offset := Vector3(0.071, -0.044, 0.48) if rifle else Vector3(0.062, -0.019, 0.56)
+	return Transform3D(muzzle_marker.global_basis.orthonormalized(), muzzle_marker.to_global(offset))
+
+
+func _advance_shotgun_cycle(delta: float) -> void:
+	if shotgun_cycle < 0.0:
 		return
-	var flash_center := muzzle + shot_direction * (0.23 if rifle else 0.28)
-	var flash := _mesh(self, sphere_geometry, to_local(flash_center), Vector3.ONE, _material(Color("#ffe8aa"), true))
-	var up := Vector3.RIGHT if absf(shot_direction.y) > 0.98 else Vector3.UP
-	flash.look_at(flash_center + shot_direction, up)
-	flash.scale = Vector3(0.18, 0.18, 0.46) if rifle else Vector3(0.31, 0.27, 0.56)
-	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var muzzle_light := OmniLight3D.new()
-	muzzle_light.light_color = Color("#ffcc85")
-	muzzle_light.light_energy = 1.7
-	muzzle_light.omni_range = 3.8
-	add_child(muzzle_light)
-	muzzle_light.global_position = muzzle
-	effects.append({"node": flash, "time": 0.034, "kind": "muzzle", "tip": muzzle_marker, "offset": muzzle.distance_to(flash_center)})
-	effects.append({"node": muzzle_light, "time": 0.046, "kind": "muzzle", "tip": muzzle_marker, "offset": 0.0})
+	if selected_weapon == 0:
+		shotgun_exit = _ejection_port(false)
+		shotgun_carrier_velocity = player_velocity
+	var previous := shotgun_cycle
+	shotgun_cycle = minf(shotgun_cycle + delta, SHOTGUN_CYCLE_TIME)
+	var pull := smoothstep(0.11, SHOTGUN_EJECT_TIME, shotgun_cycle)
+	var close := smoothstep(SHOTGUN_EJECT_TIME, SHOTGUN_CYCLE_TIME, shotgun_cycle)
+	var pump := weapon.get_node_or_null(^"Pump") as Node3D
+	if pump != null:
+		var rest := -0.403 if is_instance_valid(player.mocap) else -0.42
+		pump.position.z = rest + 0.093 * (pull - close)
+	if previous < SHOTGUN_EJECT_TIME and shotgun_cycle >= SHOTGUN_EJECT_TIME:
+		casings.eject(shotgun_exit, false, shotgun_carrier_velocity)
+	if shotgun_cycle >= SHOTGUN_CYCLE_TIME:
+		shotgun_cycle = -1.0
+
+
+func _muzzle_flash(muzzle: Vector3, shot_direction: Vector3, rifle: bool) -> void:
+	gun_vfx.fire_muzzle(muzzle, shot_direction, rifle, muzzle_marker, using_reference_stage)
 
 
 func _weapon_muzzle() -> Vector3:
@@ -476,7 +526,8 @@ func _aim_weapon() -> void:
 func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index: int, count: int) -> void:
 	var projectile := Projectile.new()
 	projectile.shot_position = player.global_position
-	projectile.launch_position = muzzle
+	projectile.position = muzzle
+	projectile.segment_origin = muzzle
 	projectile.direction = direction
 	projectile.speed = 31.0 if rifle else PELLET_SPEEDS[index]
 	projectile.reach = 16.0 if rifle else 8.0
@@ -491,52 +542,116 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 func _process_projectiles(delta: float) -> void:
 	for index in range(projectiles.size() - 1, -1, -1):
 		var projectile := projectiles[index]
-		var direction := projectile.direction
-		var start := projectile.launch_position + direction * projectile.traveled
-		var step := minf(projectile.speed * delta, projectile.reach - projectile.traveled)
-		var hits_floor := false
-		if direction.y < -0.0001:
-			var floor_distance := maxf(0.0, (start.y - ProjectileFX.FLOOR_Y) / -direction.y)
-			hits_floor = floor_distance <= step
-			step = minf(step, floor_distance)
-		var target: Fighter
-		var hit_region := HitRegion.TORSO
-		# Bound the full horizontal sweep, including the extended crawl pose.
-		var end := start + direction * step
-		var sweep := Rect2(Vector2(start.x, start.z), Vector2.ZERO).expand(Vector2(end.x, end.z)).grow(3.0)
-		for enemy in enemies:
-			var at := enemy.global_position
-			if not sweep.has_point(Vector2(at.x, at.z)):
-				continue
-			var interval := _shot_interval(start, direction, enemy)
-			if interval.x <= step:
-				step = interval.x
-				target = enemy
-				hit_region = int(interval.z)
-		projectile.traveled += step
-		var head := projectile.launch_position + direction * projectile.traveled
-		var tracer := projectile.tracer
-		if tracer != null:
-			var tail_length := 0.94 if projectile.pellet_count == 1 else 0.65
-			var tail := projectile.launch_position + direction * maxf(0.0, projectile.traveled - tail_length)
-			tracer.draw_segment(tail, head)
-		if is_instance_valid(target):
-			_projectile_impact(projectile, target, head, hit_region)
-			if tracer != null:
-				effects.append({"node": tracer, "time": 0.026, "kind": "flash"})
-			projectiles.remove_at(index)
-		elif hits_floor:
-			var surface_fx := "Impact_Concrete" if projectile_fx.ground_surface == &"concrete" else "Impact_Dirt"
-			if projectile.pellet == 0 and not gun_vfx.burst(surface_fx, head, Basis.IDENTITY):
-				var tangent := direction.slide(Vector3.UP).normalized()
-				_add_sparks(to_local(head), global_basis.inverse() * (aim if tangent.is_zero_approx() else tangent), 2)
-			if tracer != null:
-				effects.append({"node": tracer, "time": 0.026, "kind": "flash"})
-			projectiles.remove_at(index)
-		elif projectile.traveled >= projectile.reach:
-			if tracer != null:
-				tracer.queue_free()
-			projectiles.remove_at(index)
+		var remaining_time := delta
+		while remaining_time > 0.0:
+			var speed := projectile.speed
+			var previous_distance := projectile.traveled
+			if not _advance_projectile(projectile, remaining_time):
+				projectiles.remove_at(index)
+				break
+			# A second sweep in the same tick uses only the time left after the bounce.
+			if projectile.speed == speed:
+				break
+			remaining_time -= (projectile.traveled - previous_distance) / speed
+
+
+func _advance_projectile(projectile: Projectile, delta: float) -> bool:
+	var direction := projectile.direction
+	var start := projectile.position
+	var step := minf(projectile.speed * delta, projectile.reach - projectile.traveled)
+	if step <= 0.0:
+		_finish_tracer(projectile)
+		return false
+	var contact := _surface_contact(start, direction, step)
+	if not contact.is_empty():
+		var point: Vector3 = contact.position
+		step = clampf((point - start).dot(direction), 0.0, step)
+
+	# Bound the full horizontal sweep, including the extended crawl pose.
+	var end := start + direction * step
+	var sweep := Rect2(Vector2(start.x, start.z), Vector2.ZERO).expand(Vector2(end.x, end.z)).grow(3.0)
+	var target: Fighter
+	var hit_region := HitRegion.TORSO
+	for enemy in enemies:
+		var at := enemy.global_position
+		if not sweep.has_point(Vector2(at.x, at.z)):
+			continue
+		var interval := _shot_interval(start, direction, enemy)
+		if interval.x < step or (contact.is_empty() and interval.x == step):
+			step = interval.x
+			target = enemy
+			hit_region = int(interval.z)
+
+	projectile.position = start + direction * step
+	projectile.traveled += step
+	if projectile.tracer != null:
+		var trail_length := 0.94 if projectile.pellet_count == 1 else 0.65
+		var extent := minf(trail_length, projectile.segment_origin.distance_to(projectile.position))
+		projectile.tracer.draw_segment(projectile.position - direction * extent, projectile.position)
+	if is_instance_valid(target):
+		_projectile_impact(projectile, target, projectile.position, hit_region)
+		_finish_tracer(projectile)
+		return false
+	if not contact.is_empty():
+		return _strike_surface(projectile, contact.normal, contact.surface)
+	if projectile.traveled >= projectile.reach:
+		_finish_tracer(projectile)
+		return false
+	return true
+
+
+func _surface_contact(start: Vector3, direction: Vector3, step: float) -> Dictionary:
+	var contact := {}
+	if direction.y < -0.0001:
+		var floor_distance := maxf(0.0, (start.y - ProjectileFX.FLOOR_Y) / -direction.y)
+		if floor_distance <= step:
+			step = floor_distance
+			var point := start + direction * step
+			contact = {"position": point, "normal": Vector3.UP, "surface": projectile_surfaces.floor_at(point)}
+	if step <= 0.0:
+		return contact
+	var ray := PhysicsRayQueryParameters3D.create(start, start + direction * step, ProjectileSurfaces.LAYER)
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	if not hit.is_empty():
+		contact = {"position": hit.position, "normal": hit.normal, "surface": hit.collider.get_meta(&"projectile_surface", ProjectileSurfaces.STONE)}
+	return contact
+
+
+func _strike_surface(projectile: Projectile, normal: Vector3, surface: StringName) -> bool:
+	var point := projectile.position
+	var outgoing := projectile.direction.bounce(normal).normalized()
+	var incidence := -projectile.direction.dot(normal)
+	var hard := surface != ProjectileSurfaces.EARTH
+	if projectile.pellet == 0:
+		var surface_basis := Basis(Quaternion(Vector3.UP, normal))
+		if surface != ProjectileSurfaces.METAL:
+			gun_vfx.burst("Impact_Concrete" if hard else "Impact_Dirt", point, surface_basis)
+		if hard:
+			var tangent := outgoing.slide(normal).normalized()
+			if tangent.is_zero_approx():
+				tangent = surface_basis.x
+			var spark_basis := Basis(tangent, normal, tangent.cross(normal))
+			if not gun_vfx.burst("Ricochet_Sparks", point, spark_basis):
+				_add_sparks(to_local(point), global_basis.inverse() * outgoing, 3)
+	var had_tracer := projectile.tracer != null
+	_finish_tracer(projectile)
+	if not hard or projectile.ricocheted or incidence <= 0.025 or incidence >= 0.57 or projectile.reach - projectile.traveled <= RICOCHET_OFFSET:
+		return false
+	projectile.ricocheted = true
+	projectile.direction = outgoing
+	projectile.speed *= RICOCHET_SPEED
+	projectile.reach = minf(projectile.reach, projectile.traveled + RICOCHET_REACH)
+	projectile.position = point + normal * RICOCHET_OFFSET
+	projectile.segment_origin = projectile.position
+	if had_tracer:
+		projectile.tracer = projectile_fx.add_tracer(projectile.position, false, false)
+	return true
+
+
+func _finish_tracer(projectile: Projectile) -> void:
+	if projectile.tracer != null:
+		effects.append({"node": projectile.tracer, "time": 0.034, "kind": "flash"})
+		projectile.tracer = null
 
 
 func _hit_center(enemy: Fighter) -> Vector3:
@@ -682,6 +797,8 @@ func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, 
 	var count := projectile.pellet_count
 	# Partition the rounded damage of one trigger across its pellets.
 	var damage := floori(float(budget * (pellet + 1)) / count) - floori(float(budget * pellet) / count)
+	if projectile.ricocheted:
+		damage = maxi(1, roundi(damage * RICOCHET_DAMAGE))
 	var head := hit_region == HitRegion.HEAD
 	var calf := hit_region in [HitRegion.LEFT_CALF, HitRegion.RIGHT_CALF]
 	var forearm := hit_region in [HitRegion.LEFT_FOREARM, HitRegion.RIGHT_FOREARM]
@@ -1105,6 +1222,8 @@ func _create_objectives() -> void:
 		relays.append(relay)
 		_mesh(relay, box_geometry, Vector3(0, 0.36, 0), Vector3(0.43, 0.72, 0.42), _material(Color("#415155")))
 		_mesh(relay, box_geometry, Vector3(0, 0.76, 0), Vector3(0.59, 0.15, 0.52), _material(Color("#687878")))
+		ProjectileSurfaces.add_box(relay, Vector3(0, 0.36, 0), Vector3(0.43, 0.72, 0.42), ProjectileSurfaces.METAL)
+		ProjectileSurfaces.add_box(relay, Vector3(0, 0.76, 0), Vector3(0.59, 0.15, 0.52), ProjectileSurfaces.METAL)
 		var light := _mesh(relay, box_geometry, Vector3(0, 0.70, 0.275), Vector3(0.32, 0.09, 0.025), _material(ACCENT, true))
 		relay_lights.append(light)
 		var tag := str(i + 1)
@@ -1210,6 +1329,7 @@ func _mounted_shotgun(mount: Node3D) -> Node3D:
 	var magazine := _mesh(model, tube, Vector3(0, -0.006, -0.45), Vector3(0.044, 0.18, 0.044), dark)
 	magazine.rotation.x = PI * 0.5
 	var pump := _mesh(model, tube, Vector3(0, -0.013, -0.403), Vector3(0.094, 0.102, 0.091), wood)
+	pump.name = "Pump"
 	pump.rotation.x = PI * 0.5
 	_add_muzzle_marker(model)
 	return model
@@ -1228,7 +1348,8 @@ func _weapon_model(parent: Node3D, rifle: bool) -> Node3D:
 		magazine.rotation.x = -0.3
 		_mesh(model, box_geometry, Vector3(0, 0.12, -0.26), Vector3(0.075, 0.09, 0.19), stock)
 	else:
-		_mesh(model, box_geometry, Vector3(0, -0.023, -0.42), Vector3(0.16, 0.12, 0.26), stock)
+		var pump := _mesh(model, box_geometry, Vector3(0, -0.023, -0.42), Vector3(0.16, 0.12, 0.26), stock)
+		pump.name = "Pump"
 	_add_muzzle_marker(model)
 	return model
 
@@ -1430,12 +1551,6 @@ func _process_effects(delta: float) -> void:
 		if effect.time <= 0.0:
 			node.queue_free()
 			effects.remove_at(i)
-		elif effect.kind == "muzzle" and is_instance_valid(effect.tip):
-			var tip: Node3D = effect.tip
-			var axis := -tip.global_basis.z.normalized()
-			node.global_position = tip.global_position + axis * float(effect.offset)
-			if node is MeshInstance3D:
-				node.look_at(node.global_position + axis, Vector3.RIGHT if absf(axis.y) > 0.98 else Vector3.UP)
 		elif effect.kind == "spark":
 			node.position += Vector3(effect.velocity) * delta
 			effect.velocity += Vector3.DOWN * delta * 5.4
@@ -1614,6 +1729,12 @@ func _play_impact(at: Vector3, pellet_count: int, head: bool) -> void:
 	var level := -14.0 if head else (-17.0 if pellet_count == 1 else -19.0)
 	impact_voice.volume_db = level - distance * 0.7
 	impact_voice.play()
+
+
+func _on_casing_contact(at: Vector3, rifle: bool, strength: float) -> void:
+	var distance := at.distance_to(player.global_position)
+	var hard := projectile_surfaces.floor_at(at) != ProjectileSurfaces.EARTH
+	casing_audio.play_contact(camera.unproject_position(at), distance, rifle, hard, strength)
 
 
 func _on_floor_splash(at: Vector3) -> void:

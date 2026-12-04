@@ -1,0 +1,62 @@
+extends Node
+
+const RATE := 24000
+static var taps: Dictionary = {}
+var voices: Array[AudioStreamPlayer2D] = []
+var rng := RandomNumberGenerator.new()
+
+
+func _ready() -> void:
+	rng.randomize()
+	for rifle in [false, true]:
+		for hard in [false, true]:
+			var key := Vector2i(int(rifle), int(hard))
+			if not taps.has(key):
+				taps[key] = _tap(rifle, hard)
+	for i in 3:
+		var voice := AudioStreamPlayer2D.new()
+		voice.max_distance = 2000.0
+		voice.attenuation = 0.0
+		add_child(voice)
+		voices.append(voice)
+
+
+func play_contact(screen_position: Vector2, distance: float, rifle: bool, hard: bool, strength: float) -> void:
+	if distance > 9.0 or strength < 0.10:
+		return
+	for voice in voices:
+		if not voice.playing:
+			voice.position = screen_position
+			voice.stream = taps[Vector2i(int(rifle), int(hard))]
+			voice.pitch_scale = rng.randf_range(0.88, 1.12)
+			voice.volume_db = (-15.0 if hard else -23.0) + linear_to_db(clampf(strength, 0.1, 1.0)) - distance * 1.15
+			voice.play()
+			return
+
+
+func _exit_tree() -> void:
+	for voice in voices:
+		voice.stop()
+
+
+func _tap(rifle: bool, hard: bool) -> AudioStreamWAV:
+	var noise := RandomNumberGenerator.new()
+	noise.seed = 7124 + int(rifle) + 10 * int(hard)
+	var duration := 0.105 if hard else 0.052
+	var count := ceili(duration * RATE)
+	var bytes := PackedByteArray()
+	bytes.resize(count * 2)
+	var resonant := 2350.0 if rifle else 1020.0
+	for i in count:
+		var t := float(i) / RATE
+		var transient := noise.randf_range(-0.46, 0.46) * exp(-t * 345.0)
+		var metallic := sin(TAU * resonant * t) + 0.38 * sin(TAU * (resonant * 1.68) * t)
+		var ring := 0.33 * metallic * exp(-t * (65.0 if rifle else 112.0))
+		var level := transient + (ring if hard else 0.18 * ring)
+		var envelope := minf(1.0, i / 7.0) * minf(1.0, (duration - t) * 270.0)
+		bytes.encode_s16(i * 2, roundi(30000.0 * level * envelope))
+	var result := AudioStreamWAV.new()
+	result.format = AudioStreamWAV.FORMAT_16_BITS
+	result.mix_rate = RATE
+	result.data = bytes
+	return result

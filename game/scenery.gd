@@ -1,5 +1,7 @@
 extends RefCounted
 
+const ProjectileSurfaces := preload("res://game/projectile_surfaces.gd")
+
 const SOIL := """
 shader_type spatial;
 uniform vec4 soil : source_color;
@@ -194,6 +196,12 @@ func _rubble(layout: int) -> void:
 		var rock := _mesh(stone_mesh, point + Vector3.UP * size * 0.12, _mat(stones[(index + layout) % stones.size()]))
 		rock.scale = Vector3(size * 1.23, size * 0.66, size * 0.83)
 		rock.rotation = Vector3(random.randf_range(-0.35, 0.35), random.randf() * TAU, random.randf_range(-0.3, 0.3))
+		var rock_shape := stone_mesh.create_convex_shape()
+		var vertices := rock_shape.points
+		for vertex in vertices.size():
+			vertices[vertex] *= rock.scale
+		rock_shape.points = vertices
+		ProjectileSurfaces.add_collider(stage, rock_shape, rock.position, ProjectileSurfaces.STONE, rock.basis.orthonormalized())
 
 func _vegetation(layout: int) -> void:
 	var tuft_builder := SurfaceTool.new()
@@ -346,6 +354,7 @@ func _container(point: Vector3, coat: Color, heading: float) -> void:
 	var root := _group(point, heading)
 	var iron := coat.darkened(0.40)
 	_box(Vector3(0, 1.06, 0), Vector3(5.05, 2.11, 2.26), iron, root)
+	ProjectileSurfaces.add_box(root, Vector3(0, 1.06, 0), Vector3(5.05, 2.11, 2.26), ProjectileSurfaces.METAL)
 	_box(Vector3(0, 1.09, 0), Vector3(4.87, 1.91, 2.24), coat, root)
 	for side in [-1, 1]:
 		for index in range(-11, 12):
@@ -398,7 +407,10 @@ func _rails(z: float) -> void:
 	for index in range(-20, 21):
 		_box(Vector3(float(index) * 0.72, 0.06, z - 1.25), Vector3(0.34, 0.12, 2.26), sleeper)
 	for track in [-0.77, 0.77]:
-		_box(Vector3(0, 0.18, z - 1.25 + track), Vector3(29, 0.15, 0.12), Color("#80746a"))
+		var rail := Vector3(0, 0.18, z - 1.25 + track)
+		var size := Vector3(29, 0.15, 0.12)
+		_box(rail, size, Color("#80746a"))
+		ProjectileSurfaces.add_box(stage, rail, size, ProjectileSurfaces.METAL)
 
 func _boxcar(point: Vector3, color: Color) -> void:
 	var base := Color("#423e37")
@@ -418,12 +430,15 @@ func _portal(point: Vector3, width: float, shutter: bool) -> void:
 	for side in [-1, 1]:
 		var column := point + Vector3(width * side * 0.455, height * 0.50, 0)
 		_box(column, Vector3(0.78, height, 1.66), concrete)
+		ProjectileSurfaces.add_box(stage, column, Vector3(0.78, height, 1.66), ProjectileSurfaces.CONCRETE)
 		_box(column + Vector3(0, -1.61, 0.04), Vector3(0.91, 0.26, 1.82), trim)
 		_box(column + Vector3(side * -0.425, 0.57, 0.84), Vector3(0.16, 0.19, 0.055), Color("#b49761"))
 	_box(point + Vector3(0, height, 0), Vector3(width, 0.67, 1.76), concrete)
+	ProjectileSurfaces.add_box(stage, point + Vector3(0, height, 0), Vector3(width, 0.67, 1.76), ProjectileSurfaces.CONCRETE)
 	_box(point + Vector3(0, height + 0.34, 0), Vector3(width + 0.2, 0.16, 1.98), trim)
 	_box(point + Vector3(0, 1.55, -0.72), Vector3(width - 0.64, 3.1, 0.34), trim.darkened(0.48))
 	if shutter:
+		ProjectileSurfaces.add_box(stage, point + Vector3(0, 1.485, -0.47), Vector3(width - 0.69, 2.857, 0.13), ProjectileSurfaces.METAL)
 		for index in range(16):
 			var level := 0.135 + index * 0.18
 			_box(point + Vector3(0, level, -0.47), Vector3(width - 0.69, 0.157, 0.13), trim.lightened(float(index % 3) * 0.041))
@@ -552,8 +567,11 @@ func _wreck(point: Vector3, heading: float, variant: int) -> void:
 	var root := _group(point, heading)
 	root.name = "Abandoned station wagon"
 	_box(Vector3(0, 0.43, 0), Vector3(3.43, 0.53, 1.51), paint.darkened(0.19), root)
+	ProjectileSurfaces.add_box(root, Vector3(0, 0.43, 0), Vector3(3.43, 0.53, 1.51), ProjectileSurfaces.METAL)
 	_box(Vector3(-0.93, 0.73, 0), Vector3(1.32, 0.16, 1.47), paint, root)
+	ProjectileSurfaces.add_box(root, Vector3(-0.93, 0.73, 0), Vector3(1.32, 0.16, 1.47), ProjectileSurfaces.METAL)
 	_box(Vector3(0.56, 0.86, 0), Vector3(1.98, 0.24, 1.42), paint, root)
+	ProjectileSurfaces.add_box(root, Vector3(0.56, 0.86, 0), Vector3(1.98, 0.24, 1.42), ProjectileSurfaces.METAL)
 	_box(Vector3(0.61, 1.12, 0), Vector3(1.78, 0.56, 1.16), glass, root)
 	_box(Vector3(0.61, 1.42, 0), Vector3(1.80, 0.12, 1.25), paint, root)
 	_box(Vector3(-0.40, 1.10, 0), Vector3(0.095, 0.61, 1.16), glass, root).rotation.z = -0.36

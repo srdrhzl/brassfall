@@ -29,13 +29,13 @@ static var shadow_material: ShaderMaterial
 static var shadow_mesh: PlaneMesh
 
 
-static func build(parent: Node3D, camera: Camera3D, layout: int = 0) -> bool:
+static func build(parent: Node3D, camera: Camera3D, layout: int = 0) -> Vector2:
 	var plate_path := EVACUATION_PLATE if layout == 0 else CHAPTER_PLATE % layout
 	if not ResourceLoader.exists(plate_path, "Texture2D"):
-		return false
+		return Vector2.ZERO
 	var texture := load(plate_path) as Texture2D
 	if texture == null:
-		return false
+		return Vector2.ZERO
 
 	var stage := new()
 	stage.name = "Evacuation Road" if layout == 0 else "Chapter Plate"
@@ -44,7 +44,7 @@ static func build(parent: Node3D, camera: Camera3D, layout: int = 0) -> bool:
 	stage._add_environment()
 	stage._set_camera(camera)
 	stage._add_sun()
-	return true
+	return texture.get_size()
 
 
 func _add_plate(texture: Texture2D) -> void:

@@ -19,6 +19,12 @@ Godot 4.7.2 ve GDScript ile geliştirilen, yukarıdan kameralı tek oyunculu hay
 
 Açılış sahnesi için özel hazırlanmış sabit açılı çevre görseli, gerçek zamanlı oynanış ve efektlerle birleştirilir. Hikâyedeki her konum ayrı bir çevre görseli kullanır. Yedek çevreler prosedürel 3D olarak oluşturulur. Grafikler ve bölüm dengesi geliştirme aşamasındadır.
 
+## Atış efektleri · v0.4.5
+
+Pompalı ve otomatik tüfeğin farklı namlu alevleri atış anında zemini kısaca aydınlatır. Namlu dumanı atıştan sonra yayılır. Silik sarı Retro PSX izi merminin oyun içinde hesaplanan yolunu gösterir. Otomatik tüfek kovanını atışta, pompalı ise pompa hareketinde atar. Kovanlar döner, zemine çarpar ve durur.
+
+Zombi isabetinde doku efekti kullanılır. Sert yüzeye sığ açıyla gelen mermi kıvılcım çıkararak bir kez sekebilir. Yumuşak toprağa isabet toz kaldırır.
+
 ## Namlu ve atış doğrultusu · v0.4.4
 
 Otomatik tüfek ve pompalıda atışın başlangıç noktası görünen namlu ucudur. Silah hedefin yüksekliğine döner ve mermi namlu ekseninde ilerler. Pompalının saçmaları da aynı çizgiyi izler. Namlu alevi yüzde 35 büyütüldü. Her atışta uçtan kısa süreli duman çıkar.
