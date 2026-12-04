@@ -55,6 +55,7 @@ var _burst_pieces: Array[BurstPiece] = []
 
 var _actor: Node3D
 var _rig: Node3D
+var _native_motion: Node3D
 var _camera: Camera3D
 var _origin: Vector3
 var _fall_axis: Vector3
@@ -63,7 +64,6 @@ var _impact: Vector3
 var _poses: Array[PackedVector3Array] = []
 var _parts: Array[Sprite3D] = []
 var _shadow: MeshInstance3D
-var _shadow_material: ShaderMaterial
 var _limb_shadow: MeshInstance3D
 var _scale := 1.0
 var _elapsed := 0.0
@@ -124,6 +124,7 @@ static func spawn(parent: Node3D, actor: Node3D, camera: Camera3D, officer: bool
 	if native_available:
 		death._native_death_time = float(motion.call("play_death", direction, missing_leg != 0))
 	if death._native_death_time > 0.0:
+		death._native_motion = motion
 		death._detach_native_hit(actor, motion, officer)
 		for child in actor.get_children():
 			if child is Label3D:
@@ -346,13 +347,12 @@ func _make_shadow() -> MeshInstance3D:
 		_shadow_shader.code = SHADOW_CODE
 		_shadow_plane = PlaneMesh.new()
 		_shadow_plane.size = Vector2.ONE
-	if _shadow_material == null:
-		_shadow_material = ShaderMaterial.new()
-		_shadow_material.shader = _shadow_shader
+	var material := ShaderMaterial.new()
+	material.shader = _shadow_shader
 	var shadow := MeshInstance3D.new()
 	shadow.name = "Ground Contact"
 	shadow.mesh = _shadow_plane
-	shadow.material_override = _shadow_material
+	shadow.material_override = material
 	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_rig.add_child(shadow)
 	return shadow
@@ -369,12 +369,10 @@ func _process(delta: float) -> void:
 	if _limb_only:
 		_advance_limb(delta, opacity)
 		landed = _loose_landed
-		_shadow_material.set_shader_parameter("opacity", opacity)
 		return
 	if _native_death_time > 0.0:
 		landed = _elapsed >= _native_death_time
-		var extension := smoothstep(0.13, minf(1.15, _native_death_time), _elapsed)
-		_place_shadow(_origin + _fall_axis * extension * 0.47, extension, opacity)
+		_update_native_shadow(opacity)
 		return
 	if _elapsed < REPLACE_TIME:
 		return
@@ -475,6 +473,22 @@ func _advance_limb(delta: float, opacity: float) -> void:
 	_limb_shadow.global_position = Vector3(_loose_center.x, _origin.y + 0.023, _loose_center.z)
 	_limb_shadow.rotation.y = atan2(_loose_axis.x, _loose_axis.z)
 	_limb_shadow.scale = Vector3(WIDTHS[_severed] * 1.55, 1.0, _loose_span * 1.60) * _scale
+	(_limb_shadow.material_override as ShaderMaterial).set_shader_parameter("opacity", opacity)
+
+
+func _update_native_shadow(opacity: float) -> void:
+	if _native_motion.has_method("torso_segment"):
+		var torso: PackedVector3Array = _native_motion.call("torso_segment")
+		if torso.size() == 2:
+			var contact := torso[0].lerp(torso[1], 0.48)
+			var spine := (torso[1] - torso[0]).slide(Vector3.UP)
+			if spine.length_squared() > 0.04:
+				_fall_axis = spine.normalized()
+			var extension := 1.0 - smoothstep(0.29, 0.96, contact.y - _origin.y)
+			_place_shadow(contact, extension, opacity)
+			return
+	var extension := smoothstep(0.13, minf(1.15, _native_death_time), _elapsed)
+	_place_shadow(_origin + _fall_axis * extension * 0.47, extension, opacity)
 
 
 func _update_shadow(stage: int, progress: float, opacity: float) -> void:
@@ -487,4 +501,4 @@ func _place_shadow(contact: Vector3, extension: float, opacity: float) -> void:
 	_shadow.global_position = Vector3(contact.x, _origin.y + 0.019, contact.z)
 	_shadow.rotation.y = atan2(_fall_axis.x, _fall_axis.z)
 	_shadow.scale = Vector3(lerpf(1.10, 1.43, extension), 1.0, lerpf(0.91, 2.92, extension)) * _scale
-	_shadow_material.set_shader_parameter("opacity", opacity)
+	(_shadow.material_override as ShaderMaterial).set_shader_parameter("opacity", opacity)

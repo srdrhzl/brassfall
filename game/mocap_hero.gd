@@ -4,8 +4,10 @@ signal foot_planted(at: Vector3)
 
 const MODEL_PATH := "res://game/art/hero_mocap.glb"
 const MODEL_SCALE := 1.33
-const WALK_CLIP_SPEED := 1.4567 / (35.0 / 30.0)
-const JOG_CLIP_SPEED := 2.2765 / (21.0 / 30.0)
+# Backward ankle speed during the stable support phases of the in-place clips.
+const WALK_CLIP_SPEED := 1.16
+const JOG_CLIP_SPEED := 2.85
+const MIN_AUDIBLE_STEP_SPEED := 0.32
 const LOCOMOTION := [&"idle", &"walk", &"jog"]
 
 var weapon_mount: Node3D
@@ -21,7 +23,6 @@ var spine_rotation := Quaternion.IDENTITY
 var spine_twisted := false
 var feet := PackedInt32Array()
 var foot_down := PackedByteArray([0, 0])
-var moving := false
 var backpedaling := false
 
 
@@ -116,7 +117,7 @@ func _build_animation(source: AnimationPlayer) -> void:
 	feet = PackedInt32Array([skeleton.find_bone("LeftFoot"), skeleton.find_bone("RightFoot")])
 	animation.advance(0.0)
 	_sync_weapon_mount()
-	_step_contacts()
+	_step_contacts(0.0)
 
 
 func _is_torso_track(bone_name: String) -> bool:
@@ -130,7 +131,8 @@ func _is_torso_track(bone_name: String) -> bool:
 
 func move(step: Vector3, jogging: bool, delta: float) -> void:
 	var distance := step.length()
-	moving = distance > 0.0001
+	var speed := distance / delta
+	var moving := distance > 0.0001
 	var next_clip: StringName = (&"jog" if jogging else &"walk") if moving else &"idle"
 	var pace := 1.0
 	rotation.y = 0.0
@@ -142,7 +144,7 @@ func move(step: Vector3, jogging: bool, delta: float) -> void:
 		var local_heading := get_parent_node_3d().global_basis.inverse() * gait_heading
 		rotation.y = atan2(-local_heading.x, -local_heading.z) if spine >= 0 else 0.0
 		var authored_speed := JOG_CLIP_SPEED if jogging else WALK_CLIP_SPEED
-		pace = distance / (delta * authored_speed * MODEL_SCALE)
+		pace = speed / (authored_speed * MODEL_SCALE)
 		if backpedaling:
 			pace = -pace
 	if next_clip != clip:
@@ -156,7 +158,7 @@ func move(step: Vector3, jogging: bool, delta: float) -> void:
 	if spine >= 0 and not is_zero_approx(rotation.y):
 		_twist_torso()
 	_sync_weapon_mount()
-	_step_contacts()
+	_step_contacts(speed)
 
 
 func _twist_torso() -> void:
@@ -174,14 +176,14 @@ func _sync_weapon_mount() -> void:
 		weapon_attachment.transform = skeleton.get_bone_global_pose(weapon_attachment.get_bone_idx())
 
 
-func _step_contacts() -> void:
+func _step_contacts(speed: float) -> void:
 	for i in feet.size():
 		if feet[i] < 0:
 			continue
 		var at := skeleton.to_global(skeleton.get_bone_global_pose(feet[i]).origin)
 		var lift := at.y - global_position.y
 		var contact := lift < (0.25 if foot_down[i] == 1 else 0.213)
-		if moving and contact and foot_down[i] == 0:
+		if speed >= MIN_AUDIBLE_STEP_SPEED and contact and foot_down[i] == 0:
 			foot_planted.emit(at)
 		foot_down[i] = 1 if contact else 0
 

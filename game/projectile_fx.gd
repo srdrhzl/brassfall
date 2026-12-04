@@ -11,17 +11,37 @@ const FLOOR_Y := 0.022
 const GRAVITY := 16.8
 const SPLASH_COOLDOWN := 0.09
 const FALL_ACCELERATION := Vector3.DOWN * GRAVITY
+const STREAK_PATH := "res://addons/pd_gun_vfx/textures/XG_Streak.png"
+const STREAK_SOURCE := """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
+
+uniform sampler2D streak_mask : hint_default_white, filter_linear, repeat_disable;
+uniform vec4 tint : source_color = vec4(1.0);
+
+void fragment() {
+	ALBEDO = tint.rgb * 1.65;
+	ALPHA = texture(streak_mask, UV).r * tint.a;
+}
+"""
 
 
 class Tracer extends Node3D:
 	var glow: MeshInstance3D
 	var core: MeshInstance3D
 	var tip: MeshInstance3D
+	var streak: MeshInstance3D
+	var view: Camera3D
 	var width: float
 
 	func draw_segment(tail: Vector3, head: Vector3) -> void:
 		var length := tail.distance_to(head)
 		global_position = head
+		if streak != null:
+			streak.visible = length > 0.01
+			if streak.visible:
+				_draw_streak(tail, head, length)
+			return
 		glow.visible = length > 0.01
 		core.visible = glow.visible
 		if length <= 0.01:
@@ -33,6 +53,18 @@ class Tracer extends Node3D:
 		glow.scale = Vector3(width * 2.2, width * 2.2, length)
 		core.position.z = -length * 0.5
 		core.scale = Vector3(width, width, length)
+
+	func _draw_streak(tail: Vector3, head: Vector3, length: float) -> void:
+		# The bright end of XG_Streak is at the top of the quad.
+		var axis := (head - tail) / length
+		var view_normal := view.global_basis.z if is_instance_valid(view) else Vector3.BACK
+		var lateral := axis.cross(view_normal)
+		if lateral.length_squared() < 0.0001:
+			var across := view.global_basis.x if is_instance_valid(view) else Vector3.RIGHT
+			lateral = across.slide(axis)
+		lateral = lateral.normalized()
+		var basis := Basis(lateral * width, axis * length, lateral.cross(axis))
+		streak.global_transform = Transform3D(basis, (tail + head) * 0.5)
 
 
 class Droplet:
@@ -65,8 +97,12 @@ class Wound:
 var random := RandomNumberGenerator.new()
 var box := BoxMesh.new()
 var bead := SphereMesh.new()
+var streak_quad := QuadMesh.new()
 var trail_glow: StandardMaterial3D
 var trail_core: StandardMaterial3D
+var pellet_core: StandardMaterial3D
+var streak_core: ShaderMaterial
+var streak_pellet: ShaderMaterial
 var wound_material: StandardMaterial3D
 var camera: Camera3D
 var ground_surface: StringName = &"earth"
@@ -86,6 +122,16 @@ func _ready() -> void:
 	trail_glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	trail_glow.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	trail_core = _color(Color("#fff0bd"))
+	pellet_core = _color(Color(0.92, 0.55, 0.24, 0.67))
+	pellet_core.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if ResourceLoader.exists(STREAK_PATH, "Texture2D"):
+		var texture := load(STREAK_PATH) as Texture2D
+		if texture != null:
+			var shader := Shader.new()
+			shader.code = STREAK_SOURCE
+			streak_quad.size = Vector2.ONE
+			streak_core = _streak_material(shader, texture, Color(1.0, 0.78, 0.41, 0.95))
+			streak_pellet = _streak_material(shader, texture, Color(1.0, 0.58, 0.28, 0.64))
 	wound_material = _color(Color("#761b21"))
 	var liquid := StandardMaterial3D.new()
 	liquid.vertex_color_use_as_albedo = true
@@ -99,14 +145,20 @@ func _ready() -> void:
 	stain_batch = _create_batch(ground, wet, MAX_STAINS, true, "Blood Stains")
 
 
-func add_tracer(at: Vector3, rifle: bool) -> Tracer:
+func add_tracer(at: Vector3, rifle: bool, primary: bool) -> Tracer:
 	var tracer := Tracer.new()
 	add_child(tracer)
-	tracer.width = 0.041 if rifle else 0.023
-	tracer.glow = _mesh(tracer, box, trail_glow)
-	tracer.core = _mesh(tracer, box, trail_core)
-	tracer.tip = _mesh(tracer, bead, trail_core)
-	tracer.tip.scale = Vector3.ONE * (0.086 if rifle else 0.055)
+	if streak_core != null:
+		tracer.width = 0.16 if rifle else (0.108 if primary else 0.075)
+		tracer.view = camera
+		tracer.streak = _mesh(tracer, streak_quad, streak_core if primary else streak_pellet)
+	else:
+		tracer.width = 0.041 if rifle else (0.024 if primary else 0.018)
+		tracer.glow = _mesh(tracer, box, trail_glow)
+		var material := trail_core if primary else pellet_core
+		tracer.core = _mesh(tracer, box, material)
+		tracer.tip = _mesh(tracer, bead, material)
+		tracer.tip.scale = Vector3.ONE * (0.086 if rifle else (0.055 if primary else 0.038))
 	tracer.draw_segment(at, at)
 	return tracer
 
@@ -318,13 +370,21 @@ func _hardness(surface: StringName) -> float:
 			return 0.34
 
 
-func _mesh(parent: Node3D, geometry: Mesh, material: StandardMaterial3D) -> MeshInstance3D:
+func _mesh(parent: Node3D, geometry: Mesh, material: Material) -> MeshInstance3D:
 	var instance := MeshInstance3D.new()
 	instance.mesh = geometry
 	instance.material_override = material
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(instance)
 	return instance
+
+
+func _streak_material(shader: Shader, texture: Texture2D, tint: Color) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	material.set_shader_parameter("streak_mask", texture)
+	material.set_shader_parameter("tint", tint)
+	return material
 
 
 func _color(color: Color) -> StandardMaterial3D:

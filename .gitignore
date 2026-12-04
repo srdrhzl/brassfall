@@ -5,3 +5,7 @@ exports/
 /game/art/hero_mocap*
 /game/art/zombie_mocap*
 /game/art/officer_mocap*
+
+# Purchased gun effects are installed locally and embedded in game builds.
+/addons/pd_gun_vfx/
+/addons/pd_vfx_tools/

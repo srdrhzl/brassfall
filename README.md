@@ -19,6 +19,12 @@ Godot 4.7.2 ve GDScript ile geliştirilen, yukarıdan kameralı tek oyunculu hay
 
 Açılış sahnesi için özel hazırlanmış sabit açılı çevre görseli, gerçek zamanlı oynanış ve efektlerle birleştirilir. Hikâyedeki her konum ayrı bir çevre görseli kullanır. Yedek çevreler prosedürel 3D olarak oluşturulur. Grafikler ve bölüm dengesi geliştirme aşamasındadır.
 
+## Hareket ve temas · v0.4.3
+
+Oyuncu yürüyüşten koşuya geçerken hızlanır ve dururken yavaşlar. Zombiler yakın saldırıya dönerek girer. El temasları saldırı kaydındaki uzanma hareketine göre değerlendirilir. Özel harekâtçının üzerindeki tüfek bulunduğu konumdan düşer ve zemine oturur.
+
+Windows paketinde Pixel Dreamer Studio'nun Gun VFX efektleri kullanılır. İzler simüle edilen merminin yolunu takip eder. Bir hedefe denk gelmeyen fare atışları işaret edilen zemine yönelir. Kendi lisanslı kopyanızla geliştirmek için paketteki `addons/pd_gun_vfx` klasörünü proje kökünün altındaki `addons` klasörüne yerleştirin. Paket bulunamadığında yerleşik atış efektleri kullanılır.
+
 ## Zombi yürüyüşü · v0.4.2
 
 Normal zombinin yaklaşma hızı, yürüyüş kaydında ayağın yerde kaldığı süreye göre ayarlandı. İlk bölümdeki standart yürüyüş önceki sürümde kaydın yaklaşık üç katı hızda oynuyordu. Oyuncuya yaklaşan zombi daha kararlı adımlara geçiyor.
