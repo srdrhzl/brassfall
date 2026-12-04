@@ -1,0 +1,849 @@
+extends Node3D
+
+signal finished(victory: bool, score: int, wave: int)
+
+const Story := preload("res://game/story.gd")
+const Survival := preload("res://game/survival.gd")
+const Scenery := preload("res://game/scenery.gd")
+const ReferenceStage := preload("res://game/reference_stage.gd")
+const ActorArt := preload("res://game/actor_art.gd")
+const ARENA := Vector2(12.0, 8.0)
+const PLAYER_SPEED := 5.2
+const FIGHTER_MODEL_SCALE := 1.43
+const RELAY_LOCATIONS := [Vector3(-5.0, 0, -2.1), Vector3(0, 0, 1.3), Vector3(5.4, 0, -2.8), Vector3(-0.9, 0, -4.5)]
+const EXTRACTION := Vector3(8.4, 0, 4.7)
+const CAPACITY := [4, 24]
+const HIT_RADIUS := 0.47
+const ACCENT := Color("#efaa68")
+const MINT := Color("#82d6ba")
+const INK := Color("#172126")
+const WHITE := Color("#f2ede1")
+
+class Fighter extends Node3D:
+	var body: Node3D
+	var visual_actor: Node3D
+	var left_leg: Node3D
+	var right_leg: Node3D
+	var left_arm: Node3D
+	var right_arm: Node3D
+	var hp: int
+	var officer := false
+	var gait := 0.0
+	var stride := 0.0
+	var pace := 1.0
+	var attack := 0.0
+	var stagger := 0.0
+
+var mode := "story"
+var chapter_index := 0
+
+var chapter: Dictionary
+var wave := 1
+var score := 0
+var wave_spawned := 0
+var wave_quota := 0
+var wave_delay := 1.4
+var spawn_delay := 0.1
+var waiting_relay := false
+var extracting := false
+var ended := false
+var immunity := 0.0
+var fire_delay := 0.0
+var recoil := 0.0
+var reload_delay := 0.0
+var selected_weapon := 0
+var ammo := [4, 24]
+var has_rifle := false
+var aim := Vector3(0, 0, -1)
+var using_pad := false
+var using_reference_stage := false
+var using_coastal_plate := false
+var feedback := ""
+var feedback_time := 0.0
+var age := 0.0
+var random := RandomNumberGenerator.new()
+var materials: Dictionary = {}
+var box_geometry := BoxMesh.new()
+var sphere_geometry := SphereMesh.new()
+var limb_geometry := CapsuleMesh.new()
+var enemies: Array[Fighter] = []
+var effects: Array[Dictionary] = []
+var relays: Array[Node3D] = []
+var relay_lights: Array[MeshInstance3D] = []
+var relay_tags: Array[Label3D] = []
+var player: Fighter
+var camera: Camera3D
+var weapon: Node3D
+var rifle_drop: Node3D
+var rifle_drop_model: Node3D
+var extraction_marker: Node3D
+var fire_sound: AudioStreamPlayer
+var reload_sound: AudioStreamPlayer
+var shotgun_audio: AudioStreamWAV
+var rifle_audio: AudioStreamWAV
+var stage_hud: Label
+var counter_hud: Label
+var goal_hud: Label
+var help_hud: Label
+var ammo_hud: Label
+var health_hud: Label
+var health_bar: ProgressBar
+var hit_vignette: ColorRect
+var crosshair: Label
+
+
+func _ready() -> void:
+	random.randomize()
+	sphere_geometry.radial_segments = 12
+	sphere_geometry.rings = 6
+	limb_geometry.radial_segments = 10
+	limb_geometry.rings = 5
+	var chapters: Array = Story.chapters()
+	chapter = chapters[clampi(chapter_index, 0, chapters.size() - 1)]
+	var tint: Color = chapter.color if mode == "story" else Color("#537e7d")
+	_create_camera()
+	var layout := int(chapter.layout) if mode == "story" else 0
+	using_reference_stage = ReferenceStage.build(self, camera, layout)
+	using_coastal_plate = layout == 0 and using_reference_stage
+	if not using_reference_stage:
+		Scenery.build(self, layout, tint, ARENA)
+	player = _create_fighter(false, true)
+	player.position = Vector3(-3.8, 0, 6.5) if using_coastal_plate else Vector3(-1.2, 0, 4.2)
+	_set_weapon(0)
+	if mode == "story":
+		_create_objectives()
+	_create_hud()
+	_create_audio()
+	_prepare_wave()
+	_update_hud()
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(fire_sound):
+		fire_sound.stop()
+	if is_instance_valid(reload_sound):
+		reload_sound.stop()
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventJoypadMotion and absf(event.axis_value) > 0.32:
+		using_pad = true
+	elif event is InputEventJoypadButton and event.pressed:
+		using_pad = true
+	elif event is InputEventMouseMotion or event is InputEventMouseButton:
+		using_pad = false
+	elif event is InputEventKey and event.pressed:
+		using_pad = false
+
+
+func _physics_process(delta: float) -> void:
+	if ended:
+		return
+	age += delta
+	immunity = maxf(0.0, immunity - delta)
+	fire_delay = maxf(0.0, fire_delay - delta)
+	recoil = move_toward(recoil, 0.0, delta * 5.8)
+	feedback_time = maxf(0.0, feedback_time - delta)
+	_move_player(delta)
+	_process_weapon(delta)
+	if ended:
+		return
+	_process_wave(delta)
+	_move_enemies(delta)
+	_process_effects(delta)
+	_update_hud()
+
+
+func _create_camera() -> void:
+	camera = Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 21.0
+	camera.position = Vector3(11, 16, 13)
+	camera.far = 100.0
+	add_child(camera)
+	camera.look_at(Vector3(0, 0.15, 0))
+	camera.make_current()
+
+
+func _screen_direction(direction: Vector2) -> Vector3:
+	var right := camera.global_basis.x
+	var down := Vector3(camera.global_basis.z.x, 0, camera.global_basis.z.z).normalized()
+	return right * direction.x + down * direction.y
+
+
+func _move_player(delta: float) -> void:
+	var movement := Input.get_vector("move_left", "move_right", "move_up", "move_down")
+	var aim_stick := Input.get_vector("aim_left", "aim_right", "aim_up", "aim_down", 0.23)
+	_move_in_arena(player, _screen_direction(movement) * PLAYER_SPEED * delta, 0.5)
+	if aim_stick.length_squared() > 0.01:
+		aim = _screen_direction(aim_stick).normalized()
+	elif using_pad:
+		if movement.length_squared() > 0.06:
+			aim = _screen_direction(movement).normalized()
+	else:
+		var offset := _mouse_target(get_viewport().get_mouse_position()) - player.position
+		if offset.length_squared() > 0.09:
+			aim = offset.normalized()
+	player.rotation.y = atan2(-aim.x, -aim.z)
+	_animate_fighter(player, movement.length(), delta)
+	player.body.rotation.x = recoil * 0.12
+	weapon.position.z = (-0.28 + recoil * 0.23) * FIGHTER_MODEL_SCALE
+	weapon.rotation.x = sin(maxf(0.0, reload_delay) * 4.2) * 0.31 + recoil * 0.16
+
+
+func _mouse_target(point: Vector2) -> Vector3:
+	var ray := camera.project_ray_normal(point)
+	var origin := camera.project_ray_origin(point)
+	var intersection: Variant = Plane(Vector3.UP, 0.0).intersects_ray(origin, ray)
+	var target := Vector3(intersection) if intersection is Vector3 else player.position
+	var hover_radius := get_viewport().get_visible_rect().size.y * 0.026
+	var nearest := hover_radius * hover_radius
+	for enemy in enemies:
+		var chest_height := 0.88 * FIGHTER_MODEL_SCALE if enemy.body.visible else 1.38
+		var chest := enemy.position + Vector3.UP * chest_height
+		var distance := camera.unproject_position(chest).distance_squared_to(point)
+		if distance < nearest:
+			nearest = distance
+			target = enemy.position
+	return target
+
+
+func _move_in_arena(fighter: Fighter, amount: Vector3, margin: float) -> void:
+	var next := fighter.position + amount
+	var west_edge := -ARENA.x + (0.7 if using_coastal_plate else 0.0)
+	fighter.position.x = clampf(next.x, west_edge + margin, ARENA.x - margin)
+	fighter.position.z = clampf(next.z, -ARENA.y + margin, ARENA.y - margin)
+
+
+func _process_weapon(delta: float) -> void:
+	if Input.is_action_just_pressed("switch_weapon") and has_rifle:
+		_set_weapon(1 - selected_weapon)
+	if Input.is_action_just_pressed("interact"):
+		if is_instance_valid(rifle_drop) and player.position.distance_to(rifle_drop.position) < 1.65:
+			rifle_drop.queue_free()
+			rifle_drop = null
+			has_rifle = true
+			_set_weapon(1)
+			_show_feedback("Otomatik tüfek alındı")
+		elif waiting_relay and player.position.distance_to(_relay_for_wave()) < 1.5:
+			_activate_relay()
+		elif extracting and player.position.distance_to(EXTRACTION) < 1.8:
+			_finish(true)
+			return
+	if reload_delay > 0.0:
+		reload_delay -= delta
+		if reload_delay <= 0.0:
+			ammo[selected_weapon] = CAPACITY[selected_weapon]
+	if Input.is_action_just_pressed("reload"):
+		_start_reload()
+	if Input.is_action_pressed("fire") and fire_delay <= 0.0 and reload_delay <= 0.0:
+		if ammo[selected_weapon] == 0:
+			_start_reload()
+		else:
+			_fire()
+
+
+func _start_reload() -> void:
+	if reload_delay > 0.0 or ammo[selected_weapon] == CAPACITY[selected_weapon]:
+		return
+	reload_delay = 1.12 if selected_weapon == 0 else 1.38
+	reload_sound.play()
+
+
+func _fire() -> void:
+	ammo[selected_weapon] -= 1
+	var rifle := selected_weapon == 1
+	fire_delay = 0.11 if rifle else 0.63
+	recoil = 0.46 if rifle else 1.0
+	fire_sound.stream = rifle_audio if rifle else shotgun_audio
+	fire_sound.pitch_scale = random.randf_range(0.94, 1.06)
+	fire_sound.play()
+	var origin := player.position + aim * 0.52
+	var muzzle := player.position + aim * 1.03 + Vector3.UP * (0.91 * FIGHTER_MODEL_SCALE)
+	if is_instance_valid(player.visual_actor) and player.visual_actor.visible:
+		muzzle = player.visual_actor.call("muzzle_position")
+	var offsets := [random.randf_range(-0.026, 0.026)] if rifle else [-0.18, -0.09, 0.0, 0.09, 0.18]
+	var hit_positions: Array[Vector3] = []
+	for offset in offsets:
+		var direction := aim.rotated(Vector3.UP, offset)
+		var range_limit := 16.0 if rifle else 8.0
+		var hit: Fighter
+		for enemy in enemies:
+			var difference := enemy.position - origin
+			var distance := direction.dot(difference)
+			var perpendicular := difference - direction * distance
+			var radius := HIT_RADIUS if enemy.officer else 0.40
+			if distance > 0.0 and distance < range_limit and perpendicular.length_squared() < radius * radius:
+				range_limit = distance
+				hit = enemy
+		var impact_height := muzzle.y
+		if is_instance_valid(hit):
+			impact_height = 0.87 * FIGHTER_MODEL_SCALE if hit.body.visible else 1.38
+		var end := origin + direction * range_limit + Vector3.UP * impact_height
+		_add_trail(muzzle, end, rifle)
+		if is_instance_valid(hit):
+			if not hit_positions.has(end):
+				hit_positions.append(end)
+			var damage := 39 if rifle else 35
+			hit.hp -= damage
+			hit.stagger = 0.15 if rifle else 0.25
+			if hit.hp <= 0:
+				_kill(hit, direction)
+	for end in hit_positions:
+		_add_sparks(end, -aim, 2)
+	_add_sparks(muzzle, aim, 3 if rifle else 7)
+	var flash := _mesh(self, sphere_geometry, muzzle, Vector3(0.24, 0.22, 0.26), _material(Color("#ffe8aa"), true))
+	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var muzzle_light := OmniLight3D.new()
+	muzzle_light.light_color = Color("#ffcc85")
+	muzzle_light.light_energy = 1.7
+	muzzle_light.omni_range = 3.8
+	add_child(muzzle_light)
+	muzzle_light.position = muzzle
+	effects.append({"node": flash, "time": 0.055, "kind": "flash"})
+	effects.append({"node": muzzle_light, "time": 0.065, "kind": "flash"})
+
+
+func _prepare_wave() -> void:
+	wave_spawned = 0
+	wave_quota = Survival.quota(wave) if mode == "survival" else int(chapter.quota)
+	spawn_delay = 0.15
+	wave_delay = 1.4 if wave == 1 else 1.2
+	waiting_relay = false
+
+
+func _process_wave(delta: float) -> void:
+	if ended or waiting_relay or extracting:
+		return
+	if wave_delay > 0.0:
+		wave_delay -= delta
+		return
+	var cap := Survival.cap_enemies(wave) if mode == "survival" else mini(16, 5 + floori(chapter_index / 2.0))
+	if wave_spawned < wave_quota:
+		spawn_delay -= delta
+		if spawn_delay <= 0.0 and enemies.size() < cap:
+			_spawn_enemy()
+			spawn_delay = 0.60 if mode == "survival" else maxf(0.39, 0.78 - chapter_index * 0.02)
+		return
+	if not enemies.is_empty():
+		return
+	score += Survival.wave_bonus(wave) if mode == "survival" else 150 * wave
+	player.hp = mini(100, player.hp + 18)
+	if mode == "survival":
+		wave += 1
+		_prepare_wave()
+	else:
+		waiting_relay = true
+		_show_feedback("Alan temiz")
+
+
+func _spawn_enemy() -> void:
+	var officer := wave == 1 and wave_spawned == 0
+	var enemy := _create_fighter(officer)
+	var candidates := [
+		Vector3(ARENA.x - 0.5, 0, random.randf_range(-ARENA.y + 1.0, ARENA.y - 1.0)),
+		Vector3(random.randf_range(-ARENA.x + 1.0, ARENA.x - 1.0), 0, -ARENA.y + 0.5),
+	]
+	if not using_coastal_plate:
+		candidates.append(Vector3(-ARENA.x + 0.5, 0, random.randf_range(-ARENA.y + 1.0, ARENA.y - 1.0)))
+		candidates.append(Vector3(random.randf_range(-ARENA.x + 1.0, ARENA.x - 1.0), 0, ARENA.y - 0.5))
+	elif wave > 1:
+		candidates.append(Vector3(-ARENA.x + 1.2, 0, random.randf_range(1.3, 6.1)))
+		candidates.append(Vector3(random.randf_range(-6.8, 2.3), 0, ARENA.y - 0.5))
+	candidates.shuffle()
+	for point: Vector3 in candidates:
+		enemy.position = point
+		if point.distance_squared_to(player.position) > 40.0:
+			break
+	enemy.gait = random.randf_range(0.0, TAU)
+	var speed := Survival.speed(wave) if mode == "survival" else 1.36 + 0.06 * chapter_index + 0.09 * (wave - 1)
+	enemy.pace = speed * random.randf_range(0.87, 1.14) * (1.13 if officer else 1.0)
+	enemies.append(enemy)
+	wave_spawned += 1
+	if officer:
+		_show_feedback("Dönüşmüş özel harekâtçı yaklaşıyor")
+
+
+func _move_enemies(delta: float) -> void:
+	for enemy in enemies:
+		var offset := player.position - enemy.position
+		var distance := offset.length()
+		enemy.attack = maxf(0.0, enemy.attack - delta)
+		enemy.stagger = maxf(0.0, enemy.stagger - delta)
+		enemy.rotation.y = lerp_angle(enemy.rotation.y, atan2(-offset.x, -offset.z), minf(delta * 11.0, 1.0))
+		var pace := enemy.pace * (0.22 if enemy.stagger > 0.0 else 1.0)
+		if distance > 0.8:
+			var direction := Vector3.ZERO
+			for neighbor in enemies:
+				if neighbor == enemy:
+					continue
+				var separation := enemy.position - neighbor.position
+				var spacing := separation.length_squared()
+				if spacing > 0.001 and spacing < 0.67:
+					direction += separation.normalized() * (1.0 - sqrt(spacing) / 0.82)
+			direction += offset.normalized()
+			_move_in_arena(enemy, direction.limit_length() * pace * delta, 0.4)
+		elif enemy.attack <= 0.0:
+			enemy.attack = 0.88
+			if immunity <= 0.0:
+				_damage_player(27 if enemy.officer else 18)
+				if ended:
+					return
+		_animate_fighter(enemy, pace / 2.4, delta)
+
+
+func _damage_player(damage: int) -> void:
+	player.hp = maxi(0, player.hp - damage)
+	immunity = 0.66
+	if player.hp == 0:
+		_finish(false)
+
+
+func _kill(enemy: Fighter, direction: Vector3) -> void:
+	enemies.erase(enemy)
+	score += Survival.kill_points(wave) if mode == "survival" else (180 if enemy.officer else 100)
+	if enemy.officer and not has_rifle and not is_instance_valid(rifle_drop):
+		_spawn_rifle(enemy.position)
+	enemy.body.rotation.z = 0.28
+	effects.append({"node": enemy, "time": 0.34, "kind": "fall", "direction": direction})
+
+
+func _finish(victory: bool) -> void:
+	if ended:
+		return
+	ended = true
+	finished.emit(victory, score, wave)
+
+
+func _relay_for_wave() -> Vector3:
+	return relays[mini(wave - 1, relays.size() - 1)].position
+
+
+func _activate_relay() -> void:
+	var index := mini(wave - 1, relays.size() - 1)
+	relay_lights[index].material_override = _material(MINT, true)
+	relay_tags[index].modulate = MINT
+	relay_tags[index].text = "HAZIR"
+	reload_sound.play()
+	waiting_relay = false
+	if wave == int(chapter.waves):
+		extracting = true
+		extraction_marker.show()
+		_show_feedback("Hat açık. Tahliye noktasına ilerle.")
+		return
+	wave += 1
+	_prepare_wave()
+	_show_feedback("Kontrol noktası etkin")
+
+
+func _create_objectives() -> void:
+	var count := int(chapter.waves)
+	for i in count:
+		var relay := Node3D.new()
+		relay.position = RELAY_LOCATIONS[i % RELAY_LOCATIONS.size()]
+		add_child(relay)
+		relays.append(relay)
+		_mesh(relay, box_geometry, Vector3(0, 0.36, 0), Vector3(0.43, 0.72, 0.42), _material(Color("#415155")))
+		_mesh(relay, box_geometry, Vector3(0, 0.76, 0), Vector3(0.59, 0.15, 0.52), _material(Color("#687878")))
+		var light := _mesh(relay, box_geometry, Vector3(0, 0.70, 0.275), Vector3(0.32, 0.09, 0.025), _material(ACCENT, true))
+		relay_lights.append(light)
+		var tag := str(i + 1)
+		if i == count - 1:
+			tag = "RÖLE" if chapter_index == 0 else "TERMİNAL"
+		relay_tags.append(_world_label(relay, tag, 1.28, ACCENT))
+	extraction_marker = Node3D.new()
+	extraction_marker.position = EXTRACTION
+	add_child(extraction_marker)
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.88
+	ring.outer_radius = 0.96
+	_mesh(extraction_marker, ring, Vector3(0, 0.04, 0), Vector3.ONE, _material(MINT, true))
+	_world_label(extraction_marker, "TAHLİYE", 0.95, MINT)
+	extraction_marker.hide()
+
+
+func _spawn_rifle(location: Vector3) -> void:
+	rifle_drop = Node3D.new()
+	rifle_drop.position = location
+	add_child(rifle_drop)
+	rifle_drop_model = _weapon_model(rifle_drop, true)
+	rifle_drop_model.position.y = 0.36
+	rifle_drop_model.rotation.y = PI * 0.25
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.52
+	ring.outer_radius = 0.58
+	_mesh(rifle_drop, ring, Vector3(0, 0.04, 0), Vector3.ONE, _material(MINT, true))
+	_world_label(rifle_drop, "OTOMATİK TÜFEK", 1.04, MINT)
+	_show_feedback("Özel harekâtçı tüfeğini düşürdü")
+
+
+func _set_weapon(index: int) -> void:
+	selected_weapon = index
+	reload_delay = 0.0
+	if is_instance_valid(weapon):
+		weapon.queue_free()
+	weapon = _weapon_model(player, index == 1)
+	weapon.position = Vector3(0.28, 0.91, -0.25) * FIGHTER_MODEL_SCALE
+	weapon.scale = Vector3.ONE * FIGHTER_MODEL_SCALE
+	if is_instance_valid(player.visual_actor):
+		var baked_weapon: bool = player.visual_actor.call("set_rifle_equipped", index == 1)
+		player.visual_actor.visible = baked_weapon
+		player.body.visible = not baked_weapon
+		weapon.visible = not baked_weapon
+
+
+func _weapon_model(parent: Node3D, rifle: bool) -> Node3D:
+	var model := Node3D.new()
+	parent.add_child(model)
+	var steel := _material(Color("#657a78") if rifle else Color("#849390"))
+	var stock := _material(Color("#303b43") if rifle else Color("#9d6141"))
+	_mesh(model, box_geometry, Vector3(0, 0, 0.13), Vector3(0.15, 0.15, 0.42), stock)
+	_mesh(model, box_geometry, Vector3(0, 0.025, -0.21), Vector3(0.13, 0.13, 0.44), steel)
+	_mesh(model, box_geometry, Vector3(0, 0.048, -0.53), Vector3(0.078, 0.078, 0.35), steel)
+	if rifle:
+		var magazine := _mesh(model, box_geometry, Vector3(0, -0.11, -0.18), Vector3(0.095, 0.24, 0.14), stock)
+		magazine.rotation.x = -0.3
+		_mesh(model, box_geometry, Vector3(0, 0.12, -0.26), Vector3(0.075, 0.09, 0.19), stock)
+	else:
+		_mesh(model, box_geometry, Vector3(0, -0.023, -0.42), Vector3(0.16, 0.12, 0.26), stock)
+	return model
+
+
+func _create_fighter(officer: bool, is_player := false) -> Fighter:
+	var fighter := Fighter.new()
+	fighter.officer = officer
+	var extra_hp := mini(30, chapter_index * 3) if mode == "story" else 0
+	fighter.hp = 100 if is_player else (140 if officer else 65 + extra_hp)
+	add_child(fighter)
+	if using_reference_stage:
+		ReferenceStage.add_contact_shadow(fighter, 1.0 if is_player or officer else 0.86)
+	fighter.body = Node3D.new()
+	fighter.body.scale = Vector3.ONE * FIGHTER_MODEL_SCALE
+	fighter.add_child(fighter.body)
+	var torso_color := Color("#c57743") if is_player else Color("#77776c")
+	if officer:
+		torso_color = Color("#384d5c")
+	elif not is_player:
+		torso_color = torso_color.lerp(Color("#685b54"), random.randf_range(0.0, 1.0))
+	var torso := _material(torso_color)
+	var skin := _material(Color("#ceb191") if is_player else Color("#a7a387"))
+	var dark := _material(Color("#2a343a") if is_player or officer else Color("#41493e"))
+	var body := fighter.body
+	var officer_tag: Label3D
+	_mesh(body, box_geometry, Vector3(0, 0.93, 0), Vector3(0.47, 0.58, 0.28), torso)
+	for x in [-0.19, 0.19]:
+		_mesh(body, sphere_geometry, Vector3(x, 1.10, -0.025), Vector3(0.30, 0.34, 0.32), torso)
+	_mesh(body, box_geometry, Vector3(0, 0.65, 0), Vector3(0.46, 0.095, 0.31), dark)
+	_mesh(body, sphere_geometry, Vector3(0, 1.40, -0.065), Vector3(0.32, 0.39, 0.33), skin)
+	if is_player or officer:
+		_mesh(body, sphere_geometry, Vector3(0, 1.52, -0.035), Vector3(0.39, 0.30, 0.37), dark)
+		_mesh(body, box_geometry, Vector3(0, 0.91, 0.18), Vector3(0.32, 0.40, 0.11), dark)
+	if is_player:
+		_mesh(body, box_geometry, Vector3(0, 0.93, 0.247), Vector3(0.24, 0.07, 0.025), _material(ACCENT, true))
+		for x in [-0.15, 0.15]:
+			_mesh(body, box_geometry, Vector3(x, 1.01, -0.155), Vector3(0.065, 0.36, 0.04), dark)
+	else:
+		var eyes := _material(Color("#ff9475") if officer else Color("#eee88e"), true)
+		for x in [-0.061, 0.061]:
+			_mesh(body, sphere_geometry, Vector3(x, 1.43, -0.226), Vector3(0.042, 0.035, 0.026), eyes)
+	if officer:
+		_mesh(body, box_geometry, Vector3(0, 0.99, -0.16), Vector3(0.29, 0.08, 0.068), _material(Color("#859d9b")))
+		officer_tag = _world_label(fighter, "ÖZEL HAREKÂT", 1.84 * FIGHTER_MODEL_SCALE, Color("#ddece6"))
+	fighter.left_leg = _limb(body, Vector3(-0.145, 0.64, 0), 0.58, 0.16, dark)
+	fighter.right_leg = _limb(body, Vector3(0.145, 0.64, 0), 0.58, 0.16, dark)
+	for leg in [fighter.left_leg, fighter.right_leg]:
+		_mesh(leg, box_geometry, Vector3(0, -0.57, -0.06), Vector3(0.17, 0.12, 0.27), dark)
+	fighter.left_arm = _limb(body, Vector3(-0.31, 1.15, 0), 0.49, 0.14, torso)
+	fighter.right_arm = _limb(body, Vector3(0.31, 1.15, 0), 0.49, 0.14, torso)
+	for arm in [fighter.left_arm, fighter.right_arm]:
+		_mesh(arm, sphere_geometry, Vector3(0, -0.49, 0), Vector3(0.145, 0.15, 0.15), skin)
+	if is_player:
+		fighter.left_arm.rotation.x = 0.95
+		fighter.right_arm.rotation.x = 1.15
+	elif officer:
+		var carried := _weapon_model(fighter.right_arm, true)
+		carried.position = Vector3(0.025, -0.31, 0)
+		carried.rotation.x = 1.18
+		carried.scale = Vector3.ONE * 0.75
+	if using_reference_stage:
+		var role := "hero" if is_player else ("officer" if officer else "walker")
+		fighter.visual_actor = ActorArt.attach(fighter, role, camera)
+		fighter.body.visible = not is_instance_valid(fighter.visual_actor)
+		if officer and not fighter.body.visible:
+			officer_tag.position.y = 3.06
+	return fighter
+
+
+func _limb(parent: Node3D, at: Vector3, length: float, width: float, material: StandardMaterial3D) -> Node3D:
+	var joint := Node3D.new()
+	joint.position = at
+	parent.add_child(joint)
+	_mesh(joint, limb_geometry, Vector3(0, -length / 2.0, 0), Vector3(width, length / 2.0, width), material)
+	return joint
+
+
+func _animate_fighter(fighter: Fighter, stride: float, delta: float) -> void:
+	fighter.stride = lerpf(fighter.stride, stride, minf(1.0, delta * 10.0))
+	fighter.gait += delta * (5.2 + fighter.stride * 6.5)
+	var step := sin(fighter.gait) * fighter.stride
+	fighter.left_leg.rotation.x = step * 0.62
+	fighter.right_leg.rotation.x = -step * 0.62
+	fighter.body.position.y = absf(step) * 0.066
+	if is_instance_valid(fighter.visual_actor):
+		fighter.visual_actor.call("set_motion", fighter.stride, fighter.gait)
+	if fighter != player:
+		fighter.body.rotation.x = -0.17 + fighter.stagger * 0.65
+		var reach := 0.65 if fighter.attack > 0.66 else 0.0
+		fighter.left_arm.rotation.x = 0.92 - step * 0.21 + reach
+		fighter.right_arm.rotation.x = 1.08 + step * 0.29 + reach
+
+
+func _world_label(parent: Node3D, message: String, height: float, color: Color) -> Label3D:
+	var tag := Label3D.new()
+	tag.position.y = height
+	tag.text = message
+	tag.font_size = 40
+	tag.outline_size = 8
+	tag.pixel_size = 0.0065
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.modulate = color
+	parent.add_child(tag)
+	return tag
+
+
+func _mesh(parent: Node3D, mesh: Mesh, at: Vector3, dimensions: Vector3, material: StandardMaterial3D) -> MeshInstance3D:
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.position = at
+	instance.scale = dimensions
+	instance.material_override = material
+	parent.add_child(instance)
+	return instance
+
+
+func _material(color: Color, glow := false) -> StandardMaterial3D:
+	var key := color.to_html() + str(glow)
+	if materials.has(key):
+		return materials[key]
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = 0.89
+	material.emission_enabled = glow
+	if glow:
+		material.emission = color
+		material.emission_energy_multiplier = 0.6
+	materials[key] = material
+	return material
+
+
+func _add_trail(from: Vector3, to: Vector3, rifle: bool) -> void:
+	var length := from.distance_to(to)
+	if length < 0.05:
+		return
+	var width := 0.028 if rifle else 0.018
+	var color := Color("#ffe0a2") if rifle else Color("#ffd9a4")
+	var trail := _mesh(self, box_geometry, from.lerp(to, 0.5), Vector3(width, width, length), _material(color, true))
+	trail.look_at(to)
+	trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	effects.append({"node": trail, "time": 0.072, "kind": "flash"})
+
+
+func _add_sparks(origin: Vector3, direction: Vector3, count: int) -> void:
+	for i in count:
+		var velocity := direction.rotated(Vector3.UP, random.randf_range(-0.57, 0.57)) * random.randf_range(1.3, 6.2)
+		velocity.y = random.randf_range(-0.4, 2.6)
+		var spark := _mesh(self, box_geometry, origin, Vector3(0.028, 0.028, 0.15), _material(Color("#ffb965"), true))
+		spark.look_at(origin + velocity)
+		spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		effects.append({"node": spark, "time": random.randf_range(0.09, 0.21), "kind": "spark", "velocity": velocity})
+
+
+func _process_effects(delta: float) -> void:
+	if is_instance_valid(rifle_drop):
+		rifle_drop_model.position.y = 0.33 + sin(age * 3.8) * 0.073
+		rifle_drop_model.rotation.y += delta
+	for i in range(effects.size() - 1, -1, -1):
+		var effect := effects[i]
+		effect.time -= delta
+		var node: Node3D = effect.node
+		if effect.time <= 0.0:
+			node.queue_free()
+			effects.remove_at(i)
+		elif effect.kind == "fall":
+			node.rotation.z += delta * 3.9
+			node.position += Vector3(effect.direction) * delta * 1.5
+			node.position.y -= delta * 0.65
+		elif effect.kind == "spark":
+			node.position += Vector3(effect.velocity) * delta
+			effect.velocity += Vector3.DOWN * delta * 5.4
+
+
+func _create_hud() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 2
+	add_child(layer)
+	var root := Control.new()
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	hit_vignette = ColorRect.new()
+	hit_vignette.color = Color(0.85, 0.15, 0.09, 0)
+	hit_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(hit_vignette)
+	hit_vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var top_left := _panel(root, Vector2(0, 0), Vector4(22, 18, 310, 89))
+	var left := _panel_content(top_left)
+	stage_hud = _label(left, 14, ACCENT)
+	var title := _label(left, 25, WHITE)
+	title.text = str(chapter.title) if mode == "story" else "Hayatta Kalma"
+
+	var top_right := _panel(root, Vector2(1, 0), Vector4(-232, 18, -22, 89))
+	var right := _panel_content(top_right)
+	counter_hud = _label(right, 14, ACCENT)
+	health_hud = _label(right, 15, WHITE)
+	var bar_background := StyleBoxFlat.new()
+	bar_background.bg_color = Color("#334247")
+	var bar_fill := StyleBoxFlat.new()
+	bar_fill.bg_color = MINT
+	health_bar = ProgressBar.new()
+	health_bar.show_percentage = false
+	health_bar.custom_minimum_size.y = 4
+	health_bar.add_theme_stylebox_override("background", bar_background)
+	health_bar.add_theme_stylebox_override("fill", bar_fill)
+	right.add_child(health_bar)
+
+	var bottom_left := _panel(root, Vector2(0, 1), Vector4(22, -90, 485, -16))
+	var bottom := _panel_content(bottom_left)
+	goal_hud = _label(bottom, 18, WHITE)
+	help_hud = _label(bottom, 13, Color("#b0c3c5"))
+
+	var bottom_right := _panel(root, Vector2(1, 1), Vector4(-232, -90, -22, -16))
+	var weapons := _panel_content(bottom_right)
+	var weapon_tag := _label(weapons, 13, ACCENT)
+	weapon_tag.text = "SİLAH"
+	ammo_hud = _label(weapons, 18, WHITE)
+
+	crosshair = _label(root, 20, WHITE)
+	crosshair.text = "+"
+	crosshair.modulate = Color(1, 1, 1, 0.85)
+
+
+func _panel(parent: Control, anchor: Vector2, offsets: Vector4) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(panel)
+	panel.anchor_left = anchor.x
+	panel.anchor_right = anchor.x
+	panel.anchor_top = anchor.y
+	panel.anchor_bottom = anchor.y
+	panel.offset_left = offsets.x
+	panel.offset_top = offsets.y
+	panel.offset_right = offsets.z
+	panel.offset_bottom = offsets.w
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(INK, 0.95)
+	style.border_color = Color("#425255")
+	style.border_width_left = 1
+	style.border_width_top = 1
+	style.border_width_right = 1
+	style.border_width_bottom = 1
+	style.content_margin_left = 12
+	style.content_margin_right = 12
+	style.content_margin_top = 6
+	style.content_margin_bottom = 6
+	panel.add_theme_stylebox_override("panel", style)
+	return panel
+
+
+func _panel_content(panel: PanelContainer) -> VBoxContainer:
+	var content := VBoxContainer.new()
+	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_theme_constant_override("separation", 2)
+	panel.add_child(content)
+	return content
+
+
+func _label(parent: Control, font_size: int, color: Color) -> Label:
+	var label := Label.new()
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_outline_color", Color("#101615"))
+	label.add_theme_constant_override("outline_size", 3)
+	parent.add_child(label)
+	return label
+
+
+func _update_hud() -> void:
+	stage_hud.text = "%s   /   BÖLÜM %02d" % [chapter.act, chapter_index + 1] if mode == "story" else "SONSUZ ARENA"
+	var remaining := wave_quota - wave_spawned + enemies.size()
+	if mode == "story":
+		counter_hud.text = "DALGA %d/%d   ·   KALAN %d" % [wave, chapter.waves, remaining]
+	else:
+		counter_hud.text = "DALGA %d   ·   KALAN %d" % [wave, remaining]
+	health_hud.text = "CAN %d   ·   PUAN %d" % [player.hp, score]
+	health_bar.value = player.hp
+	hit_vignette.color.a = immunity * 0.16
+	var weapon_name := "Pompalı" if selected_weapon == 0 else "Otomatik tüfek"
+	ammo_hud.text = "%s  %02d / %02d" % [weapon_name, ammo[selected_weapon], CAPACITY[selected_weapon]]
+	if reload_delay > 0.0:
+		ammo_hud.text = "%s  ·  Doluyor" % weapon_name
+	var interact_key := "A / Çarpı" if using_pad else "F"
+	if is_instance_valid(rifle_drop) and player.position.distance_to(rifle_drop.position) < 1.65:
+		goal_hud.text = "%s  ·  Otomatik tüfeği al" % interact_key
+	elif extracting:
+		goal_hud.text = "%s  ·  Tahliyeye geç" % interact_key if player.position.distance_to(EXTRACTION) < 1.8 else "Tahliye noktasına ilerle"
+	elif waiting_relay:
+		var objective := str(chapter.objective) if wave == int(chapter.waves) else "Kontrol noktasını etkinleştir"
+		goal_hud.text = "%s  ·  %s" % [interact_key, objective] if player.position.distance_to(_relay_for_wave()) < 1.5 else ("Son terminale ilerle" if wave == int(chapter.waves) else "Kontrol noktası %d’ye ilerle" % wave)
+	elif feedback_time > 0.0:
+		goal_hud.text = feedback
+	elif mode == "story":
+		goal_hud.text = str(chapter.objective)
+	elif wave_delay > 0.0:
+		goal_hud.text = "Sıradaki dalgaya hazırlan"
+	else:
+		goal_hud.text = "Dalgayı durdur"
+	help_hud.text = "Sol çubuk hareket   ·   Sağ çubuk nişan   ·   RT ateş   ·   X doldur   ·   Y silah" if using_pad else "WASD hareket   ·   Sol tık ateş   ·   R doldur   ·   Tab silah   ·   Esc duraklat"
+	crosshair.visible = using_pad
+	crosshair.position = camera.unproject_position(player.position + aim * 3.5) - crosshair.size * 0.5
+
+
+func _show_feedback(message: String) -> void:
+	feedback = message
+	feedback_time = 2.6
+
+
+func _create_audio() -> void:
+	fire_sound = AudioStreamPlayer.new()
+	fire_sound.volume_db = -16.5
+	fire_sound.max_polyphony = 3
+	add_child(fire_sound)
+	reload_sound = AudioStreamPlayer.new()
+	reload_sound.volume_db = -23.0
+	add_child(reload_sound)
+	shotgun_audio = _make_sound(0.21, 76.0, 20.0, 0.64)
+	rifle_audio = _make_sound(0.095, 124.0, 32.0, 0.60)
+	reload_sound.stream = _make_sound(0.075, 330.0, 49.0, 0.32)
+
+
+func _make_sound(duration: float, frequency: float, decay: float, noise_level: float) -> AudioStreamWAV:
+	const SAMPLE_RATE := 22050
+	var sample_count := roundi(duration * SAMPLE_RATE)
+	var data := PackedByteArray()
+	data.resize(sample_count * 2)
+	var filter := 0.0
+	for i in sample_count:
+		var time := float(i) / SAMPLE_RATE
+		var noise := random.randf_range(-1.0, 1.0)
+		filter = lerpf(filter, noise, 0.53)
+		var pulse := sin(TAU * frequency * time / (1.0 + time * 4.5))
+		var sound := (filter * noise_level + pulse * (1.0 - noise_level)) * exp(-time * decay)
+		data.encode_s16(i * 2, roundi(sound * 24500.0))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = SAMPLE_RATE
+	stream.data = data
+	return stream
