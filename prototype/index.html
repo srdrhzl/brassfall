@@ -1,0 +1,117 @@
+<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Brassfall · Gece Vardiyası</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#101e2a;color:#faefde;font:14px system-ui}main{position:relative;height:100%;min-height:390px;overflow:hidden;touch-action:none;user-select:none}canvas{width:100%;height:100%;display:block;outline:none;touch-action:none;cursor:crosshair}header,aside,footer{position:absolute;pointer-events:none;text-shadow:0 2px 5px #08131c}header{top:15px;left:18px}small,aside{font:11px monospace;letter-spacing:.06em}small{color:#94d7cb}h1{margin:3px 0;font:600 clamp(23px,4vw,38px) Georgia}aside{right:14px;top:14px;background:#101e2be6;padding:8px 11px;text-align:right;line-height:1.65;border-right:2px solid #77aa9b}#shield{color:#9ce5d9}#ammo{color:#ffd08c}footer{bottom:14px;left:15px;background:#10202de6;border-left:2px solid #ffb578;padding:8px 11px;max-width:94%}footer small{display:block;margin-top:4px;letter-spacing:0}button{background:#213544;color:white;border:1px solid #849ba7;border-radius:7px;cursor:pointer;touch-action:none;padding:9px}#again{position:absolute;left:18px;bottom:80px}#take{position:absolute;bottom:80px;left:50%;transform:translateX(-50%);color:#afffe2;border-color:#80dec0;background:#143933}#touch{display:none;position:absolute;inset:0;pointer-events:none}.stick,#fire,#reload,#switch{position:absolute;pointer-events:auto;touch-action:none;display:grid;place-items:center;border-radius:50%}.stick{left:16px;bottom:16px;width:90px;height:90px;border:1px solid #96bfc1;background:#162a398c}.stick i{width:38px;height:38px;border-radius:50%;background:#97c5c2ac}#fire{right:15px;bottom:15px;width:74px;height:74px;background:#604531dc}#reload{right:98px;bottom:14px}#switch{right:96px;bottom:56px}main.mobile #touch{display:block}main.mobile footer{bottom:116px;font-size:12px}main.mobile footer small{display:none}main.mobile #take,main.mobile #again{bottom:166px}[hidden]{display:none!important}
+</style>
+<main><canvas tabindex="0" aria-label="Brassfall oyun alanı"></canvas><header><small>GECE VARDİYASI / KIYI BÖLGESİ</small><h1>Brassfall</h1></header><aside><div id="wave"></div><div id="shield"></div><div id="ammo"></div></aside><footer><strong id="goal"></strong><small>WASD / oklar hareket · Sol tık ateş · Boşluk otomatik nişan · F yerden al · 1/2 silah · R doldur · Q/E kamera</small></footer><div id="touch"><div class="stick"><i></i></div><button id="fire">Ateş</button><button id="reload">R</button><button id="switch" hidden>1/2</button></div><button id="take" hidden>F · Otomatik tüfeği al</button><button id="again" hidden>Tekrar oyna</button></main>
+<script>
+const $=s=>document.querySelector(s),canvas=$('canvas'),g=canvas.getContext('2d'),keys=new Set();
+const relays=[[-10,-2.5],[0,3.5],[10,-3]],waves=[4,7,10],dock=[17,1],clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+let W,H,S,t=0,last=0,angle,aim,player,cam,stage,active,spawned,spawnIn,enemies,shots,effects,shield,hurt,walk,playing,won;
+let gun,rounds,cool,loading,ownsRifle,drop,toast,toastTime,mouse=null,held=false,autoHeld=false,queue=null,stickId=null,sx=0,sy=0;
+const names=['Pompalı','Otomatik tüfek'],caps=[4,24];
+let seed=77;
+function rnd(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+const wet=Array.from({length:740},()=>[-37+74*rnd(),-6+12*rnd(),rnd(),rnd()]),rain=Array.from({length:70},()=>[rnd(),rnd()]),blocks=[];
+for(let i=0;i<16;i++)for(let far of [true,false])blocks.push({x:-30+i*4.15,z:far?-10.4:9.1,w:3.6+rnd()*.36,d:far?3.8:2.5,h:far?3+rnd()*3.4:1.4+rnd(),v:rnd(),sign:far&&i%3===1?['RADYO','OTEL','TRANSİT','KIYI','BÜFE'][Math.floor(i/3)]:''});
+function release(){keys.clear();held=autoHeld=false;queue=null;sx=sy=0;stickId=null;$('.stick i').style.transform=''}
+function checkpoint(){let p=stage?relays[stage-1]:[-14,1];player={x:p[0],z:p[1]};cam={...player};shield=3;hurt=1;rounds=[4,24];cool=loading=0;enemies=[];shots=[];effects=[];active=false;spawned=spawnIn=0;release()}
+function reset(){stage=gun=walk=aim=0;angle=-.29;ownsRifle=false;drop=null;playing=won=false;toast='';toastTime=0;checkpoint();$('#again').hidden=true;canvas.focus({preventScroll:true})}
+function P(x,z,y=0){let a=x-cam.x,b=z-cam.z,c=Math.cos(angle),s=Math.sin(angle);return[W*.5+S*(a*c-b*s),H*.56+S*((a*s+b*c)*.54-y*.88)]}
+function world(p,y){let a=(p[0]-W*.5)/S,b=((p[1]-H*.56)/S+y*.88)/.54,c=Math.cos(angle),s=Math.sin(angle);return{x:cam.x+a*c+b*s,z:cam.z-a*s+b*c}}
+function line(a,b,col,n=1){g.beginPath();g.moveTo(...a);g.lineTo(...b);g.strokeStyle=col;g.lineWidth=n;g.stroke()}
+function dot(p,r,col){g.beginPath();g.arc(...p,r,0,7);g.fillStyle=col;g.fill()}
+function glow(p,r,col){let gr=g.createRadialGradient(...p,0,...p,r);gr.addColorStop(0,col);gr.addColorStop(1,'transparent');g.fillStyle=gr;g.fillRect(p[0]-r,p[1]-r,r*2,r*2)}
+function poly(pts,col){g.beginPath();pts.forEach((p,i)=>i?g.lineTo(...p):g.moveTo(...p));g.closePath();g.fillStyle=col;g.fill()}
+function ring(x,z,w,d,y=0){return[[x,z],[x+w,z],[x+w,z+d],[x,z+d]].map(p=>P(...p,y))}
+function box(x,z,w,d,h,top,front,side,y=0){let lo=ring(x,z,w,d,y),hi=ring(x,z,w,d,y+h);for(let i=0;i<4;i++){let j=(i+1)%4;if(hi[j][0]<hi[i][0])poly([lo[i],lo[j],hi[j],hi[i]],i%2?side:front)}poly(hi,top)}
+function building(o){let{x,z,w,d,h,v,sign}=o;box(x,z,w,d,h,'#394b55','#1d303f','#132432');poly(ring(x+.12,z+.12,w-.24,d-.24,h+.01),'#2b3b47');box(x+.46,z+.4,.92,.7,.32,'#586a73','#344956','#273947',h);
+for(let j=.5;j<h-.2;j+=.94)for(let i=.23;i<w-.4;i+=.78)line(P(x+i,z+d,j),P(x+i+.42,z+d,j),Math.sin(i*4+j*11+v*19)>.16?(v>.45?'#d0a07b':'#74b5bc'):'#293c4c',S*.115);
+if(sign){let p=P(x+w/2,z+d,h*.67);g.save();g.translate(...p);g.rotate(Math.atan2(Math.sin(angle)*.54,Math.cos(angle)));g.font='bold '+Math.max(9,S*.44)+'px monospace';g.textAlign='center';let n=g.measureText(sign).width;g.fillStyle='#13232d';g.fillRect(-n/2-4,-S*.45,n+8,S*.59);g.fillStyle='#ffbd91';g.shadowBlur=8;g.shadowColor='#ff9164';g.fillText(sign,0,0);g.restore()}}
+function label(p,text,col){g.save();g.font='bold 11px monospace';g.textAlign='center';let w=g.measureText(text).width;g.fillStyle='#0a1724df';g.fillRect(p[0]-w/2-5,p[1]-12,w+10,16);g.fillStyle=col;g.fillText(text,...p);g.restore()}
+const range=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+function spawn(){let[a]=relays[stage],i=spawned++,x=clamp(a+(i%2?1:-1)*(2.3+Math.random()*2),-18,19),z=i%3?4.6:-4.6;if(Math.hypot(x-player.x,z-player.z)<2.8)z=-z;
+let officer=stage===0&&i===1&&!ownsRifle&&!drop;
+enemies.push({x,z,officer,hp:officer?4:2,gait:i*2,speed:officer?.72:.78+stage*.13+Math.random()*.22,coat:['#758474','#6b7860','#5b727a'][i%3],hit:0,wind:0,rest:.65})}
+function pickupReady(){return !won&&drop&&drop.age>=.48&&range(player,drop)<1.5}
+function equip(index){if(won||index===gun||(index===1&&!ownsRifle))return;gun=index;loading=0;queue=null;cool=Math.max(cool,.13)}
+function pickup(){if(!pickupReady())return;ownsRifle=true;drop=null;rounds[1]=24;equip(1);toast='Otomatik tüfek sende · Ateş için basılı tut';toastTime=2.6;canvas.focus({preventScroll:true})}
+function nearest(){let best=null;for(let e of enemies)if(e.hp>0&&(!best||range(player,e)<range(player,best)))best=e;return best}
+function pickAim(p){let best=null,error=Infinity;for(let e of enemies){if(e.hp<=0)continue;let foot=P(e.x,e.z),head=P(e.x,e.z,1.28),d=Math.hypot(p[0]-head[0],Math.max(head[1]-p[1],p[1]-foot[1],0));if(d<S*.34&&d<error){best=e;error=d}}return best||world(p,.93)}
+function requestFire(mode,p=null){playing=true;queue={mode,p,life:.85}}
+function reload(){if(!won&&!loading&&rounds[gun]<caps[gun])loading=gun?1.18:.57}
+function shoot(command){let target=command.mode==='auto'?nearest():pickAim(command.p||mouse||P(player.x+1,player.z,.93));if(target)aim=Math.atan2(target.z-player.z,target.x-player.x);
+let offset=Math.min(.76,target?range(player,target)*.35:.76),x=player.x+offset*Math.cos(aim),z=player.z+offset*Math.sin(aim);
+rounds[gun]--;cool=gun?.12:.68;loading=0;effects.push({x,z,life:.085,max:.085,hit:false});
+for(let spread of gun?[0]:[-.138,-.069,0,.069,.138])shots.push({x,z,dir:aim+spread,left:gun?11:8.4,speed:gun?29:23,trail:[],done:false,rifle:gun===1})}
+function advanceShots(dt){for(let b of shots){b.trail=b.trail.filter(k=>(k.life-=dt)>0);if(b.done)continue;
+let u=Math.cos(b.dir),v=Math.sin(b.dir),travel=Math.min(b.left,b.speed*dt),hit=null,best=travel;
+for(let e of enemies){if(e.hp<=0)continue;let dx=e.x-b.x,dz=e.z-b.z,along=dx*u+dz*v,across=dx*v-dz*u,disc=.35*.35-across*across;if(disc<0)continue;let radius=Math.sqrt(disc),enter=Math.max(0,along-radius);if(along+radius>=0&&enter<=best){hit=e;best=enter}}
+let a=b.x,z=b.z;b.x+=best*u;b.z+=best*v;b.left-=best;b.trail.push({a,z,x:b.x,Z:b.z,life:.085});
+if(hit){hit.hp--;hit.hit=.16;effects.push({x:b.x,z:b.z,life:.16,max:.16,hit:true});if(!hit.hp&&hit.officer&&!ownsRifle&&!drop){drop={x:hit.x,z:hit.z,age:0};toast='Özel harekâtçının tüfeği düştü';toastTime=2.3}}
+b.done=!!hit||b.left<.0001}shots=shots.filter(b=>!b.done||b.trail.length);enemies=enemies.filter(e=>e.hp>0)}
+const codes=new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyQ','KeyE','KeyR','KeyF','Digit1','Digit2','Space']);
+window.onkeydown=e=>{if(!codes.has(e.code)||e.ctrlKey||e.metaKey||e.altKey||e.target===$('#again'))return;e.preventDefault();keys.add(e.code);playing=true;if(e.repeat)return;
+switch(e.code){case 'KeyR':reload();break;case 'KeyF':pickup();break;case 'Digit1':equip(0);break;case 'Digit2':equip(1);break;case 'Space':requestFire('auto')}}
+window.onkeyup=e=>keys.delete(e.code);function point(e){let r=canvas.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]}
+canvas.onpointerdown=e=>{if(e.button!==0)return;e.preventDefault();canvas.focus({preventScroll:true});canvas.setPointerCapture(e.pointerId);mouse=point(e);held=true;if(e.pointerType==='touch')$('main').classList.add('mobile');requestFire('pointer',mouse)};
+canvas.onpointermove=e=>{if(e.pointerType==='mouse'||held)mouse=point(e)};canvas.onlostpointercapture=()=>held=false;canvas.onpointerleave=()=>{if(!held)mouse=null};
+if(matchMedia('(pointer:coarse)').matches)$('main').classList.add('mobile');
+const stick=$('.stick');function steer(e){let r=stick.getBoundingClientRect(),a=(e.clientX-r.left-r.width/2)/32,b=(e.clientY-r.top-r.height/2)/32,n=Math.max(1,Math.hypot(a,b));sx=a/n;sy=b/n;$('.stick i').style.transform='translate('+sx*25+'px,'+sy*25+'px)'}
+stick.onpointerdown=e=>{if(stickId!==null)return;e.preventDefault();stickId=e.pointerId;stick.setPointerCapture(stickId);playing=true;steer(e)};stick.onpointermove=e=>{if(e.pointerId===stickId)steer(e)};stick.onlostpointercapture=e=>{if(e.pointerId===stickId){stickId=null;sx=sy=0;$('.stick i').style.transform=''}};
+$('#fire').onpointerdown=e=>{e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);autoHeld=true;requestFire('auto')};$('#fire').onlostpointercapture=()=>autoHeld=false;$('#reload').onclick=()=>{playing=true;reload()};$('#switch').onclick=()=>equip(1-gun);$('#take').onclick=pickup;$('#again').onclick=reset;
+function pause(){release();playing=false}window.onblur=pause;document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
+function tick(dt){
+let on=(...ks)=>Number(ks.some(k=>keys.has(k)));angle+=(on('KeyE')-on('KeyQ'))*dt*1.12;let u=sx+on('KeyD','ArrowRight')-on('KeyA','ArrowLeft'),v=sy+on('KeyS','ArrowDown')-on('KeyW','ArrowUp'),n=Math.max(1,Math.hypot(u,v)),co=Math.cos(angle),si=Math.sin(angle);
+player.x=clamp(player.x+(u*co+v*si)*dt*2.85/n,-19,20);player.z=clamp(player.z+(-u*si+v*co)*dt*2.85/n,-4.8,4.8);walk+=Math.min(1,Math.hypot(u,v))*dt*12;cam.x+=(player.x+.6-cam.x)*(1-Math.exp(-6*dt));cam.z+=(player.z-cam.z)*(1-Math.exp(-6*dt));
+if(stage<3&&!active&&Math.hypot(player.x-relays[stage][0],player.z-relays[stage][1])<6.5){active=true;spawn();spawnIn=.72}
+if(active&&spawned<waves[stage]&&(spawnIn-=dt)<=0){spawn();spawnIn=.72}
+if(drop)drop.age+=dt;toastTime-=dt;hurt=Math.max(0,hurt-dt);cool=Math.max(0,cool-dt);if(queue&&(queue.life-=dt)<=0)queue=null;
+let command=queue||(keys.has('Space')||autoHeld?{mode:'auto'}:held&&mouse?{mode:'pointer',p:mouse}:null);
+if(mouse&&!command){let p=pickAim(mouse);aim=Math.atan2(p.z-player.z,p.x-player.x)}
+if(!cool&&loading){loading=Math.max(0,loading-dt);if(!loading){rounds[gun]=gun?24:rounds[0]+1;if(!gun&&rounds[0]<4&&!command)loading=.57}}
+if(!cool&&command&&rounds[gun]&&(!gun||!loading)){shoot(command);queue=null}else if(!cool&&!rounds[gun]&&!loading)reload();
+advanceShots(dt);effects=effects.filter(f=>(f.life-=dt)>0);
+for(let e of enemies){e.hit-=dt;e.rest-=dt;let dx=player.x-e.x,dz=player.z-e.z,d=Math.hypot(dx,dz)||.001;
+if(e.wind>0){e.wind-=dt;if(e.wind<=0){e.rest=1.1;if(d<.95&&!hurt){shield--;hurt=1.3;if(!shield){checkpoint();toast='Son kontrol noktasına döndün';toastTime=2;return}}}continue}
+if(d<.76&&e.rest<=0){e.wind=.48;continue}
+let vx=d>.57?dx/d:0,vz=d>.57?dz/d:0;for(let o of enemies){if(o===e)continue;let ax=e.x-o.x,az=e.z-o.z,gap=Math.hypot(ax,az);if(gap>.001&&gap<.72){vx+=ax/gap*(.72-gap)*2;vz+=az/gap*(.72-gap)*2}}
+e.x=clamp(e.x+vx*e.speed*dt,-19,20);e.z=clamp(e.z+vz*e.speed*dt,-4.85,4.85);e.gait+=dt*6*e.speed}
+if(active&&spawned===waves[stage]&&!enemies.length&&Math.hypot(player.x-relays[stage][0],player.z-relays[stage][1])<1.1){stage++;active=false;spawned=0}
+if(stage===3&&Math.hypot(player.x-17,player.z-1)<1){won=true;$('#again').hidden=false}
+}
+function shadow(x,z){g.beginPath();g.ellipse(...P(x,z),S*.36,S*.13,0,0,7);g.fillStyle='#07121ba0';g.fill()}
+function rifle(p){line(p(-.2,0),p(.16,0),'#727e77',S*.14);line(p(.07,0),p(.51,0),'#405965',S*.16);line(p(.47,0),p(.88,0),'#c2d2cd',S*.074);line(p(.28,-.04),p(.35,-.22),'#879b99',S*.11);line(p(.14,.09),p(.37,.09),'#94a9a9',S*.055)}
+function walker(e){shadow(e.x,e.z);let dx=player.x-e.x,dz=player.z-e.z,n=Math.hypot(dx,dz)||1;dx/=n;dz/=n;let stride=Math.sin(e.gait),lean=e.wind>0?.32:.15;
+const j=(f,k,y)=>P(e.x+f*dx-k*dz,e.z+f*dz+k*dx,y);
+g.lineCap='round';for(let k of [-1,1])line(j(0,k*.11,.57),j(k*stride*.21,k*.15,.06),e.officer?'#374853':'#68776e',S*.105);
+let coat=e.officer?'#354858':e.coat;line(j(-.07,0,.55),j(lean,0,.99),e.hit>0?'#ffdf9d':coat,S*(e.officer?.42:.34));
+for(let k of [-1,1]){line(j(lean,k*.16,.94),j(.25,k*.24,.78),coat,S*.1);line(j(.25,k*.24,.78),j(e.wind>0?.62:.43,k*.23,.81),'#96a48c',S*.074)}
+let head=j(lean+.08,0,1.14);dot(head,S*.15,'#9dab99');if(e.officer){dot([head[0],head[1]-S*.07],S*.16,'#304353');line(j(.13,-.15,.88),j(.13,.15,.88),'#adc5c5',S*.065);rifle((d,y)=>j(.27+d*.35,.24,.77-d*.52+y));label(j(0,0,1.65),'ÖZEL HAREKÂT','#bdcfcc')}
+for(let k of [-1,1])dot(j(lean+.18,k*.065,1.16),Math.max(1.3,S*.026),'#eaff9e');if(e.wind>0)glow(head,S*.48,'#ffb35670');g.lineCap='butt'}
+function hero(){let{x,z}=player;shadow(x,z);g.save();if(hurt>0&&Math.floor(hurt*12)%2)g.globalAlpha=.7;for(let k of [-1,1])line(P(x+k*.1,z,.54),P(x+k*.12,z+k*Math.sin(walk)*.15,.04),'#8498a6',S*.14);
+box(x-.19,z-.14,.38,.28,.54,'#ffcd91','#c57c4b','#975b3c',.52);let u=Math.cos(aim),v=Math.sin(aim),kick=gun?cool*.62:Math.max(0,cool-.55);
+let p=(d,y=0)=>P(x+(d-kick)*u,z+(d-kick)*v,.93+y);
+if(gun)rifle(p);else{let slide=.15*Math.sin(Math.PI*cool/.68);line(p(-.13),p(.24),'#bd8759',S*.14);line(p(.15),p(.79),'#c5d3d5',S*.105);line(p(.32-slide),p(.57-slide),'#875b3d',S*.15)}
+dot(P(x,z,1.24),S*.15,'#e3c7aa');g.restore()}
+function loot(){let{x,z,age}=drop,q=clamp(age/.48,0,1),lift=.77*(1-q*q)+.10;let p=P(x,z,.03);g.save();g.translate(...p);g.scale(1,.54);g.beginPath();g.arc(0,0,S*(.65+.055*Math.sin(t*4)),0,7);g.strokeStyle='#79dbbc';g.lineWidth=1.6;g.stroke();g.restore();glow(p,S*.78,'#80ffbd3d');rifle((d,y)=>P(x+d-.28,z+(d-.28)*.36,lift+y));if(q>=1)label(P(x,z,1),'OTOMATİK TÜFEK','#a4ffda')}
+function render(){
+g.fillStyle='#101e2c';g.fillRect(0,0,W,H);poly(ring(-42,-6,84,12),'#1b2d3b');for(let z of [-6,4.6])poly(ring(-42,z,84,1.4),'#354650');for(let x=-39;x<39;x+=2.8)poly(ring(x,-.06,1.2,.09),'#817559');
+for(let[a,b,l,k]of wet)line(P(a,b),P(a+.12+l*.47,b),'rgba('+(k>.48?'242,151,84':'71,193,195')+','+(.045+.29*Math.pow(Math.max(0,Math.cos(a*.78+b*.16)),3))+')',1+l);
+let objects=blocks.map(o=>[o.x+o.w/2,o.z+o.d/2,()=>building(o)]);objects.push([player.x,player.z,hero]);if(drop)objects.push([drop.x,drop.z,loot]);
+relays.forEach(([x,z],i)=>objects.push([x,z,()=>{let col=i<stage?'#65efd6':i===stage?'#ffbd79':'#748693';box(x-.24,z-.24,.48,.48,.85,'#6a8089','#344b5c','#233746');line(P(x-.16,z+.25,.7),P(x+.16,z+.25,.7),col,3);glow(P(x,z,.8),S*.8,col+'58')}]));
+objects.push([17,1,()=>{for(let k of [-.65,.5])box(17+k,1,.16,.36,2.4,'#86c0c3','#527382','#293e4c');box(16.35,1,1.31,.36,.11,'#8affdb','#75b8b7','#335463',2.4)}]);
+for(let x=-24;x<30;x+=6)objects.push([x,-4.9,()=>{line(P(x,-4.9),P(x,-4.9,2.85),'#71828b',S*.055);line(P(x,-4.9,2.85),P(x,-4.33,2.85),'#929d9e',S*.07);glow(P(x,-4.33,2.85),S*.84,'#ffae6562');dot(P(x,-4.33,2.85),S*.065,'#ffe4ad')}]);
+for(let e of enemies)objects.push([e.x,e.z,()=>walker(e)]);objects.sort((a,b)=>(a[0]-b[0])*Math.sin(angle)+(a[1]-b[1])*Math.cos(angle)).forEach(o=>o[2]());
+for(let b of shots){for(let k of b.trail)line(P(k.a,k.z,.93),P(k.x,k.Z,.93),'rgba(255,198,100,'+k.life/.085*.9+')',Math.max(1.2,S*.045));if(!b.done)dot(P(b.x,b.z,.93),Math.max(1.6,S*.05),'#fff2bd')}
+for(let f of effects){let p=P(f.x,f.z,.93);glow(p,S*(f.hit?.4:.63),'#ffbd66a0');if(f.hit)for(let i=0;i<5;i++){let a=i*1.257,r=(f.max-f.life)*S*2;dot([p[0]+Math.cos(a)*r,p[1]+Math.sin(a)*r],1.6,'#ffe4a0')}}
+for(let[a,b]of rain){let X=((a+t*.028)%1)*W,Y=((b+t*.43)%1)*H;line([X,Y],[X-2,Y+7],'#bad7e61b',1)}
+if(!won){let p=P(...(relays[stage]||dock),2.1);label([clamp(p[0],32,W-32),clamp(p[1],98,H-72)],stage<3?'R'+(stage+1)+' ▾':'İSKELE ▾','#ffd398')}
+$('#wave').textContent=active?'DALGA '+(stage+1)+' · KALAN '+(waves[stage]-spawned+enemies.length):stage+' / 3 RÖLE';
+$('#shield').textContent='KALKAN '+'◆'.repeat(shield)+'◇'.repeat(3-shield);
+$('#ammo').textContent=names[gun]+' · '+(loading?'Doluyor':rounds[gun]+'/'+caps[gun]);$('#take').hidden=!pickupReady();$('#switch').hidden=!ownsRifle;
+$('#goal').textContent=won?'İskeleye ulaştın. Hat açık.':!playing?'İlk dalgada özel harekâtçıya dikkat · Başlamak için hareket et':toastTime>0?toast:pickupReady()?'Tüfeği almak için F’ye bas veya düğmeye dokun':stage===3?'İskeleye ulaş':active?(enemies.length||spawned<waves[stage]?'Sis yürüyenlerini durdur':'Alan temiz · Röleye yaklaş'):'R'+(stage+1)+' rölesine ilerle'
+}
+function frame(ms){let dt=Math.min(.05,(ms-last)/1000);last=ms;t+=dt;W=canvas.clientWidth;H=canvas.clientHeight;S=Math.max(14,Math.min(W/19,H/11,62));let r=Math.min(devicePixelRatio||1,2);if(canvas.width!==Math.round(W*r)||canvas.height!==Math.round(H*r)){canvas.width=Math.round(W*r);canvas.height=Math.round(H*r)}g.setTransform(r,0,0,r,0,0);if(playing&&!won)tick(dt);render();requestAnimationFrame(frame)}
+reset();requestAnimationFrame(frame);
+</script></html>
