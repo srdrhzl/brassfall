@@ -8,6 +8,7 @@ Godot 4.7.2 ve GDScript ile geliştirilen, yukarıdan kameralı tek oyunculu hay
 | Eylem | Klavye / fare | Kumanda (Xbox düzeni) |
 |---|---|---|
 | Hareket | WASD / yön tuşları | Sol çubuk |
+| Koşu | Shift'i basılı tut | LB'yi basılı tut |
 | Nişan ve ateş | Fare, sol tık | Sağ çubuk, sağ tetik |
 | Silahı al / görev hedefini kullan | F | A |
 | Doldur | R | X |
@@ -16,13 +17,25 @@ Godot 4.7.2 ve GDScript ile geliştirilen, yukarıdan kameralı tek oyunculu hay
 
 Açılış sahnesi için özel hazırlanmış sabit açılı çevre görseli, gerçek zamanlı oynanış ve efektlerle birleştirilir. Hikâyedeki her konum ayrı bir çevre görseli kullanır. Yedek çevreler prosedürel 3D olarak oluşturulur. Grafikler ve bölüm dengesi geliştirme aşamasındadır.
 
-## Hareket ve atış · v0.3.0
+## Hareket ve atış · v0.3.1
 
-Kahraman, yürüyenler ve özel harekâtçı sekiz yöne döner. Her yönde sekiz yürüyüş pozu ve ayrı bir bekleme pozu kullanılır. Kat edilen mesafe, ayak basışı ve adım sesleri birlikte ilerler. Geri yürürken döngü tersine işler.
+Zombiler, özel harekâtçı ve yedek kahraman çizimleri sekiz yöne döner. Her yönde sekiz yürüyüş pozu ve ayrı bir bekleme pozu kullanılır. Kat edilen mesafe, ayak basışı ve adım sesleri birlikte ilerler. Geri yürürken döngü tersine işler.
 
 Mermi izi ve isabet testi görünen namlu ucundan aynı doğru boyunca ilerler. Ölümlerde dizler bükülür, kalça ve omuzlar zemine iner. Bazı öldürücü isabetlerde önkol veya alt bacak ayrılarak bağımsız yere düşer. Sahnede en fazla 16 ceset görünür.
 
 Hasar mesafesi için bir kare bir oyun birimidir. İlk iki karede tam isabet sıradan bir yürüyeni tek atışta düşürür. İki ile beş kare arasında hasar kademeli azalır. Beş kare ve ötesinde tam isabet yaklaşık üçte iki can götürür. Pompalıda toplam hasar saçmalar arasında bölünür. Zırhlı özel harekâtçı daha dayanıklıdır.
+
+## 3B kahraman
+
+Lisanslı karakter paketi, özel dağıtımda kahramanın bekleme, yürüme, koşma ve ateş animasyonlarını 3B iskelet üzerinde oynatır. Animasyon hızı, karakterin zeminde kat ettiği mesafeyi izler. `game/art/hero_mocap.glb` bulunmadığında oyun önceki karakter görselleriyle açılır. Bu varlık kaynak deposuna dahil edilmez.
+
+Yerel FBX paketinden kahraman modelini yeniden oluşturmak için paketi proje dışında açın. Projenin kök klasöründe Blender 4.3 ile çalıştırın.
+
+```sh
+blender --background --python tools/build_hero_mocap.py -- \
+  --source "/path/to/FBX_Rifle_Starter_27A2" --output game/art/hero_mocap.glb
+godot --headless --editor --import
+```
 
 ## Windows paketi
 

@@ -7,11 +7,13 @@ const Survival := preload("res://game/survival.gd")
 const Scenery := preload("res://game/scenery.gd")
 const ReferenceStage := preload("res://game/reference_stage.gd")
 const ActorArt := preload("res://game/actor_art.gd")
+const MocapHero := preload("res://game/mocap_hero.gd")
 const ProjectileFX := preload("res://game/projectile_fx.gd")
 const DeathVisual := preload("res://game/death_visual.gd")
 const CORPSE_LIMIT := 16
 const ARENA := Vector2(12.0, 8.0)
-const PLAYER_SPEED := 5.2
+const WALK_SPEED := 2.35
+const JOG_SPEED := 5.2
 const FIGHTER_MODEL_SCALE := 1.43
 const RELAY_LOCATIONS := [Vector3(-5.0, 0, -2.1), Vector3(0, 0, 1.3), Vector3(5.4, 0, -2.8), Vector3(-0.9, 0, -4.5)]
 const EXTRACTION := Vector3(8.4, 0, 4.7)
@@ -33,6 +35,7 @@ const WHITE := Color("#f2ede1")
 class Fighter extends Node3D:
 	var body: Node3D
 	var visual_actor: Node3D
+	var mocap: MocapHero
 	var left_leg: Node3D
 	var right_leg: Node3D
 	var left_arm: Node3D
@@ -216,8 +219,10 @@ func _screen_direction(direction: Vector2) -> Vector3:
 func _move_player(delta: float) -> void:
 	var movement := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var aim_stick := Input.get_vector("aim_left", "aim_right", "aim_up", "aim_down", 0.23)
+	var jogging := Input.is_action_pressed("sprint")
+	var max_speed := JOG_SPEED if jogging else WALK_SPEED
 	var previous_position := player.position
-	var desired_step := _screen_direction(movement) * PLAYER_SPEED * delta
+	var desired_step := _screen_direction(movement) * max_speed * delta
 	_move_in_arena(player, desired_step, 0.5)
 	var step := player.position - previous_position
 	aiming_at_cursor = false
@@ -234,7 +239,10 @@ func _move_player(delta: float) -> void:
 	elif step.length_squared() > 0.00001:
 		aim = step.normalized()
 	player.rotation.y = atan2(-aim.x, -aim.z)
-	_animate_fighter(player, clampf(step.length() / (PLAYER_SPEED * delta), 0.0, 1.0), delta)
+	if is_instance_valid(player.mocap):
+		player.mocap.move(global_basis * step, jogging, delta)
+		return
+	_animate_fighter(player, clampf(step.length() / (max_speed * delta), 0.0, 1.0), delta)
 	player.body.rotation.x = recoil * 0.12
 	weapon.position.z = (-0.28 + recoil * 0.23) * FIGHTER_MODEL_SCALE
 	weapon.rotation.x = sin(maxf(0.0, reload_delay) * 4.2) * 0.31 + recoil * 0.16
@@ -335,7 +343,9 @@ func _fire() -> void:
 	var angles := [0.0] if rifle else PELLET_ANGLES
 	for index in angles.size():
 		_launch_projectile(muzzle, shot_direction.rotated(Vector3.UP, angles[index]), rifle, index, angles.size())
-	if is_instance_valid(player.visual_actor) and player.visual_actor.has_method("play_recoil"):
+	if is_instance_valid(player.mocap):
+		player.mocap.play_shot(rifle)
+	elif is_instance_valid(player.visual_actor) and player.visual_actor.has_method("play_recoil"):
 		player.visual_actor.call("play_recoil")
 	var sparks_direction := shot_direction.slide(Vector3.UP).normalized()
 	_add_sparks(to_local(muzzle), global_basis.inverse() * (aim if sparks_direction.is_zero_approx() else sparks_direction), 3 if rifle else 7)
@@ -352,6 +362,8 @@ func _fire() -> void:
 
 
 func _weapon_muzzle() -> Vector3:
+	if is_instance_valid(player.mocap) and selected_weapon == 1:
+		return player.mocap.rifle_muzzle.global_position
 	if is_instance_valid(player.visual_actor) and player.visual_actor.visible:
 		return player.visual_actor.call("muzzle_position")
 	# The shared weapon model has its barrel tip at this local coordinate.
@@ -641,6 +653,12 @@ func _spawn_rifle(location: Vector3) -> void:
 func _set_weapon(index: int) -> void:
 	selected_weapon = index
 	reload_delay = 0.0
+	if is_instance_valid(player.mocap):
+		if not is_instance_valid(weapon):
+			weapon = _weapon_model(player.mocap.weapon_mount, false)
+		weapon.visible = index == 0
+		player.mocap.equip_rifle(index == 1)
+		return
 	if is_instance_valid(weapon):
 		weapon.queue_free()
 	weapon = _weapon_model(player, index == 1)
@@ -725,6 +743,12 @@ func _create_fighter(officer: bool, is_player := false) -> Fighter:
 		carried.position = Vector3(0.025, -0.31, 0)
 		carried.rotation.x = 1.18
 		carried.scale = Vector3.ONE * 0.75
+	if is_player:
+		fighter.mocap = MocapHero.attach(fighter) as MocapHero
+		if is_instance_valid(fighter.mocap):
+			fighter.mocap.foot_planted.connect(_foot_contact.bind(true))
+			fighter.body.hide()
+			return fighter
 	if using_reference_stage:
 		var role := "hero" if is_player else ("officer" if officer else "walker")
 		fighter.visual_actor = ActorArt.attach(fighter, role, camera)
@@ -955,7 +979,7 @@ func _update_hud() -> void:
 		goal_hud.text = "Sıradaki dalgaya hazırlan"
 	else:
 		goal_hud.text = "Dalgayı durdur"
-	help_hud.text = "Sol çubuk hareket   ·   Sağ çubuk nişan   ·   RT ateş   ·   X doldur   ·   Y silah" if using_pad else "WASD hareket   ·   Sol tık ateş   ·   R doldur   ·   Tab silah   ·   Esc duraklat"
+	help_hud.text = "Sol çubuk yürü   ·   LB koş   ·   Sağ çubuk nişan   ·   RT ateş" if using_pad else "WASD yürü   ·   Shift koş   ·   Sol tık ateş   ·   R doldur   ·   Tab silah"
 	crosshair.visible = using_pad
 	if using_pad:
 		crosshair.position = camera.unproject_position(_directional_aim_point(_weapon_muzzle().y)) - crosshair.size * 0.5

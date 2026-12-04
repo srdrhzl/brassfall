@@ -1,2 +1,5 @@
 .godot/
 exports/
+
+# Locally generated from the licensed Rifle Starter package
+/game/art/hero_mocap*

@@ -35,6 +35,7 @@ func _bind_inputs() -> void:
 	var bindings := {
 		"move_left": [KEY_A, KEY_LEFT], "move_right": [KEY_D, KEY_RIGHT],
 		"move_up": [KEY_W, KEY_UP], "move_down": [KEY_S, KEY_DOWN],
+		"sprint": [KEY_SHIFT],
 		"aim_left": [], "aim_right": [], "aim_up": [], "aim_down": [],
 		"fire": [KEY_SPACE], "reload": [KEY_R], "interact": [KEY_F],
 		"switch_weapon": [KEY_TAB], "pause_game": [KEY_ESCAPE]
@@ -61,7 +62,8 @@ func _bind_inputs() -> void:
 		axis.axis = axes[action][0]
 		axis.axis_value = axes[action][1]
 		InputMap.action_add_event(action, axis)
-	var buttons := {"interact":JOY_BUTTON_A, "reload":JOY_BUTTON_X, "switch_weapon":JOY_BUTTON_Y, "pause_game":JOY_BUTTON_START}
+	var buttons := {"interact":JOY_BUTTON_A, "reload":JOY_BUTTON_X, "switch_weapon":JOY_BUTTON_Y, "pause_game":JOY_BUTTON_START,
+		"sprint":JOY_BUTTON_LEFT_SHOULDER}
 	for action: String in buttons:
 		var button := InputEventJoypadButton.new()
 		button.button_index = buttons[action]
@@ -156,7 +158,7 @@ func _home() -> void:
 	_button("Skor tablosu  ·  Bu cihaz", _scores)
 	_button("Motor ve lisanslar", _credits)
 	_button("Çıkış", get_tree().quit)
-	_text("WASD ile yürü, fareyle nişan al. Kumandada sol çubuk hareket, sağ çubuk nişan, sağ tetik ateş.", 15)
+	_text("WASD ile yürü, fareyle nişan al. Kumandada sol çubuk hareket, sağ çubuk nişan, RT ateş. Koşmak için Shift veya LB tuşunu basılı tut.", 15)
 
 func _chapter_list() -> void:
 	_page("chapters", "BRASSFALL / HİKÂYE", "Bölüm seç")
@@ -184,6 +186,7 @@ func _brief(which: String, index: int) -> void:
 		_text("Tek arenada dayanabildiğin kadar hayatta kal. Her dalgada yeni düşmanlar gelir. Düşmanları düşürerek ve dalgaları tamamlayarak puan kazanırsın.")
 		_text("En iyi 10 koşu bu cihazın skor tablosuna kaydedilir.", 17, GOLD)
 	_text("F / A silahı al veya hedefle etkileş · R / X doldur · Tab / Y silah değiştir · Esc / Menü duraklat", 15)
+	_text("Koşmak için Shift veya kumandada LB tuşunu basılı tut.", 15)
 	_button("Başlat", _start)
 	_button("Geri", _home)
 
@@ -263,6 +266,8 @@ func _scores() -> void:
 func _credits() -> void:
 	_page("credits", "BRASSFALL", "Motor ve lisanslar")
 	_button("Ana menü", _home)
+	if ResourceLoader.exists("res://game/art/hero_mocap.glb"):
+		_text("Oyuncu hareketleri · Rifle Starter, MoCap Online", 17, GOLD)
 	_text(Engine.get_license_text(), 14)
 	var licenses := Engine.get_license_info()
 	for component: Dictionary in Engine.get_copyright_info():
