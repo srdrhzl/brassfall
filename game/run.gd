@@ -23,6 +23,8 @@ const ARENA := Vector2(12.0, 8.0)
 const WALK_SPEED := 2.35
 const JOG_SPEED := 5.2
 const FIGHTER_MODEL_SCALE := 1.43
+const FALLBACK_WALK_CYCLE := 0.42
+const FALLBACK_CHASE_CYCLE := 0.70
 const RELAY_LOCATIONS := [Vector3(-5.0, 0, -2.1), Vector3(0, 0, 1.3), Vector3(5.4, 0, -2.8), Vector3(-0.9, 0, -4.5)]
 const EXTRACTION := Vector3(8.4, 0, 4.7)
 const CAPACITY := [4, 24]
@@ -798,7 +800,7 @@ func _move_enemies(delta: float) -> void:
 		var distance := offset.length()
 		enemy.stagger = maxf(0.0, enemy.stagger - delta)
 		enemy.attack_cooldown = maxf(0.0, enemy.attack_cooldown - delta)
-		if distance < lerpf(5.0, 10.3, pressure):
+		if distance < lerpf(7.0, 10.3, pressure):
 			enemy.hunger = move_toward(enemy.hunger, 1.0, delta * lerpf(0.48, 1.24, pressure))
 		else:
 			enemy.hunger = move_toward(enemy.hunger, 0.0, delta * 0.34)
@@ -825,17 +827,15 @@ func _move_enemies(delta: float) -> void:
 			continue
 
 		var animation: StringName = &"walk"
-		var pace := lerpf(0.70, 0.94, pressure)
+		var playback_rate := lerpf(0.98, 1.25, pressure)
 		if enemy.crawling:
 			animation = &"crawl"
-			pace = lerpf(0.41, 0.73, pressure)
+			playback_rate = lerpf(0.84, 1.11, pressure)
 		elif enemy.chasing:
 			animation = &"chase"
-			pace = lerpf(1.35, 2.06, pressure)
-			if pressure > 0.41 and enemy.hunger > 0.82 and enemy.pace >= 1.01:
-				animation = &"sprint"
-				pace = lerpf(1.85, 3.15, pressure)
-		pace *= enemy.pace * (0.22 if enemy.stagger > 0.0 else 1.0)
+			playback_rate = lerpf(0.88, 1.19, pressure)
+		playback_rate *= enemy.pace * (0.22 if enemy.stagger > 0.0 else 1.0)
+		var pace := MocapZombie.ground_speed(animation, playback_rate)
 		var before := enemy.position
 		if distance > attack_reach * 0.81:
 			var step := minf(pace * delta, distance - attack_reach * 0.81)
@@ -846,7 +846,9 @@ func _move_enemies(delta: float) -> void:
 				animation = &"idle"
 			enemy.zombie_rig.locomote(animation, speed, delta)
 		else:
-			_animate_fighter(enemy, speed / 2.15, delta)
+			var cycle_distance := FALLBACK_CHASE_CYCLE if animation == &"chase" else FALLBACK_WALK_CYCLE
+			var stride := cycle_distance * 0.48 * minf(speed / 0.12, 1.0)
+			_animate_fighter(enemy, stride, delta, speed * delta * TAU / cycle_distance)
 
 
 func _enemy_separation(enemy: Fighter, offset: Vector3) -> Vector3:
@@ -1214,9 +1216,9 @@ func _limb(parent: Node3D, at: Vector3, length: float, width: float, material: S
 	return joint
 
 
-func _animate_fighter(fighter: Fighter, stride: float, delta: float) -> void:
+func _animate_fighter(fighter: Fighter, stride: float, delta: float, gait_advance := 0.0) -> void:
 	fighter.stride = lerpf(fighter.stride, stride, minf(1.0, delta * 10.0))
-	fighter.gait += delta * (5.2 + fighter.stride * 6.5)
+	fighter.gait += delta * (5.2 + fighter.stride * 6.5) if fighter == player else gait_advance
 	var step := sin(fighter.gait) * fighter.stride
 	fighter.left_leg.rotation.x = step * 0.62
 	fighter.right_leg.rotation.x = -step * 0.62

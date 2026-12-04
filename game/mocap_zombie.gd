@@ -4,7 +4,7 @@ const WALKER_PATH := "res://game/art/zombie_mocap.glb"
 const OFFICER_PATH := "res://game/art/officer_mocap.glb"
 const MODEL_SCALE := 1.24
 # Median backward movement of the supporting ankle or hand in each in-place clip.
-const MOVEMENT_SPEEDS := {&"walk": 0.187, &"chase": 0.448, &"sprint": 2.589, &"crawl": 0.167}
+const MOVEMENT_SPEEDS := {&"walk": 0.187, &"chase": 0.448, &"crawl": 0.167}
 
 var model: Node3D
 var animation: AnimationPlayer
@@ -54,7 +54,7 @@ static func attach(actor: Node3D, officer: bool) -> Node3D:
 
 
 func _initialize_clips() -> void:
-	for name in [&"idle", &"walk", &"chase", &"crawl", &"sprint"]:
+	for name in [&"idle", &"walk", &"chase", &"crawl"]:
 		if animation.has_animation(name):
 			animation.get_animation(name).loop_mode = Animation.LOOP_LINEAR
 	for name in [&"melee", &"crawl_melee", &"walk_to_crawl", &"death_back", &"death_hit_back", &"crawl_death"]:
@@ -88,6 +88,10 @@ func _find_bone(candidates: Array) -> int:
 	return -1
 
 
+static func ground_speed(state: StringName, playback_rate: float) -> float:
+	return float(MOVEMENT_SPEEDS[state]) * MODEL_SCALE * playback_rate
+
+
 func locomote(state: StringName, speed: float, delta: float) -> void:
 	if collapse_left > 0.0:
 		collapse_left = maxf(0.0, collapse_left - delta)
@@ -97,10 +101,10 @@ func locomote(state: StringName, speed: float, delta: float) -> void:
 		state = &"chase"
 	var pace := 1.0
 	if MOVEMENT_SPEEDS.has(state):
-		pace = clampf(speed / (float(MOVEMENT_SPEEDS[state]) * MODEL_SCALE), 0.0, 4.8)
+		pace = speed / ground_speed(state, 1.0)
 	if state != clip:
 		clip = state
-		animation.play(state, 0.11)
+		animation.play(state, 0.11 if state == &"crawl" else 0.20)
 	animation.speed_scale = pace
 	animation.advance(delta)
 

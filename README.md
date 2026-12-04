@@ -19,6 +19,10 @@ Godot 4.7.2 ve GDScript ile geliştirilen, yukarıdan kameralı tek oyunculu hay
 
 Açılış sahnesi için özel hazırlanmış sabit açılı çevre görseli, gerçek zamanlı oynanış ve efektlerle birleştirilir. Hikâyedeki her konum ayrı bir çevre görseli kullanır. Yedek çevreler prosedürel 3D olarak oluşturulur. Grafikler ve bölüm dengesi geliştirme aşamasındadır.
 
+## Zombi yürüyüşü · v0.4.2
+
+Normal zombinin yaklaşma hızı, yürüyüş kaydında ayağın yerde kaldığı süreye göre ayarlandı. İlk bölümdeki standart yürüyüş önceki sürümde kaydın yaklaşık üç katı hızda oynuyordu. Oyuncuya yaklaşan zombi daha kararlı adımlara geçiyor.
+
 ## İsabet ve kan · v0.4.1
 
 Mermi yolunun önce kestiği bölge hasarı alır. Kafa, gövde, önkol ve baldırların isabet alanları zombi hareket ettikçe pozuyla birlikte değişir. Öldürücü baş isabeti başı parçalar. Bacak isabetiyle canlı sürünme davranışı korunur.
