@@ -314,7 +314,12 @@ func muzzle_position() -> Vector3:
 func head_target() -> Transform3D:
 	var frame := _sheet.frames[_frame]
 	var local := (frame.head - frame.pivot) * _sprite.pixel_size
-	return Transform3D(global_basis.orthonormalized(), to_global(Vector3(local.x, -local.y, 0.0)))
+	var visible_head := to_global(Vector3(local.x, -local.y, 0.0))
+	var view := _camera.global_basis.z.normalized()
+	var ground_view := view.slide(Vector3.UP).normalized()
+	# Keep the painted head at its screen position while putting its hit volume at actor depth.
+	var depth := (_actor.global_position - visible_head).dot(ground_view) / maxf(0.05, view.dot(ground_view))
+	return Transform3D(global_basis.orthonormalized(), visible_head + view * depth)
 
 
 func play_hit() -> void:
