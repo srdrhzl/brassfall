@@ -36,7 +36,7 @@ func _bind_inputs() -> void:
 		"move_left": [KEY_A, KEY_LEFT], "move_right": [KEY_D, KEY_RIGHT],
 		"move_up": [KEY_W, KEY_UP], "move_down": [KEY_S, KEY_DOWN],
 		"sprint": [KEY_SHIFT],
-		"aim_low": [], "aim_left": [], "aim_right": [], "aim_up": [], "aim_down": [],
+		"aim_low": [], "aim_head": [], "aim_left": [], "aim_right": [], "aim_up": [], "aim_down": [],
 		"fire": [KEY_SPACE], "reload": [KEY_R], "interact": [KEY_F],
 		"switch_weapon": [KEY_TAB], "pause_game": [KEY_ESCAPE]
 	}
@@ -63,7 +63,7 @@ func _bind_inputs() -> void:
 		axis.axis_value = axes[action][1]
 		InputMap.action_add_event(action, axis)
 	var buttons := {"interact":JOY_BUTTON_A, "reload":JOY_BUTTON_X, "switch_weapon":JOY_BUTTON_Y, "pause_game":JOY_BUTTON_START,
-		"sprint":JOY_BUTTON_LEFT_SHOULDER}
+		"sprint":JOY_BUTTON_LEFT_SHOULDER, "aim_head":JOY_BUTTON_RIGHT_SHOULDER}
 	for action: String in buttons:
 		var button := InputEventJoypadButton.new()
 		button.button_index = buttons[action]
@@ -186,7 +186,7 @@ func _brief(which: String, index: int) -> void:
 		_text("Tek arenada dayanabildiğin kadar hayatta kal. Her dalgada yeni düşmanlar gelir. Düşmanları düşürerek ve dalgaları tamamlayarak puan kazanırsın.")
 		_text("En iyi 10 koşu bu cihazın skor tablosuna kaydedilir.", 17, GOLD)
 	_text("F / A silahı al veya hedefle etkileş · R / X doldur · Tab / Y silah değiştir · Esc / Menü duraklat", 15)
-	_text("Shift / LB ile koş. Bacağı hedeflemek için fareyi baldıra getir veya kumandada LT basılıyken nişan al.", 15)
+	_text("Shift / LB ile koş. Fareyle isabet noktasını seç. Kumandada sağ çubukla nişan alırken baş için RB, bacak için LT basılı tut.", 15)
 	_button("Başlat", _start)
 	_button("Geri", _home)
 

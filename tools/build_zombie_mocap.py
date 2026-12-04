@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 
 import bmesh
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Quaternion, Vector
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -37,6 +37,8 @@ CLIPS = {
 }
 LEG_SEAM = 0.457
 ARM_SEAM = 0.521
+NECK_SEAM = 1.594
+NECK_HALF_WIDTH = 0.144
 
 OUTFITS = {
     "zombie": {
@@ -150,13 +152,14 @@ def add_uniform_materials(body, palette, image, role):
 
 
 def cut_body(body, tones):
-    """Separate four skinned distal limbs without perturbing interpolated seam weights."""
+    """Separate the distal limbs and cap the exposed neck on the original skin."""
     transform = body.matrix_world.copy()
     inverse = transform.inverted()
     slices = [
         (Vector((0, 0, LEG_SEAM)), Vector((0, 0, 1))),
         (Vector((ARM_SEAM, 0, 0)), Vector((1, 0, 0))),
         (Vector((-ARM_SEAM, 0, 0)), Vector((1, 0, 0))),
+        (Vector((0, 0, NECK_SEAM)), Vector((0, 0, 1))),
     ]
     bm = bmesh.new()
     bm.from_mesh(body.data)
@@ -174,7 +177,7 @@ def cut_body(body, tones):
             return "LowerRightArm"
         if z < LEG_SEAM:
             return "LowerLeftLeg" if x > 0 else "LowerRightLeg"
-        if z > 1.610 and abs(x) < 0.153:
+        if z > NECK_SEAM and abs(x) < NECK_HALF_WIDTH:
             return "RemoveHelmet"
         return "InfectedBody"
 
@@ -184,10 +187,16 @@ def cut_body(body, tones):
         bmesh.ops.delete(piece, geom=remove_faces, context="FACES_ONLY")
         if cap:
             point, normal, side = cap
+
+            def at_cut(vert):
+                position = transform @ vert.co
+                if name == "NeckStump" and abs(position.x) > NECK_HALF_WIDTH:
+                    return False
+                return abs((position - point).dot(normal)) < 0.00015
+
             seam_edges = [
                 edge for edge in piece.edges
-                if edge.is_boundary
-                and all(abs((transform @ vert.co - point).dot(normal)) < 0.00015 for vert in edge.verts)
+                if edge.is_boundary and all(at_cut(vert) for vert in edge.verts)
                 and (side == 0 or side * (transform @ edge.verts[0].co).x > 0)
             ]
             added = set(bmesh.ops.holes_fill(piece, edges=seam_edges, sides=0)["faces"])
@@ -195,7 +204,7 @@ def cut_body(body, tones):
                 raise RuntimeError(f"Unable to form a closed skinned cut for {name}")
             bmesh.ops.delete(piece, geom=[face for face in piece.faces if face not in added], context="FACES_ONLY")
             for face in piece.faces:
-                face.material_index = tones["rust"] if len(face.verts) < 4 else tones["bone"]
+                face.material_index = tones["rust" if name == "NeckStump" or len(face.verts) < 4 else "bone"]
                 face.smooth = False
         bmesh.ops.delete(piece, geom=[vert for vert in piece.verts if not vert.link_faces], context="VERTS")
         bmesh.ops.recalc_face_normals(piece, faces=list(piece.faces))
@@ -221,11 +230,21 @@ def cut_body(body, tones):
     extract("RightStump", upper, (*slices[0], -1))
     extract("LeftArmStump", upper, (*slices[1], 0))
     extract("RightArmStump", upper, (*slices[2], 0))
+    extract("NeckStump", upper, (*slices[3], 0))
     bpy.data.objects.remove(body, do_unlink=True)
     bm.free()
 
 
-def attached_mesh(rig, bone, name, verts, faces, surface):
+def parent_in_rest(obj, parent):
+    bpy.context.view_layer.update()
+    world = obj.matrix_world.copy()
+    obj.parent = parent
+    bpy.context.view_layer.update()
+    obj.matrix_world = world
+    bpy.context.view_layer.update()
+
+
+def attached_mesh(parent, name, verts, faces, surface):
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(verts, [], faces)
     mesh.update()
@@ -234,11 +253,11 @@ def attached_mesh(rig, bone, name, verts, faces, surface):
     mesh.materials.append(surface)
     for face in mesh.polygons:
         face.use_smooth = True
-    attach_to_bone(obj, rig, bone, obj.matrix_world.copy())
+    parent_in_rest(obj, parent)
     return obj
 
 
-def shell(rig, name, rings, surface, sculpt=False):
+def shell(parent, name, rings, surface, sculpt=False):
     verts, faces = [], []
     sides = 32
     for level, (z, width, depth, center_y) in enumerate(rings):
@@ -260,10 +279,10 @@ def shell(rig, name, rings, surface, sculpt=False):
                               index+following, index+section))
     faces.append(tuple(reversed(range(sides))))
     faces.append(tuple(range(len(verts) - sides, len(verts))))
-    return attached_mesh(rig, "Neck", name, verts, faces, surface)
+    return attached_mesh(parent, name, verts, faces, surface)
 
 
-def ellipsoid(rig, name, center, radii, surface):
+def ellipsoid(parent, name, center, radii, surface):
     bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=1, location=center)
     obj = bpy.context.object
     obj.name = name
@@ -272,42 +291,86 @@ def ellipsoid(rig, name, center, radii, surface):
     obj.data.materials.append(surface)
     for face in obj.data.polygons:
         face.use_smooth = True
-    attach_to_bone(obj, rig, "Neck", obj.matrix_world.copy())
+    parent_in_rest(obj, parent)
     return obj
 
 
+def add_head_pivot(rig, actions):
+    bpy.context.view_layer.objects.active = rig
+    rig.select_set(True)
+    world_to_rig = rig.matrix_world.inverted()
+    bpy.ops.object.mode_set(mode="EDIT")
+    joint = rig.data.edit_bones.new("HeadPivot")
+    joint.parent = rig.data.edit_bones["Neck"]
+    joint.head = world_to_rig @ Vector((0, 0.058, NECK_SEAM))
+    joint.tail = world_to_rig @ Vector((0, 0.058, NECK_SEAM + 0.075))
+    joint.use_deform = False
+    bpy.ops.object.mode_set(mode="OBJECT")
+    pivot = rig.pose.bones["HeadPivot"]
+    pivot.rotation_mode = "QUATERNION"
+    rest = rig.matrix_world @ pivot.bone.matrix_local
+    x_axis = rest.to_3x3().normalized().inverted() @ Vector((1, 0, 0))
+    for name, clip in actions.items():
+        rig.animation_data.action = clip
+        first, last = (int(frame) for frame in clip.frame_range)
+        if name == "walk_to_crawl":
+            keys = ((first, 0), (first + 25, 0), (first + 53, -22), (last, -22))
+        else:
+            pitch = -22 if name in ("crawl", "crawl_melee") else 0
+            keys = ((first, pitch), (last, pitch))
+        for frame, pitch in keys:
+            pivot.rotation_quaternion = Quaternion(x_axis, math.radians(pitch))
+            pivot.keyframe_insert(data_path="rotation_quaternion", frame=frame, group="HeadPivot")
+
+
 def add_head(rig, role, palette):
+    # The pivot follows the vendor Neck. Its meter-scale child frame gives
+    # Godot anatomical forward for hit markers and a detached head visual.
+    anchor = empty("HeadParts")
+    frame = Matrix.Rotation(math.pi, 4, "Z")
+    frame.translation = (0, 0.058, NECK_SEAM)
+    attach_to_bone(anchor, rig, "HeadPivot", frame)
+    inverse = frame.inverted()
+    officer = role == "officer"
+    center = Vector((0, 0.053, 1.735 if officer else 1.721))
+    for name, position in (
+        ("HeadCenter", center),
+        ("HeadFace", Vector((0, -0.057, center.z))),
+    ):
+        marker = empty(name, anchor)
+        marker.location = inverse @ position
+
     skin = material("Weathered flesh", palette["skin"], 0.96)
     sockets = material("Shadowed sockets", (59, 48, 43))
     eyes = material("Clouded eyes", (145, 141, 119))
     mouth = material("Shadowed mouth", (52, 38, 34))
     head = [
-        (1.550, .055, .068, .064), (1.585, .054, .075, .055),
+        (1.568, .055, .068, .064), (1.585, .057, .075, .055),
         (1.617, .058, .101, .044), (1.645, .063, .112, .052),
         (1.674, .075, .111, .048), (1.706, .080, .106, .047),
         (1.736, .081, .106, .049), (1.764, .079, .106, .052),
         (1.791, .069, .089, .060), (1.812, .044, .064, .064),
         (1.821, .012, .016, .064),
     ]
-    shell(rig, "InfectedHead", head, skin, sculpt=True)
+    shell(anchor, "InfectedHead", head, skin, sculpt=True)
     for sign, side in ((-1, "R"), (1, "L")):
-        ellipsoid(rig, f"Socket{side}", (sign * .033, -.049, 1.715),
+        ellipsoid(anchor, f"Socket{side}", (sign * .033, -.049, 1.715),
                   (.022, .011, .010), sockets)
-        ellipsoid(rig, f"Eye{side}", (sign * .033, -.059, 1.715),
+        ellipsoid(anchor, f"Eye{side}", (sign * .033, -.059, 1.715),
                   (.010, .005, .0046), eyes)
-    ellipsoid(rig, "NasalBridge", (0, -.065, 1.701), (.014, .025, .024), skin)
-    ellipsoid(rig, "MouthShadow", (0, -.062, 1.650), (.027, .006, .010), mouth)
+    ellipsoid(anchor, "NasalBridge", (0, -.065, 1.701), (.014, .025, .024), skin)
+    ellipsoid(anchor, "MouthShadow", (0, -.062, 1.650), (.027, .006, .010), mouth)
 
     if role == "officer":
         helmet = material("Scuffed helmet shell", (75, 74, 63))
-        shell(rig, "FieldHelmet", [
+        shell(anchor, "FieldHelmet", [
             (1.715, .090, .108, .073), (1.750, .097, .122, .070),
             (1.793, .090, .111, .067), (1.827, .073, .086, .064),
             (1.848, .050, .065, .066), (1.854, .012, .024, .069),
         ], helmet)
     else:
         hair = material("Uneven scalp", (77, 67, 53))
-        shell(rig, "Scalp", [
+        shell(anchor, "Scalp", [
             (1.771, .079, .106, .055), (1.797, .069, .093, .060),
             (1.817, .043, .070, .065), (1.826, .011, .020, .068),
         ], hair)
@@ -349,6 +412,7 @@ def build(source, output, role, cache):
     fabric = fabric_source(source, cache)
     tones = add_uniform_materials(body, palette, fabric, role)
     cut_body(body, tones)
+    add_head_pivot(rig, actions)
     add_head(rig, role, palette)
     if role == "officer":
         add_officer_armor(rig)

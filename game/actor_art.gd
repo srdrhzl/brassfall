@@ -19,6 +19,7 @@ class Frame extends RefCounted:
 	var region: Rect2
 	var pivot: Vector2
 	var muzzle: Vector2
+	var head: Vector2
 	var boot: Vector2
 
 class Sheet extends RefCounted:
@@ -133,6 +134,11 @@ static func _load_sheet(path: String, role: String, motion: bool) -> Sheet:
 			return null
 		var frame := Frame.new()
 		frame.region = Rect2(origin + bounds.position, bounds.size)
+		if not role.begins_with("hero"):
+			var band_height := maxi(1, roundi(bounds.size.y * 0.15))
+			var band := Rect2i(bounds.position, Vector2i(bounds.size.x, band_height))
+			var crown := _silhouette_bounds(frame_pixels.get_region(band))
+			frame.head = Vector2(origin + bounds.position) + Vector2(crown.position.x + crown.size.x * 0.5, bounds.size.y * 0.12)
 		if motion:
 			var pivot := anchor * Vector2(cell_size)
 			if anchor.x < 0.0:
@@ -303,6 +309,12 @@ func muzzle_position() -> Vector3:
 	var frame := _sheet.frames[_frame]
 	var local := (frame.muzzle - frame.pivot) * _sprite.pixel_size
 	return global_transform * Vector3(local.x, -local.y, 0.13)
+
+
+func head_target() -> Transform3D:
+	var frame := _sheet.frames[_frame]
+	var local := (frame.head - frame.pivot) * _sprite.pixel_size
+	return Transform3D(global_basis.orthonormalized(), to_global(Vector3(local.x, -local.y, 0.0)))
 
 
 func play_hit() -> void:

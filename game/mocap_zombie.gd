@@ -10,6 +10,11 @@ var model: Node3D
 var animation: AnimationPlayer
 var skeleton: Skeleton3D
 var hands := PackedInt32Array()
+var head_parts: Node3D
+var _head_center: Node3D
+var _neck_stump: Node3D
+var _hips_index := -1
+var _neck_index := -1
 var clip: StringName = &"idle"
 var dead := false
 var collapse_left := 0.0
@@ -58,6 +63,13 @@ func _initialize_clips() -> void:
 	var left := _find_bone([&"LeftHandMiddle3", &"LeftHandMiddle2", &"LeftHand"])
 	var right := _find_bone([&"RightHandMiddle3", &"RightHandMiddle2", &"RightHand"])
 	hands = PackedInt32Array([left, right])
+	head_parts = model.find_child("HeadParts", true, false) as Node3D
+	_head_center = model.find_child("HeadCenter", true, false) as Node3D
+	_neck_stump = model.find_child("NeckStump", true, false) as Node3D
+	_hips_index = skeleton.find_bone("Hips")
+	_neck_index = skeleton.find_bone("Neck")
+	if _neck_stump != null:
+		_neck_stump.hide()
 	for name in ["LeftStump", "RightStump", "LeftArmStump", "RightArmStump"]:
 		var stump := model.find_child(name, true, false) as Node3D
 		if stump != null:
@@ -124,6 +136,36 @@ func hand_positions() -> PackedVector3Array:
 	return positions
 
 
+func torso_segment() -> PackedVector3Array:
+	if _hips_index < 0 or _neck_index < 0:
+		return PackedVector3Array()
+	return PackedVector3Array([
+		skeleton.to_global(skeleton.get_bone_global_pose(_hips_index).origin),
+		skeleton.to_global(skeleton.get_bone_global_pose(_neck_index).origin),
+	])
+
+
+func head_target() -> Transform3D:
+	if is_instance_valid(_head_center):
+		return _head_center.global_transform.orthonormalized()
+	var torso := torso_segment()
+	var axes := global_basis.orthonormalized()
+	if torso.size() == 2:
+		var up := (torso[1] - torso[0]).normalized()
+		var across := axes.x
+		return Transform3D(Basis(across, up, across.cross(up)).orthonormalized(), torso[1] + up * 0.14)
+	return Transform3D(axes, global_position + Vector3.UP * 2.07)
+
+
+func set_head_lost() -> bool:
+	if not is_instance_valid(head_parts):
+		return false
+	head_parts.hide()
+	if is_instance_valid(_neck_stump):
+		_neck_stump.show()
+	return true
+
+
 func set_limb_lost(part: StringName) -> void:
 	var mesh := limb_mesh(part)
 	if mesh != null:
@@ -143,9 +185,19 @@ func limb_mesh(part: StringName) -> MeshInstance3D:
 
 func limb_segment(part: StringName) -> PackedVector3Array:
 	var side := "Left" if part.begins_with("left") else "Right"
-	var arm := part.ends_with("arm")
-	var joint := skeleton.find_bone(side + ("ForeArm" if arm else "Leg"))
-	var tip := skeleton.find_bone(side + ("Hand" if arm else "Foot"))
+	var joint_name := "Leg"
+	var tip_name := "Foot"
+	if part.ends_with("upper_arm"):
+		joint_name = "Arm"
+		tip_name = "ForeArm"
+	elif part.ends_with("arm"):
+		joint_name = "ForeArm"
+		tip_name = "Hand"
+	elif part.ends_with("thigh"):
+		joint_name = "UpLeg"
+		tip_name = "Leg"
+	var joint := skeleton.find_bone(side + joint_name)
+	var tip := skeleton.find_bone(side + tip_name)
 	if joint < 0 or tip < 0:
 		return PackedVector3Array()
 	return PackedVector3Array([

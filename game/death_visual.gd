@@ -1,5 +1,7 @@
 extends Node3D
 
+signal piece_landed(point: Vector3, velocity: Vector3, force: float, surface: StringName)
+
 enum Part { LEFT_ARM = 3, RIGHT_ARM = 5, LEFT_LEG = 7, RIGHT_LEG = 9 }
 
 const WALKER_ART := preload("res://game/art/death/walker.png")
@@ -16,6 +18,8 @@ const PART_JOINTS := [
 const POSE_TIMES := [0.0, 0.22, 0.47, 0.68, 0.86]
 const REPLACE_TIME := 0.07
 const DETACH_TIME := 0.13
+const HEAD_PART := 1
+const BURST_LIFETIME := 1.54
 const SHADOW_CODE := """
 shader_type spatial;
 render_mode unshaded, shadows_disabled, depth_draw_never, cull_disabled;
@@ -29,11 +33,25 @@ void fragment() {
 }
 """
 
+class BurstPiece:
+	var mesh: MeshInstance3D
+	var drift: Vector3
+	var spin: Vector3
+	var radius: float
+
 var landed := false
+var head_destroyed := false
+var burst_debris: Node3D
 var loose_limb: Node3D
 
 static var _shadow_shader: Shader
 static var _shadow_plane: PlaneMesh
+static var _fragment_mesh: PrismMesh
+static var _fragment_materials: Array[StandardMaterial3D] = []
+
+var _burst_age := 0.0
+var _burst_touched_ground := false
+var _burst_pieces: Array[BurstPiece] = []
 
 var _actor: Node3D
 var _rig: Node3D
@@ -66,7 +84,7 @@ var _limb_only := false
 var _loose_initial_axis: Vector3
 
 
-static func spawn(parent: Node3D, actor: Node3D, camera: Camera3D, officer: bool, direction: Vector3, hit_point: Vector3, force: float, random: RandomNumberGenerator, missing_leg := 0, motion: Node3D = null) -> Node3D:
+static func spawn(parent: Node3D, actor: Node3D, camera: Camera3D, officer: bool, direction: Vector3, hit_point: Vector3, severed: int, random: RandomNumberGenerator, missing_leg := 0, motion: Node3D = null, head_center := Vector3.INF) -> Node3D:
 	var death := new()
 	death.name = "Death Visual"
 	death._actor = actor
@@ -87,20 +105,26 @@ static func spawn(parent: Node3D, actor: Node3D, camera: Camera3D, officer: bool
 	death._view_offset = 10 if death._rear_at_rest else 0
 	death._scale = 1.12 if officer else 1.0
 	death._lifetime = random.randf_range(7.0, 8.6)
-	if missing_leg == 0:
-		death._choose_separation(hit_point, hit_side, force, random)
-	else:
+	death.head_destroyed = head_center.is_finite()
+	death._severed = -1 if death.head_destroyed else severed
+	if missing_leg != 0:
 		death._missing_part = Part.LEFT_LEG if missing_leg < 0 else Part.RIGHT_LEG
+		if death._missing_part == death._severed:
+			death._severed = -1
 	death._loose_spin = death._mirror * random.randf_range(4.0, 6.5)
 	parent.add_child(death, true)
 	actor.reparent(death)
 	death._rig = Node3D.new()
 	death._rig.name = "Collapse Rig"
 	death.add_child(death._rig)
-	if is_instance_valid(motion) and motion.has_method("play_death"):
+	var native_available := is_instance_valid(motion) and motion.has_method("play_death")
+	if death.head_destroyed:
+		death._spawn_head_burst(head_center, officer, random)
+		native_available = native_available and motion.has_method("set_head_lost") and motion.call("set_head_lost") == true
+	if native_available:
 		death._native_death_time = float(motion.call("play_death", direction, missing_leg != 0))
 	if death._native_death_time > 0.0:
-		death._detach_native_hit(actor, motion, hit_point, officer)
+		death._detach_native_hit(actor, motion, officer)
 		for child in actor.get_children():
 			if child is Label3D:
 				child.hide()
@@ -110,27 +134,30 @@ static func spawn(parent: Node3D, actor: Node3D, camera: Camera3D, officer: bool
 	death._make_poses()
 	if missing_leg != 0:
 		death._elapsed = POSE_TIMES[2]
+	elif death.head_destroyed:
+		death._elapsed = REPLACE_TIME
 	death._make_parts(OFFICER_ART if officer else WALKER_ART)
 	death._shadow = death._make_shadow()
+	if death.head_destroyed:
+		death._process(0.0)
 	return death
 
 
-func _detach_native_hit(actor: Node3D, motion: Node3D, hit_point: Vector3, officer: bool) -> void:
+func _detach_native_hit(actor: Node3D, motion: Node3D, officer: bool) -> void:
 	if _severed < 0 or not motion.has_method("limb_segment"):
 		return
-	var hit_side := (hit_point - _origin).dot(actor.global_basis.x)
-	var left := hit_side < 0.0 if absf(hit_side) > 0.10 else _severed in [Part.LEFT_ARM, Part.LEFT_LEG]
+	var left := _severed in [Part.LEFT_ARM, Part.LEFT_LEG]
 	var arm := _severed in [Part.LEFT_ARM, Part.RIGHT_ARM]
 	var side := -1.0 if left else 1.0
 	var name_prefix := "left" if left else "right"
 	var part := StringName(name_prefix + ("_arm" if arm else "_leg"))
-	var part_index := (Part.LEFT_ARM if left else Part.RIGHT_ARM) if arm else (Part.LEFT_LEG if left else Part.RIGHT_LEG)
 	var joints: PackedVector3Array = motion.call("limb_segment", part)
 	if joints.size() != 2:
 		return
 	var source: MeshInstance3D = motion.call("limb_mesh", part)
-	var detached := spawn_lost_limb(self, _camera, _origin.y, officer, part_index, actor.global_basis.x * side, joints, _impact, source)
+	var detached := spawn_lost_limb(self, _camera, _origin.y, officer, _severed, actor.global_basis.x * side, joints, _impact, source)
 	loose_limb = detached.get("loose_limb")
+	detached.connect("piece_landed", piece_landed.emit)
 	motion.call("set_limb_lost", part)
 
 
@@ -179,18 +206,61 @@ func _bake_limb(source: MeshInstance3D, pivot: Vector3) -> Node3D:
 	return holder
 
 
-func _choose_separation(hit_point: Vector3, hit_side: float, force: float, random: RandomNumberGenerator) -> void:
-	if not hit_point.is_finite():
+func _spawn_head_burst(center: Vector3, officer: bool, random: RandomNumberGenerator) -> void:
+	if _fragment_mesh == null:
+		_fragment_mesh = PrismMesh.new()
+		_fragment_mesh.left_to_right = 0.38
+		for color in [Color("#792327"), Color("#9d3635"), Color("#bb7e65"), Color("#3a4540")]:
+			var material := StandardMaterial3D.new()
+			material.albedo_color = color
+			material.roughness = 0.87
+			_fragment_materials.append(material)
+	burst_debris = Node3D.new()
+	burst_debris.name = "Head Burst"
+	add_child(burst_debris)
+	for index in 8:
+		var piece := BurstPiece.new()
+		piece.mesh = MeshInstance3D.new()
+		piece.mesh.mesh = _fragment_mesh
+		var color_index := (3 if officer else 2) if index < 2 else index % 3
+		piece.mesh.material_override = _fragment_materials[color_index]
+		piece.mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		burst_debris.add_child(piece.mesh)
+		piece.radius = random.randf_range(0.068, 0.114)
+		piece.mesh.scale = Vector3(1.0, 0.58, random.randf_range(0.94, 1.46)) * piece.radius
+		var angle := TAU * index / 8.0 + random.randf_range(-0.20, 0.20)
+		var outward := Vector3(cos(angle), 0.0, sin(angle))
+		piece.mesh.global_position = center + outward * 0.055
+		piece.mesh.rotation = Vector3(index * 0.6, angle, index * 1.3)
+		piece.drift = outward * random.randf_range(0.98, 2.7) + _impact * 1.42 + Vector3.UP * random.randf_range(0.5, 2.65)
+		piece.spin = Vector3(random.randf_range(-7.0, 7.0), random.randf_range(-8.0, 8.0), random.randf_range(-6.0, 6.0))
+		_burst_pieces.append(piece)
+
+
+func _advance_head_burst(delta: float) -> void:
+	_burst_age += delta
+	if _burst_age >= BURST_LIFETIME:
+		burst_debris.queue_free()
+		burst_debris = null
+		_burst_pieces.clear()
 		return
-	var off_center := smoothstep(0.08, 0.37, absf(hit_side))
-	var chance := force * lerpf(0.12, 0.58, off_center)
-	if random.randf() >= chance:
-		return
-	var height := hit_point.y - _origin.y
-	var leg_chance := 0.85 if height < 1.08 * _scale else (0.22 if force > 0.65 else 0.0)
-	var leg := random.randf() < leg_chance
-	var positive_side := hit_side * _mirror > 0.0 if absf(hit_side) > 0.065 else random.randf() < 0.5
-	_severed = (7 if positive_side else 9) if leg else (3 if positive_side else 5)
+	for piece in _burst_pieces:
+		piece.drift.y -= delta * 13.6
+		var position_next := piece.mesh.global_position + piece.drift * delta
+		var floor_height := _origin.y + piece.radius * 0.27
+		if position_next.y <= floor_height:
+			position_next.y = floor_height
+			if not _burst_touched_ground:
+				_burst_touched_ground = true
+				piece_landed.emit(position_next, piece.drift, 0.78, &"head")
+			piece.drift.y = -piece.drift.y * 0.16 if piece.drift.y < -1.1 else 0.0
+			piece.drift.x *= exp(-delta * 18.0)
+			piece.drift.z *= exp(-delta * 18.0)
+			piece.spin *= exp(-delta * 14.0)
+		piece.mesh.global_position = position_next
+		piece.mesh.rotation += piece.spin * delta
+		if _burst_age > BURST_LIFETIME - 0.30:
+			piece.mesh.scale *= maxf(0.0, 1.0 - delta * 8.0)
 
 
 func _make_poses() -> void:
@@ -249,7 +319,7 @@ func _pose(hip: Vector3, chest: Vector3, crown: Vector3,
 func _make_parts(atlas: Texture2D) -> void:
 	for index in PART_JOINTS.size():
 		var part := _make_part(atlas, index, _view_offset)
-		part.visible = index != _missing_part
+		part.visible = index != _missing_part and not (head_destroyed and index == HEAD_PART)
 		_rig.add_child(part)
 		_parts.append(part)
 
@@ -290,6 +360,8 @@ func _make_shadow() -> MeshInstance3D:
 
 func _process(delta: float) -> void:
 	_elapsed += delta
+	if is_instance_valid(burst_debris):
+		_advance_head_burst(delta)
 	if _elapsed >= _lifetime:
 		queue_free()
 		return
@@ -381,9 +453,10 @@ func _advance_limb(delta: float, opacity: float) -> void:
 		_loose_center += _loose_velocity * delta
 		_loose_axis = _loose_axis.rotated(_fall_axis, _loose_spin * delta).normalized()
 		var floor_height := _origin.y + 0.11 + absf(_loose_axis.y) * _loose_span * 0.5
-		if _loose_center.y <= floor_height:
+		if _loose_velocity.y <= 0.0 and _loose_center.y <= floor_height:
 			_loose_landed = true
 			_loose_center.y = floor_height
+			piece_landed.emit(Vector3(_loose_center.x, _origin.y, _loose_center.z), _loose_velocity, 0.84, &"bone")
 	else:
 		var flat := _loose_axis.slide(Vector3.UP).normalized()
 		if flat.is_zero_approx():

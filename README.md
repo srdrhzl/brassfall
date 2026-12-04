@@ -10,6 +10,7 @@ Godot 4.7.2 ve GDScript ile geliştirilen, yukarıdan kameralı tek oyunculu hay
 | Hareket | WASD / yön tuşları | Sol çubuk |
 | Koşu | Shift'i basılı tut | LB'yi basılı tut |
 | Nişan ve ateş | Fare, sol tık | Sağ çubuk, sağ tetik |
+| Başa nişan al | Fareyi yüze getir | RB basılıyken sağ çubuk |
 | Bacağa nişan al | Fareyi baldıra getir | LT basılıyken sağ çubuk |
 | Silahı al / görev hedefini kullan | F | A |
 | Doldur | R | X |
@@ -17,6 +18,12 @@ Godot 4.7.2 ve GDScript ile geliştirilen, yukarıdan kameralı tek oyunculu hay
 | Duraklat | Esc | Menü |
 
 Açılış sahnesi için özel hazırlanmış sabit açılı çevre görseli, gerçek zamanlı oynanış ve efektlerle birleştirilir. Hikâyedeki her konum ayrı bir çevre görseli kullanır. Yedek çevreler prosedürel 3D olarak oluşturulur. Grafikler ve bölüm dengesi geliştirme aşamasındadır.
+
+## İsabet ve kan · v0.4.1
+
+Mermi yolunun önce kestiği bölge hasarı alır. Kafa, gövde, önkol ve baldırların isabet alanları zombi hareket ettikçe pozuyla birlikte değişir. Öldürücü baş isabeti başı parçalar. Bacak isabetiyle canlı sürünme davranışı korunur.
+
+Kan damlaları hızlarına ve yerçekimine göre ilerler. Zemine çarptıklarında geliş yönüne göre yayılan izler bırakır. Pompalı ve otomatik tüfeğin seslerinde birden fazla üretilmiş atış örneği kullanılır.
 
 ## Zombiler · v0.4.0
 
