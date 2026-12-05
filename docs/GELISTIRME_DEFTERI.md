@@ -37,6 +37,13 @@ Bu dalda doğrulanan son oyun kaynakları `4832434` (0.4.6). 0.4.13 kaynakların
 | İndirme | Önceki teslimlerden birinde indirme çalışmadı. | **Kullanıcı teyidi açık.** Arşiv bütünlüğü ve kullanıcının kendi cihazında dosyayı indirebilmesi ayrı kontroller. |
 | İş paylaşımı | Geliştirme, görsel inceleme ve test işleri gerektiğinde ajanlara dağıtılsın. | **Çalışma tercihi.** Varsayılan GPT-6.2 Sol, orta akıl yürütme. Daha yüksek uzmanlık gerektiren işlerde Astra. |
 
+### El bombası ve sis bombası · Açık görevler
+
+**Ortak taşıma ve atış kontrolü.** İki türün toplam taşıma sınırı yeleksiz 2, hücum yeleğiyle 5 olarak yorumlandı. Örneğin yeleksizken 1 el bombası ve 1 sis bombası taşıyan oyuncu üçüncüsünü alamaz. Kapasite doluyken alınamayan bomba yerde kalır. Herhangi bir silahla ateş ederken ayrı bir tuşa tek basış, seçili türden bir bombayı imleçle işaretlenen oyun dünyası konumuna atar. Elde tutulan silah değişmez ve ateş kesilmez. Atış stoktan bir adet düşürür. Seçili tür tükenmişse atış gerçekleşmez. Tuş ataması açık.
+
+- **El bombası.** Patlama anında parlak ve kısa bir alev çevreyi aydınlatır. Patlamanın başlangıcı oyun kamerasında ani görünür. Görsel parçacıklar ve şarapneller çevreye dağılır. Zombilerde isabet bölgeleri atıştan atışa değişebilir. Yakındaki zombide kopma etkisi parçanın isabet ettiği bölgede uygulanır. Alev sönünce katmanlı duman genişleyip seyrelir. Kontrolde normal oyun hızında ışık, alev ve dumanın sırası izlenir. Yakın zombide isabet bölgesi ile kopma efektinin konumu karşılaştırılır.
+- **Sis bombası.** Yoğun beyaz duman kaynaktan çevreye kademeli yayılır. Yoğun sis zombi ile oyuncu arasındayken zombi oyuncuyu görerek tespit edemez veya konumunu görerek güncelleyemez. Oyuncu sisin arkasından çıktığında normal görüş kontrolü tekrar işler. Hedef, yaklaşık 30 saniyelik toplam etki süresinin son bölümünde sisin yavaşça seyrelip kaybolmasıdır. Kontrolde aynı zombiyle açık görüş, yoğun sis ve dağılma sonrası görüş karşılaştırılır. Görüş engelinin görsel dumanla birlikte kalktığı doğrulanır.
+
 ## Geliştirme geçmişi
 
 | Sürüm veya kayıt | İstek / yaşanan sorun | Uygulanan çözüm ve dayanak |
