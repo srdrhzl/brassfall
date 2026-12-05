@@ -28,6 +28,7 @@ Bu dalda doğrulanan son oyun kaynakları `4832434` (0.4.6). 0.4.13 kaynakların
 
 | Konu | İstek veya gözlem | Durum ve kapanış ölçütü |
 |---|---|---|
+| Hücum yeleği | Oyuncu yeleği bulduğunda otomatik giyer. Yelek takılıyken şarjör ve silah değiştirme süreleri kısalır, taşınabilecek yedek mühimmatın üst sınırı artar. Mühimmat her iki durumda da sınırlıdır. Yelek önden gelen zombi darbelerinin hasarını az miktarda azaltır. | **Açık.** Yeleği alınca ek komut gerekmeden kuşanıldığını doğrula. Aynı silahlarla yelekli ve yeleksiz değiştirme sürelerini, mühimmat üst sınırlarını ve aynı zombinin önden vuruş hasarını karşılaştır. Yedek mühimmat bittiğinde şarjör doldurulamamalı. Süreler, kapasite ve hasar azaltma oranı oynanış testinde belirlenecek. |
 | Steam ve pazarlama | Brassfall için Steam istek listesi (wishlist) oluşturmak, oyuncuları listeye yönlendirmek. | **Açık.** Mağaza sayfasını hazırlayıp yayınlamak ve oyuncunun oyunu istek listesine ekleyebildiğini kontrol etmek. |
 | Platformlar | Windows sonrasında macOS, Xbox ve PS5 sürümleri. | **Hedef.** Her platformu kendi oynanabilir paketi, kontrolcü denemesi ve performans ölçümüyle ayrı takip et. |
 | Sanat yönü | Referanstaki eğik kamera, sıcak arazi ışığı, okunaklı karakterler ve çatışma sırasında çevreye yayılan ışık. | **Devam ediyor.** İlk bölümde araç arkasından geçişi, sahne derinliğini ve engellerin mermi yolunu kesmesini oyun kamerasında değerlendir. |
