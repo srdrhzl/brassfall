@@ -50,6 +50,12 @@ Oyuncu zemine tuzak yerleştirebilir. Görsel referans, oyuncunun paylaştığı
 
 **Oynanış kontrolü.** Oyuncu tuzağı yerleştirir. Yanından geçen zombi yürümeyi sürdürür. Üzerine basan zombide ayak kaybı görünür, yürüme animasyonu sonlanır ve zombi oyuncuyu yerde sürünerek takip eder.
 
+### Ödül sandıkları · Açık görev
+
+Oyuncu bölümleri keşfederken açılabilir ikmal sandıkları bulabilir. Sandık ödülleri silah, cephane ve bombadır. Sandıktan alınan cephane ve bombalarda oyuncunun mevcut taşıma sınırları geçerlidir. Sandık başına ödül sayısı ve dağılımı henüz belirlenmedi.
+
+**Görsel referans ve modeller.** Paylaşılan örnek, metal şeritleri ve tokaları olan uzun bir ahşap sandıktır. Serdar sandık ve diğer oyun nesnelerinin 3B modellerini ayrıca paylaşacak. Bu aşamada görseller tasarım referansıdır.
+
 ## Geliştirme geçmişi
 
 | Sürüm veya kayıt | İstek / yaşanan sorun | Uygulanan çözüm ve dayanak |
