@@ -60,6 +60,10 @@ Oyuncu bölümleri keşfederken açılabilir ikmal sandıkları bulabilir. Sand�
 
 Serdar'ın hazırladığı 19 ZIP ve bir GLB, yerel çalışma klasöründe `Brassfall/ModelArsivi` altında toplandı. Dosya toplamı 1.076.258.719 bayt. Kaynak ve hedef SHA-256 değerleri eşleşti, 19 dış ZIP bütünlük kontrolünden geçti. Pakette silahlar, el bombası seti, hücum yeleği, iki ikmal sandığı, iki zemin tuzağı, sabit taret ve pikap var. Bazı modeller iç ZIP veya RAR dosyasında. Oyun sahnelerine aktarım ve model lisanslarının tek tek kontrolü açık. Model dosyaları yerel arşivde tutuluyor.
 
+### Silah modeli önizlemeleri
+
+Arşivdeki 12 ateşli silah ve taret modeli için ayrı ayrı 10 saniyelik sesli atış önizlemeleri hazırlandı. Teslimler `Brassfall_12_Silah.mp4` (2 dakika) ve `Brassfall_12_Klip.zip` (12 ayrı MP4). Oyuncu özgün model adlarını tercih ediyor. Negev NG7 etiketli arşivin içindeki dosya SAKIN MG38 adını taşıyor. Klipler model dosyalarının ayrı fonda canlandırılmasıyla hazırlandı. Godot sahnesinde deneme ve oyun içi entegrasyon açık.
+
 ## Geliştirme geçmişi
 
 | Sürüm veya kayıt | İstek / yaşanan sorun | Uygulanan çözüm ve dayanak |
