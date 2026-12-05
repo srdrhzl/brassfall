@@ -44,6 +44,12 @@ Bu dalda doğrulanan son oyun kaynakları `4832434` (0.4.6). 0.4.13 kaynakların
 - **El bombası.** Patlama anında parlak ve kısa bir alev çevreyi aydınlatır. Patlamanın başlangıcı oyun kamerasında ani görünür. Görsel parçacıklar ve şarapneller çevreye dağılır. Zombilerde isabet bölgeleri atıştan atışa değişebilir. Yakındaki zombide kopma etkisi parçanın isabet ettiği bölgede uygulanır. Alev sönünce katmanlı duman genişleyip seyrelir. Kontrolde normal oyun hızında ışık, alev ve dumanın sırası izlenir. Yakın zombide isabet bölgesi ile kopma efektinin konumu karşılaştırılır.
 - **Sis bombası.** Yoğun beyaz duman kaynaktan çevreye kademeli yayılır. Yoğun sis zombi ile oyuncu arasındayken zombi oyuncuyu görerek tespit edemez veya konumunu görerek güncelleyemez. Oyuncu sisin arkasından çıktığında normal görüş kontrolü tekrar işler. Hedef, yaklaşık 30 saniyelik toplam etki süresinin son bölümünde sisin yavaşça seyrelip kaybolmasıdır. Kontrolde aynı zombiyle açık görüş, yoğun sis ve dağılma sonrası görüş karşılaştırılır. Görüş engelinin görsel dumanla birlikte kalktığı doğrulanır.
 
+### Zemin tuzağı · Açık görev
+
+Oyuncu zemine tuzak yerleştirebilir. Görsel referans, oyuncunun paylaştığı paslı, kare biçimli ve sivri metal çıkıntılı plakadır. Bir zombi tuzağa bastığında ayaklarını kaybeder, canlı kalır ve mevcut sürünme hareketine geçerek oyuncuya doğru ilerlemeye devam eder.
+
+**Oynanış kontrolü.** Oyuncu tuzağı yerleştirir. Yanından geçen zombi yürümeyi sürdürür. Üzerine basan zombide ayak kaybı görünür, yürüme animasyonu sonlanır ve zombi oyuncuyu yerde sürünerek takip eder.
+
 ## Geliştirme geçmişi
 
 | Sürüm veya kayıt | İstek / yaşanan sorun | Uygulanan çözüm ve dayanak |
