@@ -3,6 +3,12 @@
 **4 Aralık 2026 · v0.4.6**
 Bu defter oyuncunun ne istediğini, oyunda neyin ters gittiğini, hangi değişikliğin yapıldığını ve sonucunun nasıl kontrol edildiğini sürümler arasında izler. Geçmiş kayıtların dayanağı proje görüşmeleri, Git geçmişi ve aşağıda belirtilen oyun kontrolleridir.
 
+## Devam noktası · 5 Aralık 2026
+
+Son teslim edilen Windows paketi `Brassfall_v0_4_13_Keskin_Hatlar_Windows_x64.zip`. 0.4.13 karşılaştırmasında otomatik tüfeğin üst kapağı yassılaştırıldı, yan yüz geçişi daraltıldı ve ahşap kundağın yanları düzleştirildi. Önceki teslimde `game/art/brassfall_ar.glb` modelinin bağlantısı da verildi.
+
+Bu dalda doğrulanan son oyun kaynakları `4832434` (0.4.6). 0.4.13 kaynaklarının bu dala aktarıldığı henüz doğrulanmadı. Sıradaki iş son proje kopyasını veya paket içeriğini incelemek, 0.4.6’dan sonraki değişiklikleri belirlemek ve güncel kaynaklarla ilk bölümü açıp modelin oyun kamerasındaki görünümünü kontrol etmek. Yeni oynanış değişikliği için başlangıç sürümü bu kontrolden sonra belirlenebilir.
+
 ## Açık işler ve kararlar
 
 | Konu | İstek veya gözlem | Durum ve kapanış ölçütü |
