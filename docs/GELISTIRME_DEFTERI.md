@@ -56,6 +56,10 @@ Oyuncu bölümleri keşfederken açılabilir ikmal sandıkları bulabilir. Sand�
 
 **Görsel referans ve modeller.** Paylaşılan örnek, metal şeritleri ve tokaları olan uzun bir ahşap sandıktır. Serdar sandık ve diğer oyun nesnelerinin 3B modellerini ayrıca paylaşacak. Bu aşamada görseller tasarım referansıdır.
 
+### Teslim alınan 3B model arşivi · 5 Aralık 2026
+
+Serdar'ın hazırladığı 19 ZIP ve bir GLB, yerel çalışma klasöründe `Brassfall/ModelArsivi` altında toplandı. Dosya toplamı 1.076.258.719 bayt. Kaynak ve hedef SHA-256 değerleri eşleşti, 19 dış ZIP bütünlük kontrolünden geçti. Pakette silahlar, el bombası seti, hücum yeleği, iki ikmal sandığı, iki zemin tuzağı, sabit taret ve pikap var. Bazı modeller iç ZIP veya RAR dosyasında. Oyun sahnelerine aktarım ve model lisanslarının tek tek kontrolü açık. Model dosyaları yerel arşivde tutuluyor.
+
 ## Geliştirme geçmişi
 
 | Sürüm veya kayıt | İstek / yaşanan sorun | Uygulanan çözüm ve dayanak |
