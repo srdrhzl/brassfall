@@ -64,6 +64,14 @@ Serdar'ın hazırladığı 19 ZIP ve bir GLB, yerel çalışma klasöründe `Bra
 
 Arşivdeki 12 ateşli silah ve taret modeli için ayrı ayrı 10 saniyelik sesli atış önizlemeleri hazırlandı. Teslimler `Brassfall_12_Silah.mp4` (2 dakika) ve `Brassfall_12_Klip.zip` (12 ayrı MP4). Oyuncu özgün model adlarını tercih ediyor. Negev NG7 etiketli arşivin içindeki dosya SAKIN MG38 adını taşıyor. Klipler model dosyalarının ayrı fonda canlandırılmasıyla hazırlandı. Godot sahnesinde deneme ve oyun içi entegrasyon açık.
 
+### Silah denge denemesi · 5 Aralık 2026
+
+0.4.6 kaynaklarından ayrı bir Windows deneme paketi üretildi. Hikâye ve Survival içinde F1–F12, sırasıyla SPAS-12, AK-47, MAC-10, PP-19, dürbünlü/susturuculu AR, SAKIN MG38, RPG-7, sabit taret, G18, Desert Eagle, çifte ve av tüfeğini seçer. Özel model arşivi olan paket bunların gerçek 3B modellerini kullanır. Model bulunmayan kaynak kurulumunda mevcut görsel kullanılır. 0.4.13 kaynaklarıyla birleştirme hâlâ açık.
+
+Namlu alevinin doğrusal boyutları beş katına çıkarıldı ve her atışın dumanı belirginleştirildi. MAC-10 mikro hafif makineli sınıfını temsil eder. Atış sıklığı 3×, gövde hasarı 2/10. PP-19 için 2× ve 4/10, AR için 2× ve 6/10, MG için 6/10. Dürbünlü AR düz gider. Standart mermiler beş kareden sonra hafif sapar. Ağır pompalının tüm saçmaları isabet ettiğinde toplam gövde hasarı ilk iki karede 10/10 ve beş kareden itibaren 5/10 olur. Saçmalar yakın bölgeden sonra açılır. Puanlar bölümdeki sıradan zombinin tam canına göre hesaplanır. Roket nişan noktasında patlar, parlayan alev ve duman izi bırakır. Etki yarıçapı beş kare, oyuncuya aynı alan içinde mesafeyle azalan hasar uygulanır. Taret sabit konumda, 2× hızla 60 mermilik stoktan ateş eder. Her mermi en fazla beş zombiyi delebilir. 60 mermi, hasar eşikleri ve tabancalar için 5/10 ilk deneme değerleridir.
+
+Windows Godot 4.7.2 üzerinde 50 otomatik kontrol geçti. Bunlar 12 modelin yüklenmesini, hasar bütçelerini, hız çarpanlarını, yakın ve uzak sapmayı, roket isabeti ve alan hasarını, taret mühimmatı ve delme sınırını içerir. Oyuncunun görsel ve denge değerlendirmesi açık. Deneme videoları ayrı fonda 12 × 10 saniyedir. Sesler geçicidir.
+
 ## Geliştirme geçmişi
 
 | Sürüm veya kayıt | İstek / yaşanan sorun | Uygulanan çözüm ve dayanak |

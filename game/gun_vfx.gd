@@ -148,6 +148,7 @@ func _prepare_flash(effect: Node3D, rifle: bool) -> void:
 			part.local_coords = true
 			var quad: QuadMesh = part.draw_pass_1.duplicate()
 			part.draw_pass_1 = quad
+			quad.size *= 5.0
 			if str(part.name).begins_with("Flash_Side_"):
 				quad.size *= Vector2(0.83, 1.30) if rifle else Vector2(1.53, 1.24)
 				part.position.y = quad.size.y * 0.5
@@ -202,6 +203,7 @@ func _add_muzzle_light(origin: Vector3, direction: Vector3, rifle: bool, tip: No
 		pulse.fallback.material_override = glow
 		pulse.fallback.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		pulse.fallback.scale = Vector3(0.18, 0.16, 0.83) if rifle else Vector3(0.46, 0.40, 0.67)
+		pulse.fallback.scale *= 5.0
 		add_child(pulse.fallback)
 	_update_muzzle_light(pulse)
 	pulses.append(pulse)
@@ -239,7 +241,7 @@ func _add_barrel_smoke(origin: Vector3, direction: Vector3, rifle: bool, side: V
 		wisp.origin = origin
 		wisp.duration = smoke_random.randf_range(0.52, 0.74) if rifle else smoke_random.randf_range(0.77, 1.10)
 		wisp.age = -(0.024 + index * (0.025 if rifle else 0.035))
-		wisp.opacity = 0.26 if rifle else 0.40
+		wisp.opacity = 0.46 if rifle else 0.55
 		wisp.size = smoke_random.randf_range(0.22, 0.32) if rifle else smoke_random.randf_range(0.35, 0.52)
 		var spread := 0.19 if rifle else 0.43
 		wisp.forward_speed = smoke_random.randf_range(0.24, 0.52)

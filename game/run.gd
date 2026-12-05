@@ -33,7 +33,12 @@ const FALLBACK_WALK_CYCLE := 0.42
 const FALLBACK_CHASE_CYCLE := 0.70
 const RELAY_LOCATIONS := [Vector3(-5.0, 0, -2.1), Vector3(0, 0, 1.3), Vector3(5.4, 0, -2.8), Vector3(-0.9, 0, -4.5)]
 const EXTRACTION := Vector3(8.4, 0, 4.7)
-const CAPACITY := [4, 24]
+enum Loadout { HEAVY_SHOTGUN, AR, MICRO_SMG, SMG, SCOPED_AR, MG, ROCKET, TURRET, G18, DESERT_EAGLE, DOUBLE_BARREL, PUMP }
+const LOADOUT_NAMES := ["SPAS-12", "AK-47", "MAC-10", "PP-19-01 Vityaz", "Dürbünlü AR", "SAKIN MG38", "RPG-7", "Sabit taret", "G18", "Desert Eagle", "Çift namlulu", "Av tüfeği"]
+const CAPACITY := [4, 24, 32, 30, 24, 60, 1, 60, 17, 7, 2, 5]
+const DAMAGE_POINTS := [10, 6, 2, 4, 6, 6, 10, 10, 5, 5, 10, 10]
+const RATE_FACTOR := [1.0, 2.0, 3.0, 2.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0]
+const BLAST_RADIUS := 5.0
 const HIT_RADIUS := 0.47
 const WALKER_RADIUS := 0.42
 const PELLET_SPEEDS := [23.0, 24.2, 22.5, 21.6, 24.6]
@@ -106,6 +111,10 @@ class Projectile:
 	var pellet_count: int
 	var tracer: ProjectileFX.Tracer
 	var ricocheted := false
+	var loadout := Loadout.AR
+	var spread_applied := false
+	var hits := 0
+	var trail_clock := 0.0
 
 var mode := "story"
 var chapter_index := 0
@@ -129,7 +138,10 @@ var shotgun_cycle := -1.0
 var shotgun_exit := Transform3D.IDENTITY
 var shotgun_carrier_velocity := Vector3.ZERO
 var selected_weapon := 0
-var ammo := [4, 24]
+var loadout := Loadout.HEAVY_SHOTGUN
+var ammo := CAPACITY.duplicate()
+var trial_meshes: Dictionary = {}
+var display_mesh: MeshInstance3D
 var has_rifle := false
 var aim := Vector3(0, 0, -1)
 var player_velocity := Vector3.ZERO
@@ -267,6 +279,11 @@ func _input(event: InputEvent) -> void:
 		last_mouse_aim = age
 	elif event is InputEventKey and event.pressed:
 		using_pad = false
+		if not event.echo and not ended and event.keycode >= KEY_F1 and event.keycode <= KEY_F12:
+			var slot := int(event.keycode - KEY_F1)
+			_set_weapon(0 if _is_shotgun(slot) else 1, slot)
+			_show_feedback(LOADOUT_NAMES[slot])
+			get_viewport().set_input_as_handled()
 
 
 func _physics_process(delta: float) -> void:
@@ -280,6 +297,8 @@ func _physics_process(delta: float) -> void:
 	combat_glow.advance(delta)
 	_process_effects(delta)
 	_process_projectiles(delta)
+	if ended:
+		return
 	_process_weapon(delta)
 	if ended:
 		return
@@ -310,6 +329,9 @@ func _move_player(delta: float) -> void:
 	var movement := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var aim_stick := Input.get_vector("aim_left", "aim_right", "aim_up", "aim_down", 0.23)
 	var max_speed := JOG_SPEED if Input.is_action_pressed("sprint") else WALK_SPEED
+	if loadout == Loadout.TURRET:
+		movement = Vector2.ZERO
+		player_velocity = Vector3.ZERO
 	var target_velocity := _screen_direction(movement) * max_speed
 	var rate := PLAYER_ACCELERATION
 	if target_velocity.length_squared() < player_velocity.length_squared() or target_velocity.dot(player_velocity) < 0.0:
@@ -426,13 +448,13 @@ func _process_weapon(delta: float) -> void:
 	if reload_delay > 0.0:
 		reload_delay -= delta
 		if reload_delay <= 0.0:
-			ammo[selected_weapon] = CAPACITY[selected_weapon]
+			ammo[loadout] = CAPACITY[loadout]
 	if Input.is_action_just_pressed("reload"):
 		_start_reload()
 	_aim_weapon()
 	_advance_shotgun_cycle(delta)
 	if Input.is_action_pressed("fire") and fire_delay <= 0.000001 and reload_delay <= 0.0:
-		if ammo[selected_weapon] == 0:
+		if ammo[loadout] == 0:
 			_start_reload()
 		else:
 			_fire()
@@ -440,7 +462,7 @@ func _process_weapon(delta: float) -> void:
 
 
 func _start_reload() -> void:
-	if reload_delay > 0.0 or ammo[selected_weapon] == CAPACITY[selected_weapon]:
+	if loadout == Loadout.TURRET or reload_delay > 0.0 or ammo[loadout] == CAPACITY[loadout]:
 		return
 	reload_delay = CombatAudio.RELOAD_TIMES[selected_weapon]
 	reload_sound.stream = CombatAudio.reload_clip(selected_weapon == 1)
@@ -448,10 +470,10 @@ func _start_reload() -> void:
 
 
 func _fire() -> void:
-	ammo[selected_weapon] -= 1
+	ammo[loadout] -= 1
 	var rifle := selected_weapon == 1
 	combat_glow.shot_fired(rifle)
-	fire_delay += SHOT_INTERVALS[selected_weapon]
+	fire_delay += (0.90 if loadout == Loadout.ROCKET else float(SHOT_INTERVALS[selected_weapon])) / float(RATE_FACTOR[loadout])
 	recoil = 0.46 if rifle else 1.0
 	shot_voices[selected_weapon].play()
 	var muzzle := _weapon_muzzle()
@@ -532,11 +554,16 @@ func _aim_weapon() -> void:
 func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index: int, count: int) -> void:
 	var projectile := Projectile.new()
 	projectile.shot_position = player.global_position
+	projectile.loadout = loadout
 	projectile.position = muzzle
 	projectile.segment_origin = muzzle
 	projectile.direction = direction
 	projectile.speed = 31.0 if rifle else PELLET_SPEEDS[index]
 	projectile.reach = 16.0 if rifle else 8.0
+	if loadout == Loadout.ROCKET:
+		projectile.direction = muzzle.direction_to(weapon_target)
+		projectile.reach = muzzle.distance_to(weapon_target)
+		projectile.speed = 12.0
 	projectile.salvo = salvo
 	projectile.pellet = index
 	projectile.pellet_count = count
@@ -557,7 +584,9 @@ func _process_projectiles(delta: float) -> void:
 				projectiles.remove_at(index)
 				break
 			# A second sweep in the same tick uses only the time left after the bounce.
-			if projectile.speed == speed:
+			if projectile.speed == speed and projectile.traveled - previous_distance >= speed * remaining_time - 0.00001:
+				break
+			if projectile.traveled <= previous_distance and projectile.hits == 0:
 				break
 			remaining_time -= (projectile.traveled - previous_distance) / speed
 
@@ -569,6 +598,20 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 	if step <= 0.0:
 		_finish_tracer(projectile)
 		return false
+	if projectile.loadout == Loadout.ROCKET:
+		return _advance_rocket(projectile, step, delta)
+	var straight_range := POINT_BLANK if _is_shotgun(projectile.loadout) else DISTANT
+	if projectile.loadout != Loadout.SCOPED_AR and not projectile.spread_applied:
+		if projectile.traveled < straight_range - 0.00001:
+			step = minf(step, straight_range - projectile.traveled)
+		else:
+			var yaw := random.randf_range(-0.034, 0.034)
+			if _is_shotgun(projectile.loadout):
+				yaw = lerpf(-0.12, 0.12, float(projectile.pellet) / maxi(1, projectile.pellet_count - 1))
+			direction = direction.rotated(Vector3.UP, yaw).normalized()
+			projectile.direction = direction
+			projectile.segment_origin = start
+			projectile.spread_applied = true
 	var contact := _surface_contact(start, direction, step)
 	if not contact.is_empty():
 		var point: Vector3 = contact.position
@@ -595,6 +638,13 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 		projectile.tracer.draw_segment(projectile.segment_origin, projectile.position)
 		combat_glow.move_projectile(projectile.tracer.get_instance_id(), projectile.position, direction)
 	if is_instance_valid(target):
+		if projectile.loadout == Loadout.TURRET:
+			projectile.hits += 1
+			_kill(target, projectile.direction, projectile.position, false, DeathVisual.Part.LEFT_ARM)
+			if projectile.hits < 5 and projectile.traveled < projectile.reach:
+				return true
+			_finish_tracer(projectile)
+			return false
 		_projectile_impact(projectile, target, projectile.position, hit_region)
 		_finish_tracer(projectile)
 		return false
@@ -604,6 +654,39 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 		_finish_tracer(projectile)
 		return false
 	return true
+
+
+func _advance_rocket(projectile: Projectile, step: float, delta: float) -> bool:
+	projectile.position += projectile.direction * step
+	projectile.traveled += step
+	if projectile.tracer != null:
+		projectile.tracer.draw_segment(projectile.position - projectile.direction * minf(0.95, projectile.traveled), projectile.position)
+		combat_glow.move_projectile(projectile.tracer.get_instance_id(), projectile.position, projectile.direction)
+	projectile.trail_clock -= delta
+	if projectile.trail_clock <= 0.0:
+		projectile.trail_clock = 0.045
+		var plume := _mesh(self, sphere_geometry, to_local(projectile.position), Vector3.ONE * 0.18, _material(Color("#99948c")))
+		effects.append({"node": plume, "time": 0.42, "kind": "rocket_smoke"})
+		var flame := _mesh(self, sphere_geometry, to_local(projectile.position), Vector3.ONE * 0.23, _material(Color("#ffb34f"), true))
+		effects.append({"node": flame, "time": 0.07, "kind": "rocket_flame"})
+	if projectile.traveled < projectile.reach - 0.00001:
+		return true
+	var center := projectile.position
+	var ground := Vector2(center.x, center.z)
+	for enemy: Fighter in enemies.duplicate():
+		var at := enemy.global_position
+		if ground.distance_to(Vector2(at.x, at.z)) <= BLAST_RADIUS:
+			_kill(enemy, (at - center + Vector3.UP * 0.1).normalized(), at)
+	var player_at := player.global_position
+	var distance := ground.distance_to(Vector2(player_at.x, player_at.z))
+	if distance < BLAST_RADIUS:
+		_damage_player(maxi(1, roundi(45.0 * (1.0 - distance / BLAST_RADIUS))))
+	combat_glow.impact(center, Vector3.UP, &"stone")
+	_add_sparks(to_local(center), Vector3(0.6, 0.8, 0.0), 18)
+	var fireball := _mesh(self, sphere_geometry, to_local(center), Vector3.ONE * 1.4, _material(Color("#ff9c43"), true))
+	effects.append({"node": fireball, "time": 0.22, "kind": "rocket_blast"})
+	_finish_tracer(projectile)
+	return false
 
 
 func _surface_contact(start: Vector3, direction: Vector3, step: float) -> Dictionary:
@@ -642,7 +725,7 @@ func _strike_surface(projectile: Projectile, normal: Vector3, surface: StringNam
 				_add_sparks(to_local(point), global_basis.inverse() * outgoing, 3)
 	var had_tracer := projectile.tracer != null
 	_finish_tracer(projectile)
-	if not hard or projectile.ricocheted or incidence <= 0.025 or incidence >= 0.57 or projectile.reach - projectile.traveled <= RICOCHET_OFFSET:
+	if projectile.loadout == Loadout.TURRET or not hard or projectile.ricocheted or incidence <= 0.025 or incidence >= 0.57 or projectile.reach - projectile.traveled <= RICOCHET_OFFSET:
 		return false
 	projectile.ricocheted = true
 	projectile.direction = outgoing
@@ -800,8 +883,10 @@ func _leg_segment(enemy: Fighter, side: int) -> PackedVector3Array:
 func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, hit_region := HitRegion.TORSO) -> void:
 	var offset := projectile.shot_position - enemy.global_position
 	var distance := Vector2(offset.x, offset.z).length()
-	var falloff := lerpf(1.0, 2.0 / 3.0, smoothstep(POINT_BLANK, DISTANT, distance))
-	var budget := roundi(_walker_health() * falloff)
+	var points := float(DAMAGE_POINTS[projectile.loadout])
+	if _is_shotgun(projectile.loadout):
+		points = lerpf(10.0, 5.0, smoothstep(POINT_BLANK, DISTANT, distance))
+	var budget := roundi(_walker_health() * points / 10.0)
 	var pellet := projectile.pellet
 	var count := projectile.pellet_count
 	# Partition the rounded damage of one trigger across its pellets.
@@ -1301,7 +1386,37 @@ func _rifle_rest_height(model: Node3D) -> float:
 	return -lowest
 
 
-func _set_weapon(index: int) -> void:
+func _is_shotgun(slot: int) -> bool:
+	return slot in [Loadout.HEAVY_SHOTGUN, Loadout.DOUBLE_BARREL, Loadout.PUMP]
+
+
+func _attach_trial_mesh(holder: Node3D) -> void:
+	if is_instance_valid(display_mesh):
+		display_mesh.hide()
+		display_mesh.queue_free()
+	display_mesh = null
+	# Optional locally licensed models are stored muzzle-first at their origin.
+	if not trial_meshes.has(loadout):
+		var path := "res://game/art/loadouts/%d.glb" % loadout
+		if not FileAccess.file_exists(path):
+			return
+		var doc := GLTFDocument.new()
+		var state := GLTFState.new()
+		if doc.append_from_buffer(FileAccess.get_file_as_bytes(path), path.get_base_dir(), state) != OK:
+			return
+		var meshes := state.get_meshes()
+		if meshes.is_empty():
+			return
+		trial_meshes[loadout] = meshes[0].mesh.get_mesh()
+	for child in holder.find_children("*", "MeshInstance3D", true, false):
+		child.hide()
+	display_mesh = MeshInstance3D.new()
+	display_mesh.mesh = trial_meshes[loadout]
+	muzzle_marker.add_child(display_mesh)
+
+
+func _set_weapon(index: int, profile := -1) -> void:
+	loadout = index if profile < 0 else profile
 	selected_weapon = index
 	if reload_delay > 0.0 and is_instance_valid(reload_sound):
 		reload_sound.stop()
@@ -1312,6 +1427,7 @@ func _set_weapon(index: int) -> void:
 		weapon.visible = index == 0
 		player.mocap.equip_rifle(index == 1)
 		muzzle_marker = player.mocap.rifle_muzzle if index == 1 else weapon.get_node(^"Muzzle")
+		_attach_trial_mesh(player.mocap.rifle if index == 1 else weapon)
 		return
 	if is_instance_valid(weapon):
 		weapon.queue_free()
@@ -1319,6 +1435,7 @@ func _set_weapon(index: int) -> void:
 	weapon.position = Vector3(0.28, 0.91, -0.25) * FIGHTER_MODEL_SCALE
 	weapon.scale = Vector3.ONE * FIGHTER_MODEL_SCALE
 	muzzle_marker = weapon.get_node(^"Muzzle")
+	_attach_trial_mesh(weapon)
 
 
 func _mounted_shotgun(mount: Node3D) -> Node3D:
@@ -1564,6 +1681,11 @@ func _process_effects(delta: float) -> void:
 		elif effect.kind == "tracer":
 			var tracer := node as ProjectileFX.Tracer
 			tracer.streak.set_instance_shader_parameter("visibility_weight", effect.time / ProjectileFX.TRACER_FADE)
+		elif effect.kind == "rocket_blast":
+			node.scale += Vector3.ONE * delta * 13.0
+		elif effect.kind == "rocket_smoke":
+			node.position.y += delta * 0.45
+			node.scale += Vector3.ONE * delta * 0.35
 		elif effect.kind == "spark":
 			node.position += Vector3(effect.velocity) * delta
 			effect.velocity += Vector3.DOWN * delta * 5.4
@@ -1677,8 +1799,8 @@ func _update_hud() -> void:
 	health_hud.text = "CAN %d   ·   PUAN %d" % [player.hp, score]
 	health_bar.value = player.hp
 	hit_vignette.color.a = immunity * 0.16
-	var weapon_name := "Pompalı" if selected_weapon == 0 else "Otomatik tüfek"
-	ammo_hud.text = "%s  %02d / %02d" % [weapon_name, ammo[selected_weapon], CAPACITY[selected_weapon]]
+	var weapon_name: String = LOADOUT_NAMES[loadout]
+	ammo_hud.text = "%s  %02d / %02d" % [weapon_name, ammo[loadout], CAPACITY[loadout]]
 	if reload_delay > 0.0:
 		ammo_hud.text = "%s  ·  Doluyor" % weapon_name
 	var interact_key := "A / Çarpı" if using_pad else "F"
