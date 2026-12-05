@@ -1,6 +1,7 @@
 # Brassfall geliştirme defteri
 
-**4 Aralık 2026 · v0.4.6**
+**Son güncelleme 5 Aralık 2026 · Son Windows teslimi 0.4.13 · Kaynağı doğrulanan oyun sürümü 0.4.6**
+
 Bu defter oyuncunun ne istediğini, oyunda neyin ters gittiğini, hangi değişikliğin yapıldığını ve sonucunun nasıl kontrol edildiğini sürümler arasında izler. Geçmiş kayıtların dayanağı proje görüşmeleri, Git geçmişi ve aşağıda belirtilen oyun kontrolleridir.
 
 ## Devam noktası · 5 Aralık 2026
@@ -9,6 +10,20 @@ Son teslim edilen Windows paketi `Brassfall_v0_4_13_Keskin_Hatlar_Windows_x64.zi
 
 Bu dalda doğrulanan son oyun kaynakları `4832434` (0.4.6). 0.4.13 kaynaklarının bu dala aktarıldığı henüz doğrulanmadı. Sıradaki iş son proje kopyasını veya paket içeriğini incelemek, 0.4.6’dan sonraki değişiklikleri belirlemek ve güncel kaynaklarla ilk bölümü açıp modelin oyun kamerasındaki görünümünü kontrol etmek. Yeni oynanış değişikliği için başlangıç sürümü bu kontrolden sonra belirlenebilir.
 
+### Yeni sohbette nasıl devam edilir?
+
+“Brassfall geliştirme defterini oku ve devam et” dendiğinde `srdrhzl/brassfall` deposunun `feature/story-survival` dalında bu dosyanın güncel halini aç. `main` dalında daha eski tarayıcı prototipi bulunuyor. Önce yukarıdaki devam noktasını ve sonrasında gelen yeni kayıtları oku.
+
+1. 0.4.13 için düzenlenebilir Godot projesini veya adı yukarıda geçen ZIP’i bul. Son kontrolde 78.927.166 baytlık teslim kaydı bulundu. Aktarım sırasında DNS hatası alındığı için arşivin içeriği incelenemedi. Bilgisayarda görülen sürüm numarasız Windows ZIP’i farklı boyuttaydı. Eski sohbetin tamamı yerine erişilebilen mesajlar, teslim adları ve son karşılaştırma kullanıldı.
+2. Paketi açınca Godot proje dosyası, betikler, sahneler, model ve dışa aktarılmış oyun dosyalarından hangilerinin bulunduğunu kaydet. Bulunan kaynakları `4832434` ile karşılaştır. Yalnızca oynanabilir paket varsa düzenlenebilir kaynakların hangilerinin eksik kaldığını belirt.
+3. Kaynaklar eşleştiğinde ilk bölümü aç, otomatik tüfeği oyun kamerasında ve önceki teslimle aynı yakın planda karşılaştır. Denenen sürümü, sonucu ve sıradaki açık işi bu bölüme işle. Son oyuncu mesajı “devam et” idi. 0.4.13 sonrasında seçilmiş yeni bir özellik kaydı bulunamadı.
+
+### Tasarım görüşmesinden korunan kararlar
+
+- İngilizce oyun adı **Brassfall** seçildi. İlk isim görüşmesinde zombi teması dışarıda bırakılmıştı. Sonraki oynanış kayıtları hikâye ve Survival modlarında zombi düşmanları belgeliyor.
+- Kontroller WASD ve fare. Tek oyunculu oyunun yanında multiplayer ve co-op hedeflendi. Menü görselinde Solo, Host co-op ve IP ile katılma seçenekleri bulunuyor. İki ayrı istemciyle oynanış testi henüz belgelenmedi.
+- Tabanca, pompalı ve otomatik tüfeğin atışlarını ayrı sahnelerde gösterme isteği vardı. Pompalı için alevli bir görsel efekt, ayrıca roket ve füze fikirleri konuşuldu. Bunlar ilk tasarım istekleri. Gerçekleşen işler için aşağıdaki sürüm kayıtlarını kullan.
+
 ## Açık işler ve kararlar
 
 | Konu | İstek veya gözlem | Durum ve kapanış ölçütü |
@@ -16,7 +31,7 @@ Bu dalda doğrulanan son oyun kaynakları `4832434` (0.4.6). 0.4.13 kaynakların
 | Steam ve pazarlama | Brassfall için Steam istek listesi (wishlist) oluşturmak, oyuncuları listeye yönlendirmek. | **Açık.** Mağaza sayfasını hazırlayıp yayınlamak ve oyuncunun oyunu istek listesine ekleyebildiğini kontrol etmek. |
 | Platformlar | Windows sonrasında macOS, Xbox ve PS5 sürümleri. | **Hedef.** Her platformu kendi oynanabilir paketi, kontrolcü denemesi ve performans ölçümüyle ayrı takip et. |
 | Sanat yönü | Referanstaki eğik kamera, sıcak arazi ışığı, okunaklı karakterler ve çatışma sırasında çevreye yayılan ışık. | **Devam ediyor.** İlk bölümde araç arkasından geçişi, sahne derinliğini ve engellerin mermi yolunu kesmesini oyun kamerasında değerlendir. |
-| Silah konsept çizimleri | Siyah pompalı ve ahşap dipçikli, kavisli şarjörlü otomatik tüfek için referans görseller verildi. | **Açık.** Görsel üretim aracı iki çizim denemesini reddetti. Yeni çizim veya model teslim edilmedi. |
+| Silah konsept çizimleri | Siyah pompalı ve ahşap dipçikli, kavisli şarjörlü otomatik tüfek için referans görseller verildi. | 0.4.6 sırasında iki çizim denemesi sonuçlanmadı. Daha sonra pompalı için oyun içi ve 3B görseller, otomatik tüfek için 0.4.13 karşılaştırması ve GLB bağlantısı teslim edildi. Son modelin düzenlenebilir proje ile eşleşmesi açık. |
 | Ses ve görsel paketleri | Doğal zombi ve tüfekli oyuncu hareketleri, kaliteli namlu, isabet ve kan efektleri, daha iyi tüfek sesleri. | **Kısmen uygulandı.** Rifle Starter ve Zombie Starter hareketleri ile Gun VFX efektleri özel pakette kullanılıyor. Kan zeminde oyun tarafından çiziliyor. Premium tüfek sesi ve ayrı kan paketi alımı için teyit yok. |
 | İndirme | Önceki teslimlerden birinde indirme çalışmadı. | **Kullanıcı teyidi açık.** Arşiv bütünlüğü ve kullanıcının kendi cihazında dosyayı indirebilmesi ayrı kontroller. |
 | İş paylaşımı | Geliştirme, görsel inceleme ve test işleri gerektiğinde ajanlara dağıtılsın. | **Çalışma tercihi.** Varsayılan GPT-6.2 Sol, orta akıl yürütme. Daha yüksek uzmanlık gerektiren işlerde Astra. |
@@ -35,6 +50,19 @@ Bu dalda doğrulanan son oyun kaynakları `4832434` (0.4.6). 0.4.13 kaynakların
 | v0.4.4 | Mermi bazen namlu ucundan aşağı düşüyor veya çapraza gidiyor. Alev büyüsün ve duman namludan çıksın. | Mermi, alev ve duman görünen namlu ucuna bağlandı. Silah hedef yüksekliğine dönüyor. Git `10ce631`. |
 | v0.4.5 | Her silaha ayrı alev ve zemin ışığı, zamanlanmış duman, sekerek dağılan kovanlar ve yüzeye özel isabet efektleri. | Otomatik tüfek kovanı atışla, pompalı kovanı pompa hareketiyle çıkarıyor. Toprak toz kaldırıyor, sert yüzey uygun açıyla bir kez sektiriyor. Git `09d0e74`. |
 | v0.4.6 | Mermi izi çok kısa. Kullanıcı ince, soluk sarı bir çizgi ve seri ateşte sahneyi aydınlatan sıcak mermi uçları istedi. | Çizgi sabit atış noktasından hareketli uca uzanıyor. Sekme yüzeyden yeni çizgi başlatıyor. Mermi ucu, zemin ışığı ve kısa isabet parlaması atış sıklığına göre kuvvetleniyor. Uçuş mantığı ve hasar hesabı korunuyor. |
+
+## 0.4.6 sonrasındaki Windows teslimleri
+
+Aşağıdaki konu adları kayıtlı Windows paketlerinden ve karşılaştırma görsellerinden geliyor. Bu sürümler için kaynak kodu karşılaştırması ve oyun testi henüz belgelenmedi.
+
+| Sürüm | Teslim kaydındaki konu |
+|---|---|
+| 0.4.7 | Hızlı atış ve oynanış videosu |
+| 0.4.8 | Pompalı modelinin 3B ve oyun içi görünümü |
+| 0.4.9–0.4.10 | Otomatik tüfek ve model oranlarının karşılaştırılması |
+| 0.4.11 | Otomatik tüfek şarjörünün karşılaştırılması |
+| 0.4.12 | Otomatik tüfek gövdesinin karşılaştırılması |
+| 0.4.13 | Üst kapak, metal panel ve ahşap kundak. Önceki modelle aynı kamera ve ışık altında karşılaştırma teslim edildi. |
 
 ## v0.4.6 kontrol kaydı
 
