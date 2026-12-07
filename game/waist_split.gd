@@ -3,7 +3,14 @@ extends Node3D
 signal piece_landed(at: Vector3, velocity: Vector3)
 signal body_settled(at: Vector3, direction: Vector3)
 const WAIST := 0.99
-static var variants := {}
+const BindPose := preload("res://game/reference_skin.gd")
+# Bind order follows the wardrobe skin. The waist has two separate roots.
+const PARENTS := [-1,-1,1,2,3,4,18,6,7,19,9,10,0,12,13,0,15,16,3,3]
+const RADII := [0.16,0.13,0.14,0.15,0.055,0.105,0.066,0.053,0.055,0.066,0.053,0.055,0.091,0.069,0.061,0.091,0.069,0.061,0.055,0.055]
+var links: Array[RigidBody3D] = []
+var original: Array[Transform3D] = []
+var skeletons: Array[Skeleton3D] = []
+var touched := [false,false]
 var halves: Array[Node3D] = []
 var landed_count := 0
 var archive_requested := false
@@ -28,7 +35,7 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 	var arrays := outfit.mesh.surface_get_arrays(0)
 	var rest: PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
 	var coords := PackedVector2Array()
-	var tint := PackedColorArray()
+	
 	var bones: PackedInt32Array=arrays[Mesh.ARRAY_BONES]
 	var weights: PackedFloat32Array=arrays[Mesh.ARRAY_WEIGHTS]
 	var posed := PackedVector3Array()
@@ -40,9 +47,6 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 		var pos := Vector3.ZERO
 		var norm := Vector3.ZERO
 		var arm := 0.0
-		var leg := 0.0
-		var distal := 0.0
-		var left := 0.0
 		for j in 4:
 			var w := weights[4*i+j]
 			if w<=0.0: continue
@@ -51,19 +55,14 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 			pos+=(xf*rest[i])*w
 			norm+=(xf.basis*norms[i])*w
 			if bind in [6,7,8,9,10,11]: arm+=w
-			if bind in [12,13,14,15,16,17]: leg+=w
-			if bind in [7,8,10,11,13,14,16,17]: distal+=w
-			if bind in [6,7,8,12,13,14]: left+=w
 		posed.append(pos-center)
 		norms[i]=norm.normalized()
 		var edge := _edge(rest[i])
 		if arm>0.5: edge=maxf(edge,0.08)
-		coords.append(Vector2(edge,distal))
-		tint.append(Color(arm,leg,left/maxf(arm+leg,0.0001),1.0))
+		coords.append(Vector2(edge,0.0))
 	arrays[Mesh.ARRAY_VERTEX]=posed
 	arrays[Mesh.ARRAY_NORMAL]=norms
 	arrays[Mesh.ARRAY_TEX_UV2]=coords
-	arrays[Mesh.ARRAY_COLOR]=tint
 	arrays[Mesh.ARRAY_BONES]=null
 	arrays[Mesh.ARRAY_WEIGHTS]=null
 	var cloth_mesh := ArrayMesh.new()
@@ -71,58 +70,84 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 	var impact_center := sk.to_global(center)
 	var flank := Vector3.UP.cross(body.axis).normalized()
 	var side := -1.0 if randf()<0.5 else 1.0
+	var joint_positions := BindPose.joints(style)
+	var inherited: Vector3 = actor.get("motion_velocity")
+	for i in PARENTS.size():
+		var joint := sk.to_global(skin_matrices[i]*joint_positions[i])
+		var end := sk.to_global(skin_matrices[i]*BindPose.tip(i,joint_positions))
+		var bone_axis := joint.direction_to(end)
+		if bone_axis.is_zero_approx(): bone_axis = Vector3.UP
+		var rigid := RigidBody3D.new()
+		rigid.mass = maxf(0.2, 100.0*RADII[i]*joint.distance_to(end))
+		rigid.collision_layer = 0
+		rigid.collision_mask = preload("res://game/casings.gd").FLOOR_LAYER
+		rigid.contact_monitor = true
+		rigid.max_contacts_reported = 2
+		rigid.angular_damp = 1.1
+		var capsule := CapsuleShape3D.new()
+		capsule.radius = RADII[i]*size.x
+		capsule.height = maxf(2.0*capsule.radius,joint.distance_to(end))
+		var collider := CollisionShape3D.new()
+		collider.shape = capsule
+		rigid.add_child(collider)
+		body.add_child(rigid)
+		rigid.global_transform = Transform3D(Basis(Quaternion(Vector3.UP,bone_axis)),(joint+end)*0.5)
+		body.links.append(rigid)
+		body.original.append(rigid.global_transform)
+		var half_index := 0 if i == 0 or (i>=12 and i<=17) else 1
+		var carry := 0.20 if half_index == 0 else 1.45
+		rigid.linear_velocity = inherited + body.axis*carry
+		rigid.angular_velocity = flank * (-2.8 if half_index==0 else 4.3) + body.axis*side
+		rigid.body_entered.connect(body._contact.bind(half_index,rigid),CONNECT_ONE_SHOT)
+
+	# Install joints after creating the collarbones (binds 18 and 19).
+	for i in PARENTS.size():
+		var parent_index: int = PARENTS[i]
+		if parent_index < 0: continue
+		var joint := ConeTwistJoint3D.new()
+		body.add_child(joint)
+		var direction_to_tip := body.links[i].global_basis.y
+		joint.global_transform = Transform3D(Basis(Quaternion(Vector3.RIGHT,direction_to_tip)),sk.to_global(skin_matrices[i]*joint_positions[i]))
+		joint.set_param(ConeTwistJoint3D.PARAM_SWING_SPAN, deg_to_rad(28.0 if i in [2,3,4,18,19] else 66.0))
+		joint.set_param(ConeTwistJoint3D.PARAM_TWIST_SPAN, deg_to_rad(18.0 if i in [7,10,13,16] else 32.0))
+		joint.node_a = joint.get_path_to(body.links[parent_index])
+		joint.node_b = joint.get_path_to(body.links[i])
+
 	for index in 2:
 		var upper := index==1
-		var key := "split188_%d_%d_%d"%[style,index,int(rig.get("gait_time")*5.0)%8]
-		body.keys.append(key)
+		body.keys.append("split_%d_%d_%d"%[style,index,int(rig.get("gait_time")*5.0)%8])
 		var material := ShaderMaterial.new()
 		material.shader=preload("res://game/split_outfit.gdshader")
 		material.set_shader_parameter("cloth",outfit.mesh.surface_get_material(0).albedo_texture)
 		material.set_shader_parameter("upper",upper)
-		var joints := [6,7,9,10] if upper else [12,13,15,16]
-		for j in joints.size():
-			var bone := outfit.skin.get_bind_bone(joints[j])
-			var joint := sk.get_bone_global_pose(bone).origin - center
-			material.set_shader_parameter(["root_l","hinge_l","root_r","hinge_r"][j],joint)
-		var mesh: ArrayMesh=cloth_mesh.duplicate()
-		mesh.surface_set_material(0,material)
-		var rigid := RigidBody3D.new()
-		rigid.mass = 2.0 if upper else 1.5
-		rigid.collision_layer = 0
-		rigid.collision_mask = preload("res://game/casings.gd").FLOOR_LAYER
-		rigid.contact_monitor = true
-		rigid.max_contacts_reported = 4
-		var points := PackedVector3Array()
-		for i in posed.size():
-			if (coords[i].x >= 0.0) == upper:
-				points.append(posed[i] * size)
-		var hull := ConvexPolygonShape3D.new()
-		hull.points = points
-		var collider := CollisionShape3D.new()
-		collider.shape = hull
-		rigid.add_child(collider)
-		body.add_child(rigid)
-		rigid.global_transform = Transform3D(orientation, impact_center)
 		var pivot := Node3D.new()
-		rigid.add_child(pivot)
-		pivot.scale = size
+		body.links[index].add_child(pivot)
+		pivot.global_transform = Transform3D(orientation.scaled_local(size),impact_center)
 		body.halves.append(pivot)
+		var skeleton := Skeleton3D.new()
+		pivot.add_child(skeleton)
+		body.skeletons.append(skeleton)
+		var live_skin := Skin.new()
+		for i in PARENTS.size():
+			skeleton.add_bone(BindPose.NAMES[i])
+			live_skin.add_bind(i,Transform3D.IDENTITY)
+		var live_arrays := arrays.duplicate()
+		live_arrays[Mesh.ARRAY_BONES] = bones
+		live_arrays[Mesh.ARRAY_WEIGHTS] = weights
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,live_arrays)
+		mesh.surface_set_material(0,material)
 		var piece := MeshInstance3D.new()
-		piece.mesh=mesh
 		pivot.add_child(piece)
-		
+		piece.mesh = mesh
+		piece.skin = live_skin
+		piece.skeleton = piece.get_path_to(skeleton)
+		piece.custom_aabb = AABB(Vector3(-3,-3,-3),Vector3.ONE*6)
 		var cap := MeshInstance3D.new()
 		cap.mesh=_torn_surface(cloth_mesh,upper)
 		pivot.add_child(cap)
-		
-		var bias := clampf((wound-impact_center).dot(flank), -0.4, 0.4)
-		var inherited: Vector3 = actor.get("motion_velocity")
-		rigid.linear_velocity = inherited + body.axis * (1.45 if upper else 0.20)
-		rigid.angular_velocity = flank * (4.3 if upper else -2.8) + body.axis * (side + bias)
-		rigid.body_entered.connect(body._contact.bind(rigid,material), CONNECT_ONE_SHOT)
-		var tween := pivot.create_tween()
-		tween.tween_method(func(t: float): material.set_shader_parameter("fling",t),0.0,1.0,0.64)
 		parent.get("projectile_fx").start_bleeding(pivot,upper)
+	body._update_skins()
 	body.get_tree().create_timer(4.5).timeout.connect(body.retire)
 	actor.hide()
 	actor.queue_free()
@@ -179,11 +204,22 @@ static func _torn_surface(source: ArrayMesh, upper: bool) -> ArrayMesh:
 				tool.add_vertex(v)
 	return tool.commit()
 
-func _contact(_floor: Node, rigid: RigidBody3D, material: ShaderMaterial) -> void:
+func _update_skins() -> void:
+	for half_index in halves.size():
+		var pivot := halves[half_index]
+		var start := original[half_index]*pivot.transform
+		var inverse := pivot.global_transform.affine_inverse()
+		for i in links.size():
+			var belongs := 0 if i == 0 or (i>=12 and i<=17) else 1
+			if belongs != half_index: continue
+			var delta_pose := inverse*links[i].global_transform*original[i].affine_inverse()*start
+			skeletons[half_index].set_bone_pose(i,delta_pose)
+
+func _contact(_floor: Node, half_index: int, rigid: RigidBody3D) -> void:
+	rigid.angular_damp = 2.5
+	if touched[half_index]: return
+	touched[half_index] = true
 	landed_count += 1
-	rigid.angular_damp = 1.8
-	var recoil := create_tween()
-	recoil.tween_method(func(t: float): material.set_shader_parameter("contact_bend",sin(PI*t)*(1.0-t)),0.0,1.0,0.26)
 	var at := rigid.global_position
 	at.y = preload("res://game/casings.gd").FLOOR_HEIGHT
 	piece_landed.emit(at, rigid.linear_velocity)
@@ -195,18 +231,46 @@ func retire() -> void:
 	if is_queued_for_deletion(): return
 	archive_requested = true
 	if not settled or quiet_time < 0.18: return
+	_update_skins()
 	for i in halves.size():
 		var pivot := halves[i]
-		for j in pivot.get_child_count():
-			var part := pivot.get_child(j) as MeshInstance3D
-			get_parent().get("remains").stamp(keys[i]+str(j),part.mesh,part.global_transform,16,4.0)
+		var piece := pivot.get_child(1) as MeshInstance3D
+		var cap := pivot.get_child(2) as MeshInstance3D
+		var arrays := piece.mesh.surface_get_arrays(0)
+		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+		var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+		var poses: Array[Transform3D] = []
+		for j in links.size(): poses.append(skeletons[i].get_bone_pose(j))
+		for vertex in points.size():
+			var point := Vector3.ZERO
+			var normal := Vector3.ZERO
+			for j in 4:
+				var slot := vertex*4+j
+				var weight := weights[slot]
+				if weight <= 0.0: continue
+				var pose := poses[bones[slot]]
+				point += (pose*points[vertex])*weight
+				normal += (pose.basis*normals[vertex])*weight
+			points[vertex] = point
+			normals[vertex] = normal.normalized()
+		arrays[Mesh.ARRAY_VERTEX] = points
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		arrays[Mesh.ARRAY_BONES] = null
+		arrays[Mesh.ARRAY_WEIGHTS] = null
+		var baked := ArrayMesh.new()
+		baked.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+		baked.surface_set_material(0,piece.mesh.surface_get_material(0))
+		get_parent().get("remains").stamp_pose(keys[i]+"body",baked,pivot.global_transform)
+		get_parent().get("remains").stamp_pose(keys[i]+"cap",cap.mesh,cap.global_transform)
 	queue_free()
 
 func _physics_process(delta: float) -> void:
+	_update_skins()
 	if not settled: return
-	for pivot in halves:
-		var rigid := pivot.get_parent() as RigidBody3D
-		if not rigid.sleeping and (rigid.linear_velocity.length() > 0.07 or rigid.angular_velocity.length() > 0.22):
+	for rigid in links:
+		if not rigid.sleeping and (rigid.linear_velocity.length() > 0.20 or rigid.angular_velocity.length() > 2.5):
 			quiet_time = 0.0
 			return
 	quiet_time += delta

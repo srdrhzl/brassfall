@@ -45,3 +45,21 @@ func scuff(key: String, at: Vector3, heading: Vector3, tile_size: float) -> void
 				pose.basis = pose.basis.rotated(Vector3.UP,0.38)
 				tile.poses[i] = pose
 				batch.multimesh.set_instance_transform(i,pose)
+
+# Articulated corpses each have their own baked geometry. Reuse the oldest
+# display slot in a crowded tile, while keeping every retained pose intact.
+func stamp_pose(key: String, mesh: Mesh, world: Transform3D) -> void:
+	var cell := Vector2i(floori(world.origin.x/4.0),floori(world.origin.z/4.0))
+	var id := "pose/"+key+"@"+str(cell)
+	if not tiles.has(id): tiles[id] = {"slots": [], "next": 0}
+	var tile: Dictionary = tiles[id]
+	var part: MeshInstance3D
+	if tile.slots.size() < 16:
+		part = MeshInstance3D.new()
+		add_child(part)
+		tile.slots.append(part)
+	else:
+		part = tile.slots[tile.next]
+	tile.next = (int(tile.next)+1)%16
+	part.mesh = mesh
+	part.global_transform = world

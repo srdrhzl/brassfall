@@ -51,6 +51,20 @@ func verify():
 	var legs=corpse.halves[0].get_parent()
 	var top=corpse.halves[1].get_parent()
 	expect(absf(top.linear_velocity.x-2.0)<0.01 and absf(legs.linear_velocity.x-2.0)<0.01,"both pieces retain the running velocity")
+	var moving_joints := {}
+	var max_reach := 0.0
+	for frame in 45:
+		await get_tree().physics_frame
+		for j in [2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]:
+			var parent_link: int = corpse.PARENTS[j]
+			var anchor := 0 if j >= 12 and j <= 17 else 1
+			max_reach=maxf(max_reach,corpse.links[j].position.distance_to(corpse.links[anchor].position))
+			var start_joint: Basis = corpse.original[parent_link].basis.inverse()*corpse.original[j].basis
+			var current_joint: Basis = corpse.links[parent_link].global_basis.inverse()*corpse.links[j].global_basis
+			if start_joint.get_rotation_quaternion().angle_to(current_joint.get_rotation_quaternion())>0.025:
+				moving_joints[j] = true
+	expect(max_reach<1.65,"limbs remain attached during the fall")
+	expect(moving_joints.size()==18,"all 18 joints changed relative angle during fall (%d)"%moving_joints.size())
 	var ticks := 0
 	while ticks<240 and corpse.quiet_time < 0.18:
 		await get_tree().physics_frame
