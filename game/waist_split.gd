@@ -9,6 +9,11 @@ const PARENTS := [-1,-1,1,2,3,4,18,6,7,19,9,10,0,12,13,0,15,16,3,3]
 const RADII := [0.16,0.13,0.14,0.15,0.055,0.105,0.066,0.053,0.055,0.066,0.053,0.055,0.091,0.069,0.061,0.091,0.069,0.061,0.055,0.055]
 var links: Array[RigidBody3D] = []
 var original: Array[Transform3D] = []
+# Parents must be solved before their children; collarbone bind IDs come last in the skin.
+const CHAIN_ORDER := [0,1,2,3,4,5,18,6,7,8,19,9,10,11,12,13,14,15,16,17]
+var child_anchor := PackedVector3Array()
+var parent_anchor := PackedVector3Array()
+var last_stable: Array[Transform3D] = []
 var skeletons: Array[Skeleton3D] = []
 var touched := [false,false]
 var halves: Array[Node3D] = []
@@ -101,6 +106,9 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 		rigid.body_entered.connect(body._contact.bind(half_index,rigid),CONNECT_ONE_SHOT)
 
 	# Install joints after creating the collarbones (binds 18 and 19).
+	body.last_stable.assign(body.original)
+	body.child_anchor.resize(PARENTS.size())
+	body.parent_anchor.resize(PARENTS.size())
 	for i in PARENTS.size():
 		var parent_index: int = PARENTS[i]
 		if parent_index < 0: continue
@@ -108,6 +116,8 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 		body.add_child(joint)
 		var direction_to_tip := body.links[i].global_basis.y
 		joint.global_transform = Transform3D(Basis(Quaternion(Vector3.RIGHT,direction_to_tip)),sk.to_global(skin_matrices[i]*joint_positions[i]))
+		body.child_anchor[i] = body.original[i].affine_inverse()*joint.global_position
+		body.parent_anchor[i] = body.original[parent_index].affine_inverse()*joint.global_position
 		joint.set_param(ConeTwistJoint3D.PARAM_SWING_SPAN, deg_to_rad(28.0 if i in [2,3,4,18,19] else 66.0))
 		joint.set_param(ConeTwistJoint3D.PARAM_TWIST_SPAN, deg_to_rad(18.0 if i in [7,10,13,16] else 32.0))
 		joint.node_a = joint.get_path_to(body.links[parent_index])
@@ -204,7 +214,43 @@ static func _torn_surface(source: ArrayMesh, upper: bool) -> ArrayMesh:
 				tool.add_vertex(v)
 	return tool.commit()
 
+# Reject a diverging physics step before either the renderer or the archive samples it.
+# Restore the whole half together, so a corrected wrist cannot pull its shoulder away.
+func _validate_links(delta: float) -> void:
+	var broken := [false,false]
+	for i in links.size():
+		var rigid := links[i]
+		var xf := rigid.global_transform
+		var half_index := 0 if i == 0 or (i>=12 and i<=17) else 1
+		if not xf.is_finite() or xf.origin.distance_to(last_stable[i].origin) > 0.12+12.0*delta:
+			broken[half_index] = true
+			continue
+		var parent_index: int = PARENTS[i]
+		if parent_index >= 0:
+			var gap := (xf*child_anchor[i]).distance_to(links[parent_index].global_transform*parent_anchor[i])
+			if gap > 0.18: broken[half_index] = true
+	for i in links.size():
+		var rigid := links[i]
+		var half_index := 0 if i == 0 or (i>=12 and i<=17) else 1
+		if broken[half_index]:
+			rigid.global_transform = last_stable[i]
+			rigid.linear_velocity = Vector3.ZERO
+			rigid.angular_velocity = Vector3.ZERO
+			rigid.reset_physics_interpolation()
+		else:
+			last_stable[i] = rigid.global_transform
+
 func _update_skins() -> void:
+	# Keep the simulated rotations, but connect the visible bones at their
+	# anatomical pivots. Solver separation must never become visible mesh stretch.
+	var connected: Array[Transform3D] = []
+	connected.resize(links.size())
+	for i: int in CHAIN_ORDER:
+		var xf := last_stable[i]
+		var parent_index: int = PARENTS[i]
+		if parent_index >= 0:
+			xf.origin = connected[parent_index]*parent_anchor[i] - xf.basis*child_anchor[i]
+		connected[i] = xf
 	for half_index in halves.size():
 		var pivot := halves[half_index]
 		var start := original[half_index]*pivot.transform
@@ -212,7 +258,7 @@ func _update_skins() -> void:
 		for i in links.size():
 			var belongs := 0 if i == 0 or (i>=12 and i<=17) else 1
 			if belongs != half_index: continue
-			var delta_pose := inverse*links[i].global_transform*original[i].affine_inverse()*start
+			var delta_pose := inverse*connected[i]*original[i].affine_inverse()*start
 			skeletons[half_index].set_bone_pose(i,delta_pose)
 
 func _contact(_floor: Node, half_index: int, rigid: RigidBody3D) -> void:
@@ -267,6 +313,7 @@ func retire() -> void:
 	queue_free()
 
 func _physics_process(delta: float) -> void:
+	_validate_links(delta)
 	_update_skins()
 	if not settled: return
 	for rigid in links:

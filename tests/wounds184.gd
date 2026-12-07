@@ -51,6 +51,10 @@ func verify():
 	var legs=corpse.halves[0].get_parent()
 	var top=corpse.halves[1].get_parent()
 	expect(absf(top.linear_velocity.x-2.0)<0.01 and absf(legs.linear_velocity.x-2.0)<0.01,"both pieces retain the running velocity")
+	var last_hand: Transform3D = corpse.links[8].global_transform
+	corpse.links[8].global_position += Vector3(12,7,0)
+	corpse._physics_process(1.0/60.0)
+	expect(corpse.links[8].global_transform.is_equal_approx(last_hand),"runaway wrist restored before skinning")
 	var moving_joints := {}
 	var max_reach := 0.0
 	for frame in 45:
