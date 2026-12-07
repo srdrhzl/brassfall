@@ -1,4 +1,4 @@
-# Brassfall v18.2
+# Brassfall v18.3
 
 Godot 4.7.2 için 3D hayatta kalma ve hikâye oyunu. Giriş sahnesi `game/main.tscn`.
 
@@ -29,6 +29,7 @@ $env:APPDATA = (New-Item -ItemType Directory -Force "$env:TEMP/BrassfallTestData
 $env:BRASSFALL_TEST_OUTPUT = (Resolve-Path .).Path
 godot --path . res://tests/verify.tscn --audio-driver Dummy
 godot --path . res://tests/crowd.tscn --audio-driver Dummy
+godot --path . res://tests/wrist.tscn --audio-driver Dummy
 ```
 
 Survival'da dalga başına zombi sayısı korunur. 72 düşman hayattaysa bekleyenler yer açıldığında sahneye girer. Çok dolu zemin hücrelerinde eski izler sırayla yenilenir. Pompalı ilk 15 karede tam hasar verir. Oyunda SPAS-12 ve AK-47 kullanılabilir. Tarihsel LAN ve tarayıcı prototipleri Windows sürümünün dışındadır.

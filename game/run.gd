@@ -89,7 +89,6 @@ class Fighter extends Node3D:
 	var gait := 0.0
 	var stride := 0.0
 	var pose_elapsed := 0.0
-	var pose_visible := true
 	var pose_phase := 0
 	var leap_timer := 0.0
 	var leap_prep := 0.0
@@ -1295,6 +1294,11 @@ func _move_enemies(delta: float) -> void:
 	var pressure := _infected_pressure()
 	var intensity := _intensity()
 	var frame := Engine.get_physics_frames()
+	# The camera uses an orthographic KEEP_HEIGHT projection. Include a border
+	# for raised arms, airborne creatures and actors about to enter the view.
+	var half_height := camera.size * 0.5
+	var half_width := half_height * get_viewport().get_visible_rect().size.aspect()
+	var view := camera.global_transform.affine_inverse()
 	enemy_cells.clear()
 	for actor in enemies:
 		var key := Vector2i(floori(actor.position.x), floori(actor.position.z))
@@ -1394,12 +1398,10 @@ func _move_enemies(delta: float) -> void:
 			if speed < 0.004 and not enemy.crawling:
 				animation = &"idle"
 			enemy.pose_elapsed += delta
-			var stride_frames := 1
-			if enemies.size() >= 40 and distance > 3.0:
-				if (frame+enemy.pose_phase)%12==0:
-					enemy.pose_visible = camera.is_position_in_frustum(enemy.position+Vector3.UP) or camera.is_position_in_frustum(enemy.position)
-				stride_frames = 18 if not enemy.pose_visible and distance>8.0 else (10 if distance>24.0 else (6 if distance>12.0 else (3 if distance>6.0 else 2)))
-			if (frame + enemy.pose_phase) % stride_frames == 0 or enemy.pose_elapsed >= stride_frames / 60.0:
+			var in_view := view * (enemy.global_position + Vector3.UP)
+			var visible_pose := absf(in_view.x) <= half_width + 2.0 and absf(in_view.y) <= half_height + 2.0
+			var full_rate := visible_pose or distance < 4.0 or enemies.size() < 40
+			if full_rate or (frame + enemy.pose_phase) % 18 == 0 or enemy.pose_elapsed >= 0.30:
 				enemy.zombie_rig.locomote(animation, speed, enemy.pose_elapsed)
 				enemy.pose_elapsed = 0.0
 		else:
