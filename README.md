@@ -1,4 +1,4 @@
-# Brassfall v18
+# Brassfall v18.2
 
 Godot 4.7.2 için 3D hayatta kalma ve hikâye oyunu. Giriş sahnesi `game/main.tscn`.
 
@@ -8,6 +8,7 @@ Varlıkları kullanma hakkınız olan v16 Windows sürümü, Python 3.9+ ve FFmp
 
 ```powershell
 python tools/restore_assets.py C:\Games\Brassfall_v16.exe
+python tools/install_blood.py C:\Games\Vefects_Free_Blood_VFX_Godot_v1.0.3.zip
 godot --headless --path . --import
 godot --path .
 ```

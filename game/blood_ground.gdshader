@@ -24,6 +24,8 @@ float noise(vec2 p) {
 }
 
 uniform sampler2D splatter : filter_linear;
+uniform sampler2D radial_mask : filter_linear, repeat_disable;
+uniform bool use_radial = false;
 void fragment() {
 	float dryness = pattern.x;
 	float seed = 18.0 * pattern.y;
@@ -48,6 +50,10 @@ void fragment() {
 		flecks = max(flecks, 1.0 - smoothstep(0.67, 1.00, length(oval)));
 	}
 	float shape = max(max(pool, flecks * 0.84), smoothstep(0.03, 0.38, texture(splatter, UV).g));
+	if (use_radial) {
+		float radial = texture(radial_mask, UV).g;
+		shape = max(smoothstep(0.018,0.31,radial), pool * (1.0-smoothstep(0.16,0.47,radius)));
+	}
 	if (shape < 0.01) {
 		discard;
 	}

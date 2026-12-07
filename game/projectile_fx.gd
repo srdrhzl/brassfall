@@ -74,6 +74,10 @@ var stain_material: Material
 var stain_tiles := {}
 var stain_batch: MultiMesh
 var pellet_material := ShaderMaterial.new()
+const BLOOD_DIR := "res://game/art/vefects_blood/"
+var spray_mesh := QuadMesh.new()
+var sprays: Array[MeshInstance3D] = []
+var spray_slot := 0
 var floor_audio_delay := 0.0
 
 
@@ -86,7 +90,7 @@ func _ready() -> void:
 	pellet_material.shader = preload("res://game/pellet_trace.gdshader")
 	var liquid := StandardMaterial3D.new()
 	liquid.vertex_color_use_as_albedo = true
-	liquid.roughness = 0.36
+	liquid.roughness = 0.57
 	liquid.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
 	droplet_batch = _create_batch(bead, liquid, MAX_DROPLETS, false, "Blood Droplets")
 	var ground := PlaneMesh.new()
@@ -94,6 +98,16 @@ func _ready() -> void:
 	var wet := ShaderMaterial.new()
 	wet.shader = GROUND_SHADER
 	wet.set_shader_parameter("splatter", Assets.texture("res://game/art/pump_trial/splatter.png"))
+	var radial := Assets.texture(BLOOD_DIR+"radial.tga")
+	if radial:
+		wet.set_shader_parameter("radial_mask",radial)
+		wet.set_shader_parameter("use_radial",true)
+	var directional := Assets.texture(BLOOD_DIR+"directional.tga")
+	if directional:
+		var spray_material := ShaderMaterial.new()
+		spray_material.shader = preload("res://game/blood_impact.gdshader")
+		spray_material.set_shader_parameter("spray",directional)
+		spray_mesh.material = spray_material
 	stain_material = wet
 	stain_batch = _create_batch(ground, wet, MAX_STAINS, true, "Blood Stains")
 
@@ -109,6 +123,8 @@ func add_tracer(at: Vector3, rifle: bool, primary: bool) -> Tracer:
 
 
 func blood_spray(point: Vector3, direction: Vector3, count: int, force := 1.0, surface: StringName = &"flesh") -> void:
+	if spray_mesh.material and is_instance_valid(camera):
+		_show_impact(point,direction,force)
 	var spread_axis := _horizontal_direction(direction)
 	var strength := clampf(force, 0.32, 2.45)
 	var heavy_surface := surface in [&"head", &"bone"]
@@ -130,6 +146,31 @@ func blood_spray(point: Vector3, direction: Vector3, count: int, force := 1.0, s
 		var tint := Color("#b23941").lerp(Color("#69151e"), random.randf())
 		_add_droplet(place, velocity, radius, tint, heavy, primary)
 
+
+func _show_impact(point: Vector3, direction: Vector3, force: float) -> void:
+	if sprays.size() < 12:
+		var new_spray := MeshInstance3D.new()
+		new_spray.mesh = spray_mesh
+		new_spray.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(new_spray)
+		sprays.append(new_spray)
+	var spray := sprays[spray_slot]
+	spray_slot = (spray_slot+1)%12
+	var forward := (direction+Vector3.UP*0.55).slide(camera.global_basis.z).normalized()
+	if forward.is_zero_approx(): forward = camera.global_basis.y
+	var axes := Basis(forward,camera.global_basis.z.cross(forward),camera.global_basis.z)
+	var size := clampf(force,0.6,2.0)
+	spray.global_transform = Transform3D(axes.rotated(camera.global_basis.z,-3.0*PI/4.0),point)
+	spray.scale = Vector3.ONE*size*0.38
+	spray.transparency = 0.0
+	spray.show()
+	var old: Tween = spray.get_meta("animation",null) if spray.has_meta("animation") else null
+	if old: old.kill()
+	var tween := spray.create_tween().set_parallel()
+	spray.set_meta("animation",tween)
+	tween.tween_property(spray,"scale",Vector3.ONE*size*1.35,0.24).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(spray,"transparency",1.0,0.18).set_delay(0.06)
+	tween.chain().tween_callback(spray.hide)
 
 func ground_splash(point: Vector3, velocity: Vector3, force := 1.0, surface: StringName = &"ground") -> void:
 	var strength := clampf(force, 0.32, 2.45)
@@ -278,10 +319,10 @@ func _draw_blood() -> void:
 			forward = Vector3.FORWARD
 		var up := Vector3.FORWARD if absf(forward.y) >= 0.973 else Vector3.UP
 		var elongation := minf(0.52, drop.velocity.length() * 0.065)
-		var shape := Vector3(1.0 - elongation * 0.15, 0.83, 1.03 + elongation) * drop.radius * 2.0
+		var shape := Vector3(0.46, 0.42, 0.74 + elongation) * drop.radius * 1.4
 		var basis := Basis.looking_at(forward, up).scaled_local(shape)
 		droplet_batch.set_instance_transform(i, to_local_fx * Transform3D(basis, drop.position))
-		droplet_batch.set_instance_color(i, drop.color)
+		droplet_batch.set_instance_color(i, drop.color.srgb_to_linear())
 
 
 func _create_batch(geometry: Mesh, material: Material, capacity: int, custom: bool, label: String) -> MultiMesh:
