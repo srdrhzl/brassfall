@@ -6,6 +6,7 @@ const FRAME_SIZE := Vector2(384, 192)
 const CENTER_FROM_TIP := Vector2(156, 4)
 const METERS_PER_PIXEL := 0.009
 const FRAME_COUNT := 39
+var smoke_material := ShaderMaterial.new()
 var atlas: Texture2D
 var shots: Array[Shot] = []
 
@@ -20,6 +21,9 @@ class Shot:
 func _ready() -> void:
 	atlas = Assets.texture("res://game/art/pump_trial/side024_atlas.png")
 
+	smoke_material.shader = preload("res://game/muzzle_atlas.gdshader")
+	smoke_material.set_shader_parameter("atlas", atlas)
+
 func fire(tip: Node3D, direction: Vector3, rifle := false) -> bool:
 	if atlas == null:
 		return false
@@ -29,6 +33,7 @@ func fire(tip: Node3D, direction: Vector3, rifle := false) -> bool:
 	shot.origin = tip.global_position
 	shot.direction = direction.normalized()
 	shot.sprite.texture = atlas
+	shot.sprite.material_override = smoke_material
 	shot.sprite.hframes = 6
 	shot.sprite.vframes = 7
 	shot.sprite.pixel_size = METERS_PER_PIXEL
@@ -57,6 +62,10 @@ func _place(shot: Shot) -> void:
 	if shot.rifle:
 		width *= lerpf(0.90, 1.0, smoothstep(0.07, 0.18, shot.age))
 	shot.sprite.global_transform = Transform3D(Basis(right * width, up, right.cross(up)), shot.origin + METERS_PER_PIXEL * (right * width * CENTER_FROM_TIP.x + up * CENTER_FROM_TIP.y))
+	# Release the lingering smoke from the muzzle and hand it over to the rising wisps.
+	var smoke_age := maxf(0.0,shot.age - 0.13)
+	shot.sprite.global_position += Vector3.UP * smoke_age * 0.48
+	shot.sprite.modulate.a = 1.0 - smoothstep(0.22,1.15,shot.age)
 	shot.sprite.frame = mini(int(shot.age * 30.0),FRAME_COUNT - 1)
 
 func _process(delta: float) -> void:
