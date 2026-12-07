@@ -1,5 +1,7 @@
 extends Node
 
+const Assets = preload("res://game/asset_io.gd")
+
 const STEP_PATH := "res://game/art/pump_trial/footstep_grass.wav"
 const INFECTED_HEARING_RANGE := 7.0
 var textures := {}
@@ -12,12 +14,12 @@ var infected_rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	rng.seed = 4163
-	recorded_step = AudioStreamWAV.load_from_buffer(FileAccess.get_file_as_bytes(STEP_PATH))
+	recorded_step = Assets.sound(STEP_PATH) as AudioStreamWAV
 	for surface in [&"squish", &"stone", &"gravel"]:
 		var clips: Array[AudioStreamWAV] = []
 		for index in 3:
 			var path := "res://game/art/pump_trial/%s_%d.wav" % [surface, index]
-			clips.append(AudioStreamWAV.load_from_buffer(FileAccess.get_file_as_bytes(path)))
+			clips.append(Assets.sound(path) as AudioStreamWAV)
 		textures[surface] = clips
 	add_child(hero_voice)
 	for i in 4:

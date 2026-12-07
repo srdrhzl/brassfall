@@ -1,11 +1,16 @@
 extends Node3D
 
+const Assets = preload("res://game/asset_io.gd")
+
+const ShotGeometry := preload("res://game/shot_geometry.gd")
+const HudWidgets := preload("res://game/hud_widgets.gd")
+const CrowdSteering := preload("res://game/crowd_steering.gd")
+
 signal finished(victory: bool, score: int, wave: int)
 
 const Story := preload("res://game/story.gd")
 const Survival := preload("res://game/survival.gd")
 const Scenery := preload("res://game/scenery.gd")
-const ReferenceStage := preload("res://game/reference_stage.gd")
 const ActorArt := preload("res://game/actor_art.gd")
 const MocapHero := preload("res://game/mocap_hero.gd")
 const MocapZombie := preload("res://game/mocap_zombie.gd")
@@ -168,6 +173,7 @@ var loadout := Loadout.HEAVY_SHOTGUN
 var ammo := CAPACITY.duplicate()
 var trial_meshes: Dictionary = {}
 var display_mesh: MeshInstance3D
+const LIVE_LIMIT := 72
 var has_rifle := true
 var aim := Vector3(0, 0, -1)
 var player_velocity := Vector3.ZERO
@@ -180,8 +186,6 @@ var weapon_target := Vector3.ZERO
 var last_mouse_aim := -MOUSE_AIM_GRACE
 var salvo := 0
 var pattern_rotation := 0.0
-var using_reference_stage := false
-var using_coastal_plate := false
 var wagon: Node3D
 var feedback := ""
 var feedback_time := 0.0
@@ -200,8 +204,9 @@ var casings := preload("res://game/casings.gd").new()
 var casing_audio := preload("res://game/casing_audio.gd").new()
 var projectile_fx: ProjectileFX
 var projectile_surfaces: ProjectileSurfaces
-var coastal_rocks: Node3D
 var effects: Array[Dictionary] = []
+var remains := preload("res://game/static_remains.gd").new()
+var corpse_meshes := {}
 var corpses: Array[Node3D] = []
 var detached_limbs: Array[Node3D] = []
 var relays: Array[Node3D] = []
@@ -245,31 +250,21 @@ func _ready() -> void:
 	chapter = chapters[clampi(chapter_index, 0, chapters.size() - 1)]
 	chapter_wave_size = _story_wave_size(chapters)
 	var tint: Color = chapter.color if mode == "story" else Color("#537e7d")
+	has_rifle = mode=="survival"
 	_create_camera()
 	var layout := int(chapter.layout) if mode == "story" else 0
-	var plate_size := Vector2.ZERO
-	using_reference_stage = plate_size != Vector2.ZERO
-	projectile_surfaces = ProjectileSurfaces.new(layout, camera, plate_size)
+	projectile_surfaces = ProjectileSurfaces.new(layout,camera,Vector2.ZERO)
 	projectile_surfaces.shore_z = -Scenery.shore_distance(layout, ARENA.y) if layout / 5 in [0,3] else -INF
-	using_coastal_plate = layout == 0 and using_reference_stage
-	if using_coastal_plate:
-		coastal_rocks = Node3D.new()
-		coastal_rocks.name = "Painted rock colliders"
-		add_child(coastal_rocks)
-		_update_coastal_rocks()
-		get_viewport().size_changed.connect(_update_coastal_rocks)
-	if not using_reference_stage:
-		Scenery.build(self, layout, tint, ARENA)
-		if layout == 0:
-			wagon = find_child("Abandoned station wagon", true, false)
+	Scenery.build(self, layout, tint, ARENA)
+	if layout==0: wagon = find_child("Abandoned station wagon",true,false)
 	projectile_fx = ProjectileFX.new()
 	projectile_fx.camera = camera
 	add_child(projectile_fx)
 	combat_glow.camera = camera
-	combat_glow.reference_stage = using_reference_stage
 	add_child(combat_glow)
 	add_child(gun_vfx)
 	add_child(casings)
+	add_child(remains)
 	add_child(casing_audio)
 	add_child(music)
 	casings.casing_contact.connect(_on_casing_contact)
@@ -278,7 +273,7 @@ func _ready() -> void:
 	add_child(landing_fx)
 	add_child(footsteps)
 	player = _create_fighter(false, true)
-	player.position = Vector3(-3.8, 0, 6.5) if using_coastal_plate else Vector3(-1.2, 0, 4.2)
+	player.position = Vector3(-1.2,0,4.2)
 	_set_weapon(0)
 	_aim_weapon()
 	if mode == "story":
@@ -287,13 +282,6 @@ func _ready() -> void:
 	_create_audio()
 	_prepare_wave()
 	_update_hud()
-
-
-func _update_coastal_rocks() -> void:
-	for rock in coastal_rocks.get_children():
-		coastal_rocks.remove_child(rock)
-		rock.queue_free()
-	projectile_surfaces.add_coastal_rocks(coastal_rocks)
 
 
 func _exit_tree() -> void:
@@ -309,7 +297,7 @@ func _input(event: InputEvent) -> void:
 		zoom_level = clampi(zoom_level + (1 if event.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1),1,4)
 		get_viewport().set_input_as_handled()
 		return
-	if not ended and event.is_action_pressed("switch_weapon"):
+	if not ended and has_rifle and event.is_action_pressed("switch_weapon"):
 		_set_weapon(1 - selected_weapon)
 		get_viewport().set_input_as_handled()
 	if event is InputEventJoypadMotion and absf(event.axis_value) > 0.32:
@@ -338,6 +326,9 @@ func _physics_process(delta: float) -> void:
 	_process_projectiles(delta)
 	if ended:
 		return
+	if Input.is_action_just_pressed("interact"):
+		_interact()
+		if ended: return
 	_process_weapon(delta)
 	if ended:
 		return
@@ -372,7 +363,7 @@ func _move_player(delta: float) -> void:
 	if loadout == Loadout.TURRET:
 		movement = Vector2.ZERO
 		player_velocity = Vector3.ZERO
-	if Input.is_physical_key_pressed(KEY_CTRL):
+	if Input.is_action_pressed("crouch"):
 		max_speed = WALK_SPEED * 0.55
 	var target_velocity := _screen_direction(movement) * max_speed
 	var rate := PLAYER_ACCELERATION
@@ -535,18 +526,7 @@ func _move_in_arena(fighter: Fighter, amount: Vector3, margin: float) -> void:
 	if fighter != player:
 		fighter.position = next
 		return
-	if using_reference_stage:
-		var pixel := camera.unproject_position(next)
-		var viewport_size := get_viewport().get_visible_rect().size
-		var inset := Vector2.ONE * 4.0
-		var bounded := pixel.clamp(inset, viewport_size - inset)
-		if not bounded.is_equal_approx(pixel):
-			var origin := camera.project_ray_origin(bounded)
-			var ray := camera.project_ray_normal(bounded)
-			next = origin + ray * ((fighter.position.y - origin.y) / ray.y)
-		fighter.position = next
-		return
-	var west_edge := -ARENA.x + (0.7 if using_coastal_plate else 0.0)
+	var west_edge := -ARENA.x
 	fighter.position.x = clampf(next.x, west_edge + margin, ARENA.x - margin)
 	fighter.position.z = clampf(next.z, (projectile_surfaces.shore_z if is_finite(projectile_surfaces.shore_z) else -ARENA.y) + margin, ARENA.y - margin)
 
@@ -700,7 +680,7 @@ func _advance_shotgun_cycle(delta: float) -> void:
 
 
 func _muzzle_flash(muzzle: Vector3, shot_direction: Vector3, rifle: bool) -> void:
-	gun_vfx.fire_muzzle(muzzle, shot_direction, rifle, muzzle_marker, using_reference_stage)
+	gun_vfx.fire_muzzle(muzzle, shot_direction, rifle, muzzle_marker, false)
 
 
 func _weapon_muzzle() -> Vector3:
@@ -960,46 +940,12 @@ func _body_interval(origin: Vector3, direction: Vector3, enemy: Fighter) -> Vect
 		var segments := enemy.zombie_rig.torso_segment()
 		if segments.size() == 2:
 			var heavy := enemy.zombie_rig.body_type == 2
-			return _segment_interval(origin, direction, segments, radius * (1.33 if heavy else 0.92), 0.39 if heavy else 0.29, 0.13, enemy.global_basis.x)
+			return ShotGeometry.segment_interval(origin, direction, segments, radius * (1.33 if heavy else 0.92), 0.39 if heavy else 0.29, 0.13, enemy.global_basis.x)
 	var radii := Vector3(radius, TORSO_HALF_HEIGHT, 0.32)
 	if enemy.crawling:
 		radii = Vector3(radius, 0.31, 0.58)
 	var axes := enemy.global_basis.orthonormalized().transposed()
-	return _ellipsoid_interval(axes * (origin - _hit_center(enemy)), axes * direction, radii)
-
-
-func _segment_interval(origin: Vector3, direction: Vector3, joints: PackedVector3Array, width: float, depth: float, margin: float, across_hint := Vector3.RIGHT) -> Vector2:
-	if joints.size() != 2:
-		return Vector2(INF, INF)
-	var segment := joints[1] - joints[0]
-	var length := segment.length()
-	if length < 0.12:
-		return Vector2(INF, INF)
-	var vertical := segment / length
-	var perpendicular := Vector3.FORWARD if absf(vertical.dot(across_hint)) > 0.85 else across_hint
-	if absf(vertical.dot(perpendicular)) > 0.85:
-		perpendicular = Vector3.RIGHT
-	var across := perpendicular.slide(vertical).normalized()
-	var axes := Basis(across, vertical, across.cross(vertical)).transposed()
-	var middle := (joints[0] + joints[1]) * 0.5
-	return _ellipsoid_interval(axes * (origin - middle), axes * direction, Vector3(width, length * 0.5 + margin, depth))
-
-
-func _ellipsoid_interval(offset_world: Vector3, direction: Vector3, radii: Vector3) -> Vector2:
-	# Transform to a unit sphere while retaining world-distance parameters.
-	var offset := offset_world / radii
-	var scaled_direction := direction / radii
-	var direction_squared := scaled_direction.length_squared()
-	var projected := offset.dot(scaled_direction)
-	var discriminant := projected * projected - direction_squared * (offset.length_squared() - 1.0)
-	if discriminant < 0.0:
-		return Vector2(INF, INF)
-	var half_span := sqrt(discriminant)
-	var exit := (-projected + half_span) / direction_squared
-	if exit < 0.0:
-		return Vector2(INF, INF)
-	var entry := maxf(0.0, (-projected - half_span) / direction_squared)
-	return Vector2(entry, exit)
+	return ShotGeometry.ellipsoid_interval(axes * (origin - _hit_center(enemy)), axes * direction, radii)
 
 
 func _shot_interval(origin: Vector3, direction: Vector3, enemy: Fighter) -> Vector3:
@@ -1015,37 +961,37 @@ func _shot_interval(origin: Vector3, direction: Vector3, enemy: Fighter) -> Vect
 	if not is_instance_valid(enemy.zombie_rig):
 		head_radii *= 1.26
 	var axes := head.basis.transposed()
-	var skull := _ellipsoid_interval(axes * (origin - head.origin), axes * direction, head_radii)
+	var skull := ShotGeometry.ellipsoid_interval(axes * (origin - head.origin), axes * direction, head_radii)
 	if skull.x < closest.x:
 		closest = Vector3(skull.x, skull.y, HitRegion.HEAD)
 	for side in [-1, 1]:
 		if enemy.missing_leg != side:
 			var calf_width := 0.18 if enemy.officer else 0.15
-			var calf := _segment_interval(origin, direction, _leg_segment(enemy, side), calf_width, calf_width, 0.10)
+			var calf := ShotGeometry.segment_interval(origin, direction, _leg_segment(enemy, side), calf_width, calf_width, 0.10)
 			if is_instance_valid(enemy.zombie_rig):
 				var joints := enemy.zombie_rig.limb_segment(&"left_foot" if side < 0 else &"right_foot")
-				var foot := _segment_interval(origin, direction, joints, 0.11, 0.095, 0.05)
+				var foot := ShotGeometry.segment_interval(origin, direction, joints, 0.11, 0.095, 0.05)
 				if foot.x < calf.x:
 					calf = foot
 			if calf.x < closest.x:
 				closest = Vector3(calf.x, calf.y, side)
 		var thigh_width := 0.18 if enemy.officer else 0.16
-		var thigh := _segment_interval(origin, direction, _thigh_segment(enemy, side), thigh_width, thigh_width, 0.025)
+		var thigh := ShotGeometry.segment_interval(origin, direction, _thigh_segment(enemy, side), thigh_width, thigh_width, 0.025)
 		if thigh.x < closest.x:
 			closest = Vector3(thigh.x, thigh.y, HitRegion.LEFT_THIGH if side < 0 else HitRegion.RIGHT_THIGH)
 		var arm_width := 0.105 if enemy.officer else 0.095
-		var forearm := _segment_interval(origin, direction, _arm_segment(enemy, side), arm_width, arm_width, 0.09)
+		var forearm := ShotGeometry.segment_interval(origin, direction, _arm_segment(enemy, side), arm_width, arm_width, 0.09)
 		if is_instance_valid(enemy.zombie_rig):
 			if enemy.zombie_rig.missing_parts.has(&"left_arm" if side < 0 else &"right_arm"):
 				forearm = Vector2(INF, INF)
 			else:
 				var hand_segment := enemy.zombie_rig.limb_segment(&"left_hand" if side < 0 else &"right_hand")
-				var palm := _segment_interval(origin, direction, hand_segment, 0.085, 0.08, 0.04)
+				var palm := ShotGeometry.segment_interval(origin, direction, hand_segment, 0.085, 0.08, 0.04)
 				if palm.x < forearm.x:
 					forearm = palm
 		if forearm.x < closest.x:
 			closest = Vector3(forearm.x, forearm.y, HitRegion.LEFT_FOREARM if side < 0 else HitRegion.RIGHT_FOREARM)
-		var shoulder := _segment_interval(origin, direction, _arm_segment(enemy, side, true), arm_width * 1.22, arm_width * 1.22, 0.03)
+		var shoulder := ShotGeometry.segment_interval(origin, direction, _arm_segment(enemy, side, true), arm_width * 1.22, arm_width * 1.22, 0.03)
 		if shoulder.x < closest.x:
 			closest = Vector3(shoulder.x, shoulder.y, HitRegion.LEFT_UPPER_ARM if side < 0 else HitRegion.RIGHT_UPPER_ARM)
 	return closest
@@ -1174,8 +1120,10 @@ func _detach_arm(enemy: Fighter, left: bool, direction: Vector3) -> void:
 	var joints := enemy.zombie_rig.limb_segment(part)
 	if not enemy.zombie_rig.missing_parts.has(part) and joints.size() == 2:
 		var index := DeathVisual.Part.LEFT_ARM if left else DeathVisual.Part.RIGHT_ARM
+		_prune_effect_nodes(detached_limbs)
 		var loose := DeathVisual.spawn_lost_limb(self, camera, enemy.position.y, enemy.officer, index, enemy.global_basis.x, joints, direction, mesh)
 		loose.connect("piece_landed", projectile_fx.ground_splash)
+		detached_limbs.append(loose)
 		enemy.zombie_rig.set_limb_lost(part)
 
 
@@ -1271,9 +1219,9 @@ func _process_wave(delta: float) -> void:
 	if mode == "survival":
 		wave_clock = minf(Survival.SPAWN_SECONDS, wave_clock + delta)
 		var due := floori(wave_clock * wave_quota / Survival.SPAWN_SECONDS + 0.00001)
-		while wave_spawned < due:
+		while wave_spawned < due and enemies.size()<LIVE_LIMIT:
 			_spawn_enemy()
-		if wave_clock < Survival.SPAWN_SECONDS:
+		if wave_clock < Survival.SPAWN_SECONDS or wave_spawned<wave_quota:
 			return
 	elif wave_spawned < wave_quota:
 		spawn_delay -= delta
@@ -1378,7 +1326,7 @@ func _move_enemies(delta: float) -> void:
 		var stop_distance := 1.38 if has_crawl_strike else attack_reach * 0.81
 		if enemies.size()<45 or distance<4.0 or enemy.separation_heading.is_zero_approx() or (frame+enemy.pose_phase)%4==0:
 			var route := _wagon_waypoint(enemy.position,player.position)-enemy.position if wagon!=null else offset
-			enemy.separation_heading = _enemy_separation(enemy,route)
+			enemy.separation_heading = CrowdSteering.separate(enemy,route,enemy_cells)
 		var steering := enemy.separation_heading
 		var target_direction := offset if distance <= attack_reach else steering
 		if enemy.leap_timer>0.0 or enemy.leap_prep>0.0: target_direction=enemy.leap_heading
@@ -1457,24 +1405,6 @@ func _move_enemies(delta: float) -> void:
 			var cycle_distance := FALLBACK_CHASE_CYCLE if animation == &"chase" else FALLBACK_WALK_CYCLE
 			var stride := cycle_distance * 0.48 * minf(speed / 0.12, 1.0)
 			_animate_fighter(enemy, stride, delta, speed * delta * TAU / cycle_distance)
-
-
-func _enemy_separation(enemy: Fighter, offset: Vector3) -> Vector3:
-	var direction := offset.normalized()
-	var key := Vector2i(floori(enemy.position.x), floori(enemy.position.z))
-	for dx in range(-1,2):
-		for dz in range(-1,2):
-			var cell := key + Vector2i(dx,dz)
-			if not enemy_cells.has(cell):
-				continue
-			for neighbor: Fighter in enemy_cells[cell]:
-				if neighbor == enemy:
-					continue
-				var separation := enemy.position - neighbor.position
-				var spacing := separation.length_squared()
-				if spacing > 0.001 and spacing < 0.67:
-					direction += separation.normalized() * (1.0 - sqrt(spacing) / 0.82)
-	return direction.limit_length()
 
 
 func _enter_enemy_crawl(enemy: Fighter) -> void:
@@ -1565,6 +1495,7 @@ func _check_enemy_contact(enemy: Fighter, previous: float, hands_now: PackedVect
 
 
 func _damage_player(damage: int) -> void:
+	if ended or immunity>0.0 or damage<=0: return
 	player.hp = maxi(0, player.hp - damage)
 	_play_hit(player)
 	immunity = 0.66
@@ -1589,6 +1520,22 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 	corpse.connect("piece_landed", projectile_fx.ground_splash)
 	corpse.connect("body_settled", _body_settled)
 	corpses.append(corpse)
+	corpse.tree_exiting.connect(func(): corpses.erase(corpse),CONNECT_ONE_SHOT)
+	if corpses.size()>CORPSE_LIMIT:
+		var oldest: Node3D=corpses.pop_front()
+		oldest.call("retire")
+
+func archive_body(rig: Node3D) -> void:
+	if not is_instance_valid(rig) or DisplayServer.get_name()=="headless": return
+	var outfit: MeshInstance3D=rig.get("outfit")
+	if not is_instance_valid(outfit): return
+	var key := "%s/%s/%s/%s"%[rig.get("body_type"),rig.get("clip"),rig.get("collapsed_bones"),rig.get("leaping_form")]
+	if not corpse_meshes.has(key):
+		var mesh := outfit.bake_mesh_from_current_skeleton_pose()
+		if mesh==null or mesh.get_surface_count()==0: return
+		mesh.surface_set_material(0,outfit.mesh.surface_get_material(0))
+		corpse_meshes[key]=mesh
+	remains.stamp(key,corpse_meshes[key],outfit.global_transform,16,4.0)
 
 
 func _prune_effect_nodes(nodes: Array[Node3D]) -> void:
@@ -1609,6 +1556,18 @@ func _finish(victory: bool) -> void:
 func _relay_for_wave() -> Vector3:
 	return relays[mini(wave - 1, relays.size() - 1)].position
 
+
+func _interact() -> void:
+	if mode!="story" or ended: return
+	if is_instance_valid(rifle_drop) and player.position.distance_to(rifle_drop.position)<1.65:
+		rifle_drop.queue_free()
+		rifle_drop = null
+		has_rifle = true
+		_set_weapon(1)
+	elif waiting_relay and not relays.is_empty() and player.position.distance_to(_relay_for_wave())<1.5:
+		_activate_relay()
+	elif extracting and player.position.distance_to(EXTRACTION)<1.8:
+		_finish(true)
 
 func _activate_relay() -> void:
 	var index := mini(wave - 1, relays.size() - 1)
@@ -1714,10 +1673,11 @@ func _is_shotgun(slot: int) -> bool:
 func _attach_trial_mesh(holder: Node3D) -> void:
 	if moving_grip.get_parent() == muzzle_marker:
 		return
+	var file := FileAccess.open("res://game/art/pump_trial/extreme.meshbin", FileAccess.READ)
+	if file==null or file.get_length()<4: return
 	for child in holder.find_children("*", "MeshInstance3D", true, false):
 		child.hide()
 	muzzle_marker.add_child(moving_grip)
-	var file := FileAccess.open("res://game/art/pump_trial/extreme.meshbin", FileAccess.READ)
 	for idx in file.get_32():
 		var moves := file.get_32() == 1
 		var n := file.get_32()
@@ -1747,9 +1707,10 @@ func _attach_trial_mesh(holder: Node3D) -> void:
 func _attach_ak(holder: Node3D) -> void:
 	if muzzle_marker.has_node(^"AK47"):
 		return
+	var file := FileAccess.open("res://game/art/pump_trial/ak.meshbin", FileAccess.READ)
+	if file==null or file.get_length()<4: return
 	for part in holder.find_children("*", "MeshInstance3D", true, false):
 		part.hide()
-	var file := FileAccess.open("res://game/art/pump_trial/ak.meshbin", FileAccess.READ)
 	var count := file.get_32()
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -1758,10 +1719,8 @@ func _attach_ak(holder: Node3D) -> void:
 	arrays[Mesh.ARRAY_TEX_UV] = file.get_buffer(count * 8).to_vector2_array()
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var image := Image.new()
-	image.load_jpg_from_buffer(FileAccess.get_file_as_bytes("res://game/art/pump_trial/ak_albedo.jpg"))
 	var material := StandardMaterial3D.new()
-	material.albedo_texture = ImageTexture.create_from_image(image)
+	material.albedo_texture = Assets.texture("res://game/art/pump_trial/ak_albedo.jpg")
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	material.roughness = 0.65
 	var model := MeshInstance3D.new()
@@ -1863,8 +1822,6 @@ func _create_fighter(officer: bool, is_player := false) -> Fighter:
 	fighter.officer = officer
 	fighter.hp = 100 if is_player else (140 if officer else _walker_health())
 	add_child(fighter)
-	if using_reference_stage:
-		ReferenceStage.add_contact_shadow(fighter, 1.0 if is_player or officer else 0.86)
 	fighter.body = Node3D.new()
 	fighter.body.scale = Vector3.ONE * FIGHTER_MODEL_SCALE
 	fighter.add_child(fighter.body)
@@ -1929,14 +1886,6 @@ func _create_fighter(officer: bool, is_player := false) -> Fighter:
 			fighter.mocap.foot_planted.connect(_foot_contact.bind(true))
 			fighter.body.hide()
 			return fighter
-	if using_reference_stage and not is_player:
-		var role := "officer" if officer else "walker"
-		fighter.visual_actor = ActorArt.attach(fighter, role, camera)
-		if is_instance_valid(fighter.visual_actor) and fighter.visual_actor.has_signal("foot_planted"):
-			fighter.visual_actor.connect("foot_planted", _foot_contact.bind(is_player))
-		fighter.body.visible = not is_instance_valid(fighter.visual_actor)
-		if officer and not fighter.body.visible:
-			officer_tag.position.y = 3.06
 	return fighter
 
 
@@ -2096,16 +2045,16 @@ func _create_hud() -> void:
 	root.add_child(hunt_arrow)
 	hunt_arrow.hide()
 
-	var top_left := _panel(root, Vector2(0, 0), Vector4(22, 18, 310, 89))
-	var left := _panel_content(top_left)
-	stage_hud = _label(left, 14, ACCENT)
-	var title := _label(left, 25, WHITE)
+	var top_left := HudWidgets.panel(root, Vector2(0, 0), Vector4(22, 18, 310, 89))
+	var left := HudWidgets.panel_content(top_left)
+	stage_hud = HudWidgets.label(left, 14, ACCENT)
+	var title := HudWidgets.label(left, 25, WHITE)
 	title.text = str(chapter.title) if mode == "story" else "Hayatta Kalma"
 
-	var top_right := _panel(root, Vector2(1, 0), Vector4(-232, 18, -22, 89))
-	var right := _panel_content(top_right)
-	counter_hud = _label(right, 14, ACCENT)
-	health_hud = _label(right, 15, WHITE)
+	var top_right := HudWidgets.panel(root, Vector2(1, 0), Vector4(-232, 18, -22, 89))
+	var right := HudWidgets.panel_content(top_right)
+	counter_hud = HudWidgets.label(right, 14, ACCENT)
+	health_hud = HudWidgets.label(right, 15, WHITE)
 	var bar_background := StyleBoxFlat.new()
 	bar_background.bg_color = Color("#334247")
 	var bar_fill := StyleBoxFlat.new()
@@ -2117,66 +2066,20 @@ func _create_hud() -> void:
 	health_bar.add_theme_stylebox_override("fill", bar_fill)
 	right.add_child(health_bar)
 
-	var bottom_left := _panel(root, Vector2(0, 1), Vector4(22, -90, 485, -16))
-	var bottom := _panel_content(bottom_left)
-	goal_hud = _label(bottom, 18, WHITE)
-	help_hud = _label(bottom, 13, Color("#b0c3c5"))
+	var bottom_left := HudWidgets.panel(root, Vector2(0, 1), Vector4(22, -90, 485, -16))
+	var bottom := HudWidgets.panel_content(bottom_left)
+	goal_hud = HudWidgets.label(bottom, 18, WHITE)
+	help_hud = HudWidgets.label(bottom, 13, Color("#b0c3c5"))
 
-	var bottom_right := _panel(root, Vector2(1, 1), Vector4(-232, -90, -22, -16))
-	var weapons := _panel_content(bottom_right)
-	var weapon_tag := _label(weapons, 13, ACCENT)
+	var bottom_right := HudWidgets.panel(root, Vector2(1, 1), Vector4(-232, -90, -22, -16))
+	var weapons := HudWidgets.panel_content(bottom_right)
+	var weapon_tag := HudWidgets.label(weapons, 13, ACCENT)
 	weapon_tag.text = "SİLAH"
-	ammo_hud = _label(weapons, 18, WHITE)
+	ammo_hud = HudWidgets.label(weapons, 18, WHITE)
 
-	crosshair = _label(root, 20, WHITE)
+	crosshair = HudWidgets.label(root, 20, WHITE)
 	crosshair.text = "+"
 	crosshair.modulate = Color(1, 1, 1, 0.85)
-
-
-func _panel(parent: Control, anchor: Vector2, offsets: Vector4) -> PanelContainer:
-	var panel := PanelContainer.new()
-	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	parent.add_child(panel)
-	panel.anchor_left = anchor.x
-	panel.anchor_right = anchor.x
-	panel.anchor_top = anchor.y
-	panel.anchor_bottom = anchor.y
-	panel.offset_left = offsets.x
-	panel.offset_top = offsets.y
-	panel.offset_right = offsets.z
-	panel.offset_bottom = offsets.w
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(INK, 0.95)
-	style.border_color = Color("#425255")
-	style.border_width_left = 1
-	style.border_width_top = 1
-	style.border_width_right = 1
-	style.border_width_bottom = 1
-	style.content_margin_left = 12
-	style.content_margin_right = 12
-	style.content_margin_top = 6
-	style.content_margin_bottom = 6
-	panel.add_theme_stylebox_override("panel", style)
-	return panel
-
-
-func _panel_content(panel: PanelContainer) -> VBoxContainer:
-	var content := VBoxContainer.new()
-	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	content.add_theme_constant_override("separation", 2)
-	panel.add_child(content)
-	return content
-
-
-func _label(parent: Control, font_size: int, color: Color) -> Label:
-	var label := Label.new()
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.add_theme_font_size_override("font_size", font_size)
-	label.add_theme_color_override("font_color", color)
-	label.add_theme_color_override("font_outline_color", Color("#101615"))
-	label.add_theme_constant_override("outline_size", 3)
-	parent.add_child(label)
-	return label
 
 
 func _update_hunt_arrow() -> void:
@@ -2249,11 +2152,11 @@ func _show_feedback(message: String) -> void:
 
 func _create_audio() -> void:
 	add_child(pump_voice)
-	pump_voice.stream = AudioStreamMP3.load_from_file("res://game/art/pump_trial/pump.mp3")
+	pump_voice.stream = Assets.sound("res://game/art/pump_trial/pump.mp3")
 	pump_voice.volume_db = -7
 	for rifle: bool in [false, true]:
 		var voice := AudioStreamPlayer.new()
-		voice.stream = AudioStreamWAV.load_from_buffer(FileAccess.get_file_as_bytes("res://game/art/pump_trial/ak_acik_alan.wav")) if rifle else AudioStreamMP3.load_from_file("res://game/art/pump_trial/shot.mp3")
+		voice.stream = Assets.sound("res://game/art/pump_trial/ak_acik_alan.wav") if rifle else Assets.sound("res://game/art/pump_trial/shot.mp3")
 		voice.volume_db = -9.5 if rifle else -7.0
 		voice.max_polyphony = 4
 		add_child(voice)

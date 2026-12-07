@@ -82,6 +82,9 @@ static func attach(actor: Node3D) -> Node3D:
 	hero.add_child(model)
 	actor.add_child(hero)
 	var outfit := preload("res://game/wardrobe.gd").dress(hero.skeleton, 3)
+	if outfit==null:
+		hero.free()
+		return null
 	hero.head_index = outfit.skin.get_bind_bone(5)
 	hero.head_bind = outfit.skin.get_bind_pose(5).basis
 	hero._build_animation(source)
@@ -107,8 +110,8 @@ func _build_animation(source: AnimationPlayer) -> void:
 	var locomotion := AnimationNodeStateMachine.new()
 	for name in LOCOMOTION:
 		var clip_node := AnimationNodeAnimation.new()
-		clip_node.animation = name
-		source.get_animation(name).loop_mode = Animation.LOOP_LINEAR
+		clip_node.animation = name if source.has_animation(name) else (&"walk" if name==&"W2_CrouchWalk_Aim_F_Loop" else &"idle")
+		source.get_animation(clip_node.animation).loop_mode = Animation.LOOP_LINEAR
 		locomotion.add_node(name, clip_node)
 	for from in LOCOMOTION:
 		for to in LOCOMOTION:
@@ -181,7 +184,7 @@ func move(step: Vector3, jogging: bool, delta: float, yaw_rate := 0.0) -> void:
 	var speed := distance / delta
 	var moving := distance > 0.0001
 	var next_clip: StringName = (&"jog" if jogging else &"walk") if moving else &"idle"
-	var crouching := Input.is_physical_key_pressed(KEY_CTRL)
+	var crouching := Input.is_action_pressed("crouch")
 	if crouching:
 		next_clip = &"W2_CrouchWalk_Aim_F_Loop" if moving else &"W2_Crouch_Aim_Idle_v2"
 	var pace := 1.0
@@ -317,6 +320,6 @@ func play_shot(automatic: bool) -> void:
 	kick = minf(kick + (0.13 if automatic else 0.24),0.28)
 	# Shorten recovery so a new shot still has a visible impact at automatic cadence.
 	var node := (animation.tree_root as AnimationNodeBlendTree).get_node(&"FireClip") as AnimationNodeAnimation
-	node.animation = &"W2_Crouch_Fire_Single" if Input.is_physical_key_pressed(KEY_CTRL) else &"fire"
+	node.animation = &"W2_Crouch_Fire_Single" if Input.is_action_pressed("crouch") and (animation.get_node(animation.anim_player) as AnimationPlayer).has_animation(&"W2_Crouch_Fire_Single") else &"fire"
 	animation.set("parameters/RecoilPace/scale", 5.5 if automatic else 2.0)
 	animation.set("parameters/Shot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)

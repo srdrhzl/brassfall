@@ -9,7 +9,7 @@ const PRESETS := {
 	"Ricochet_Sparks": 1.4,
 }
 const MAX_PER_PRESET := 16
-const FLOOR_HEIGHT := 0.026
+const FLOOR_HEIGHT := preload("res://game/ground_plane.gd").FLASH
 const FLOOR_FLASH_SOURCE := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
@@ -102,11 +102,12 @@ func _ready() -> void:
 
 
 func fire_muzzle(muzzle: Vector3, direction: Vector3, rifle: bool, tip: Node3D, reference_stage: bool) -> void:
-	if spas_flash.fire(tip, direction, rifle):
-		_add_muzzle_light(muzzle, direction, rifle, tip, reference_stage, true)
-		return
 	var up_hint := Vector3.RIGHT if absf(direction.y) > 0.98 else Vector3.UP
 	var barrel := Basis.looking_at(direction, up_hint)
+	if spas_flash.fire(tip, direction, rifle):
+		_add_barrel_smoke(muzzle, direction, rifle, barrel.x, tip)
+		_add_muzzle_light(muzzle, direction, rifle, tip, reference_stage, true)
+		return
 	# The authored flare extends along local +Y.
 	var orientation := Basis(barrel.x, -barrel.z, barrel.y)
 	var has_flare := burst("Muzzle_Flash_Rifle" if rifle else "Muzzle_Flash_Shotgun", muzzle, orientation, tip)

@@ -3,10 +3,11 @@ extends Node3D
 signal casing_contact(at: Vector3, rifle: bool, strength: float)
 
 const FLOOR_LAYER := 1 << 16
-const FLOOR_HEIGHT := 0.008
+const FLOOR_HEIGHT := preload("res://game/ground_plane.gd").CASING
 const RIFLE_LIMIT := 72
 const SHOTGUN_LIMIT := 24
-const LIFETIME := 38.0
+const TILE_SIZE := 2.0
+var archive := preload("res://game/static_remains.gd").new()
 const MAX_AWAKE_TIME := 3.4
 const SIDES := 12
 
@@ -32,6 +33,7 @@ var hull_physics: PhysicsMaterial
 
 
 func _ready() -> void:
+	add_child(archive)
 	random.randomize()
 	# The photographed stages have no scene collider. A separate layer gives all
 	# stages the same casing contact plane without putting casings in the combat simulation.
@@ -77,6 +79,19 @@ func eject(port: Transform3D, rifle: bool, carrier_velocity: Vector3) -> void:
 
 func _acquire(rifle: bool) -> Casing:
 	var pool := rifle_pool if rifle else shotgun_pool
+	var limit := RIFLE_LIMIT if rifle else SHOTGUN_LIMIT
+	if pool.size()>=limit:
+		var recycled: Casing = pool.pop_front()
+		pool.append(recycled)
+		var pose := recycled.body.global_transform
+		var cell := Vector2i(floori(pose.origin.x),floori(pose.origin.z))
+		if settled.has(cell):
+			settled[cell].erase(recycled)
+			if settled[cell].is_empty(): settled.erase(cell)
+		pose.origin.y = FLOOR_HEIGHT+0.017
+		archive.stamp("rifle" if rifle else "shell",rifle_mesh if rifle else shotgun_mesh,pose,64,TILE_SIZE)
+		if not active.has(recycled): active.append(recycled)
+		return recycled
 	var slot := Casing.new()
 	var body := RigidBody3D.new()
 	body.name = "Brass Casing" if rifle else "Shotgun Hull"
@@ -127,6 +142,9 @@ func _physics_process(delta: float) -> void:
 			settled[cell].append(slot)
 
 func step_on(at: Vector3, heading: Vector3) -> void:
+	if not archive.tiles.is_empty():
+		archive.scuff("rifle",at,heading,TILE_SIZE)
+		archive.scuff("shell",at,heading,TILE_SIZE)
 	var cell := Vector2i(floori(at.x), floori(at.z))
 	for x in range(-1, 2):
 		for z in range(-1, 2):

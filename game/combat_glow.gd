@@ -4,7 +4,7 @@ const MAX_FLIGHTS := 12
 const MAX_IMPACTS := 8
 const FLIGHT_LIGHTS := 2
 const IMPACT_LIGHTS := 2
-const FLOOR_HEIGHT := 0.027
+const FLOOR_HEIGHT := preload("res://game/ground_plane.gd").LIGHT
 
 const HEAD_SOURCE := """
 shader_type spatial;

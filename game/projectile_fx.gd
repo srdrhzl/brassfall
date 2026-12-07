@@ -1,12 +1,14 @@
 extends Node3D
 
+const Assets = preload("res://game/asset_io.gd")
+
 
 signal floor_splash(at: Vector3)
 
 const GROUND_SHADER := preload("res://game/blood_ground.gdshader")
 const MAX_DROPLETS := 180
 const MAX_STAINS := 128
-const FLOOR_Y := 0.022
+const FLOOR_Y := preload("res://game/ground_plane.gd").STAIN
 const GRAVITY := 16.8
 const SPLASH_COOLDOWN := 0.09
 const FALL_ACCELERATION := Vector3.DOWN * GRAVITY
@@ -69,6 +71,7 @@ var wet_cells := {}
 var water_clouds: Array[MeshInstance3D] = []
 var water_mesh: PlaneMesh
 var stain_material: Material
+var stain_tiles := {}
 var stain_batch: MultiMesh
 var pellet_material := ShaderMaterial.new()
 var floor_audio_delay := 0.0
@@ -90,9 +93,7 @@ func _ready() -> void:
 	ground.size = Vector2(2.0, 2.0)
 	var wet := ShaderMaterial.new()
 	wet.shader = GROUND_SHADER
-	var image := Image.new()
-	if image.load_png_from_buffer(FileAccess.get_file_as_bytes("res://game/art/pump_trial/splatter.png")) == OK:
-		wet.set_shader_parameter("splatter",ImageTexture.create_from_image(image))
+	wet.set_shader_parameter("splatter", Assets.texture("res://game/art/pump_trial/splatter.png"))
 	stain_material = wet
 	stain_batch = _create_batch(ground, wet, MAX_STAINS, true, "Blood Stains")
 
@@ -238,16 +239,21 @@ func _add_stain(at: Vector3, forward: Vector3, width: float, length: float, hard
 	if wet_cells.has(key):
 		return
 	wet_cells[key] = true
-	if stain_batch.visible_instance_count == MAX_STAINS:
-		stain_batch = _create_batch(stain_batch.mesh, stain_material, MAX_STAINS, true, "Blood Stains")
+	var cell := Vector2i(floori(at.x/4.0),floori(at.z/4.0))
+	if not stain_tiles.has(cell):
+		var batch := stain_batch if stain_tiles.is_empty() else _create_batch(stain_batch.mesh,stain_material,MAX_STAINS,true,"Blood Stains")
+		stain_tiles[cell]={"mesh":batch,"next":0}
+	var tile: Dictionary=stain_tiles[cell]
+	var batch: MultiMesh=tile.mesh
 	var spin := forward.rotated(Vector3.UP, random.randf_range(-0.26, 0.26))
 	var basis := Basis.looking_at(spin, Vector3.UP).scaled_local(Vector3(width, 1.0, length))
 	var pose := Transform3D(basis, at + Vector3.UP * random.randf_range(0.0, 0.003))
-	var index := stain_batch.visible_instance_count
-	stain_batch.set_instance_transform(index, global_transform.affine_inverse() * pose)
-	stain_batch.set_instance_color(index, Color(1.0, 1.0, 1.0, opacity))
-	stain_batch.set_instance_custom_data(index, Color(0.15, random.randf(), hardness, momentum))
-	stain_batch.visible_instance_count = index + 1
+	var index := int(tile.next)
+	tile.next=(index+1)%MAX_STAINS
+	batch.set_instance_transform(index, global_transform.affine_inverse() * pose)
+	batch.set_instance_color(index, Color(1.0, 1.0, 1.0, opacity))
+	batch.set_instance_custom_data(index, Color(0.15, random.randf(), hardness, momentum))
+	batch.visible_instance_count = mini(MAX_STAINS,batch.visible_instance_count+1)
 	for x in range(-ceili(width * 4.0), ceili(width * 4.0) + 1):
 		for z in range(-ceili(length * 4.0), ceili(length * 4.0) + 1):
 			var sample := pose * Vector3(x / maxf(8.0 * width, 0.01), 0, z / maxf(8.0 * length, 0.01))

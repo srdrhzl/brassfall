@@ -1,5 +1,7 @@
 extends Node
 
+const Assets = preload("res://game/asset_io.gd")
+
 const Story = preload("res://game/story.gd")
 const Survival = preload("res://game/survival.gd")
 const Run = preload("res://game/run.gd")
@@ -21,11 +23,14 @@ var start_wave := 1
 var wave_count := 0
 var game_paused := false
 
+func _exit_tree() -> void:
+	Input.set_custom_mouse_cursor(null)
+
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	var cursor_image := Image.new()
-	if cursor_image.load_png_from_buffer(FileAccess.get_file_as_bytes("res://game/art/pump_trial/aim_dot.png")) == OK:
-		Input.set_custom_mouse_cursor(ImageTexture.create_from_image(cursor_image), Input.CURSOR_ARROW, Vector2(8, 8))
+	var cursor := Assets.texture("res://game/art/pump_trial/aim_dot.png")
+	if cursor:
+		Input.set_custom_mouse_cursor(cursor, Input.CURSOR_ARROW, Vector2(8, 8))
 	interface.layer = 10
 	add_child(interface)
 	chapters = Story.chapters()
@@ -41,7 +46,7 @@ func _bind_inputs() -> void:
 	var bindings := {
 		"move_left": [KEY_A, KEY_LEFT], "move_right": [KEY_D, KEY_RIGHT],
 		"move_up": [KEY_W, KEY_UP], "move_down": [KEY_S, KEY_DOWN],
-		"sprint": [KEY_SHIFT],
+		"sprint": [KEY_SHIFT], "crouch": [KEY_CTRL],
 		"aim_low": [], "aim_head": [], "aim_left": [], "aim_right": [], "aim_up": [], "aim_down": [],
 		"fire": [KEY_SPACE], "reload": [KEY_R], "interact": [KEY_F],
 		"switch_weapon": [KEY_TAB], "pause_game": [KEY_ESCAPE]
@@ -68,7 +73,7 @@ func _bind_inputs() -> void:
 		axis.axis = axes[action][0]
 		axis.axis_value = axes[action][1]
 		InputMap.action_add_event(action, axis)
-	var buttons := {"interact":JOY_BUTTON_A, "reload":JOY_BUTTON_X, "switch_weapon":JOY_BUTTON_Y, "pause_game":JOY_BUTTON_START,
+	var buttons := {"crouch":JOY_BUTTON_B, "interact":JOY_BUTTON_A, "reload":JOY_BUTTON_X, "switch_weapon":JOY_BUTTON_Y, "pause_game":JOY_BUTTON_START,
 		"sprint":JOY_BUTTON_LEFT_SHOULDER, "aim_head":JOY_BUTTON_RIGHT_SHOULDER}
 	for action: String in buttons:
 		var button := InputEventJoypadButton.new()
@@ -101,7 +106,7 @@ func _page(id: String, kicker: String, title: String) -> void:
 	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if id == "home":
 		var painting := TextureRect.new()
-		painting.texture = preload("res://game/art/evacuation_road.jpg")
+		painting.texture = Assets.texture("res://game/art/evacuation_road.jpg")
 		painting.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		painting.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 		painting.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -158,6 +163,7 @@ func _button(title: String, callback: Callable, disabled := false) -> void:
 		button.grab_focus()
 
 func _home() -> void:
+	mode = "survival"
 	_page("home", "BRASSFALL", "Dalga seçimi")
 	var start := _wave_picker("Başlangıç dalgası", start_wave, 1)
 	var count := _wave_picker("Oynanacak dalga sayısı", wave_count, 0)
@@ -179,6 +185,9 @@ func _home() -> void:
 	count.value_changed.connect(update)
 	update.call(0)
 	_button("Başlat", _start)
+	_button("Hikâye bölümleri", _chapter_list)
+	_button("Skor tablosu", _scores)
+	_button("Jenerik", _credits)
 	_button("Çıkış", get_tree().quit)
 
 
@@ -251,6 +260,10 @@ func _pause() -> void:
 		_home())
 	_button("Koşuyu bitir" if mode == "survival" else "Bölümden çık", _leave)
 
+func _notification(what: int) -> void:
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and screen=="run" and is_instance_valid(run) and not game_paused and not run.get("ended"):
+		_pause()
+
 func _resume() -> void:
 	_clear_page()
 	screen = "run"
@@ -274,8 +287,17 @@ func _remove_run() -> void:
 
 func _finish(victory: bool, score: int, wave: int) -> void:
 	if not is_instance_valid(run): return
+	if mode=="survival":
+		Survival.record(score,wave)
+	elif victory:
+		unlocked = maxi(unlocked,mini(selected+1,chapters.size()-1))
+		completed = completed or selected==chapters.size()-1
+		var config := ConfigFile.new()
+		config.set_value("campaign","unlocked",unlocked)
+		config.set_value("campaign","completed",completed)
+		if config.save(PROGRESS)!=OK: push_warning("Bölüm ilerlemesi kaydedilemedi")
 	_remove_run()
-	_page("result", "SPAS-12  /  TEST SAHASI", "Alan temiz" if victory else "Test sona erdi")
+	_page("result", "BRASSFALL", "Alan temiz" if victory else "Koşu sona erdi")
 	_text("%d puan   ·   Dalga %d" % [score,wave], 26, GOLD)
 	_button("Yeniden oyna", _start)
 	_button("Dalga seçimi", _home)

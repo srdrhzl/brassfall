@@ -1,20 +1,33 @@
-# Brassfall v16
+# Brassfall v17
 
-Godot 4.7.2 ile geliştirilen 3D hayatta kalma oyunu. Güncel giriş sahnesi `game/main.tscn`. Önceki tarayıcı prototipi [prototype/index.html](prototype/index.html) dosyasında.
+Godot 4.7.2 için 3D hayatta kalma ve hikâye oyunu. Giriş sahnesi `game/main.tscn`.
 
-## Kaynaktan çalıştırma
+## Geliştirici kurulumu
 
-Godot projesini depo kökündeki `project.godot` ile açın. Tam oyun için, yerel v16 projesinin `game/art/` varlıklarını aynı dizine ve kullanılan Godot eklentilerini proje köküne yerleştirin. `tools/assets.sha256` aktif yerel proje varlıklarının yollarını ve SHA-256 özetlerini içerir. Ticari paketler ve ses kayıtları ayrıca temin edilir.
-
-## Windows paketleme ve test
-
-Mevcut paketleme iş akışı, özgün Windows temel oyun EXE'sindeki gömülü Godot kaynak paketini kullanır. Temel EXE hazır kaynakları ve içe aktarma önbelleğini sağlar. PowerShell'de:
+Varlıkları kullanma hakkınız olan v16 Windows sürümü, Python 3.9+ ve FFmpeg ile proje kökünde çalıştırın. Araç, özel varlıkların SHA-256 özetlerini denetler ve v16 paketindeki içe aktarılmış zemin, karakter ve bölüm görsellerinden düzenlenebilir resimler oluşturur. JPEG görseller yeniden kodlanır. Ticari varlıklar kaynak deposunda dağıtılmıyor.
 
 ```powershell
-$env:BRASSFALL_BASE_EXE = 'C:\Brassfall\base\Brassfall.exe'
-python tools/package_v16.py
-python tools/package_v16.py test
-.\V16Verify.exe --audio-driver Dummy
+python tools/restore_assets.py C:\Games\Brassfall_v16.exe
+godot --headless --path . --import
+godot --path .
 ```
 
-Paketleyici önce yerel varlıkları doğrular. Oyun ve test EXE'leri çalışma dizinine yazılır. Oynanış kontrolleri `tests/v16_verify.gd` içinde, 96 düşmanlı kare süresi senaryosu `tests/render_crowd.gd` içindedir.
+Godot 4.7.2 Windows dışa aktarma şablonlarını kurduktan sonra aşağıdaki standart komutla kaynaklardan tek dosyalı Windows sürümü üretilebilir.
+
+```powershell
+mkdir build -Force
+godot --headless --path . --export-release "Windows Desktop" build/Brassfall.exe
+```
+
+## Doğrulama
+
+Varlıklardan bağımsız kurallar için `godot --headless --path . --script tests/rules.gd` çalıştırın. Tam entegrasyon testi yerel varlıkları, grafik aygıtını ve yazılabilir bir test çıktı dizinini gerektirir. Testi ayrı kullanıcı verileriyle çalıştırın.
+
+```powershell
+$env:APPDATA = (New-Item -ItemType Directory -Force "$env:TEMP/BrassfallTestData").FullName
+$env:BRASSFALL_TEST_OUTPUT = (Resolve-Path .).Path
+godot --path . res://tests/verify.tscn --audio-driver Dummy
+godot --path . res://tests/crowd.tscn --audio-driver Dummy
+```
+
+Survival'da dalga başına zombi sayısı korunur. 72 düşman hayattaysa bekleyenler yer açıldığında sahneye girer. Çok dolu zemin hücrelerinde eski izler sırayla yenilenir. Pompalı ilk 15 karede tam hasar verir. Oyunda SPAS-12 ve AK-47 kullanılabilir. Tarihsel LAN ve tarayıcı prototipleri Windows sürümünün dışındadır.

@@ -1,5 +1,7 @@
 extends Node
 
+const Assets = preload("res://game/asset_io.gd")
+
 const CLIPS := ["intro", "pulse", "drive", "surge"]
 const BEAT := 0.462
 const BLEND := 0.20
@@ -16,8 +18,7 @@ var next_cue := -1.0
 
 func _ready() -> void:
 	for clip in CLIPS:
-		var track := AudioStreamMP3.new()
-		track.data = FileAccess.get_file_as_bytes("res://game/art/music/" + clip + ".mp3")
+		var track := Assets.sound("res://game/art/music/" + clip + ".mp3") as AudioStreamMP3
 		streams.append(track)
 	for i in 2:
 		var voice := AudioStreamPlayer.new()

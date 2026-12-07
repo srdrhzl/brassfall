@@ -6,8 +6,8 @@ signal piece_landed(point: Vector3, velocity: Vector3, force: float, surface: St
 
 enum Part { LEFT_ARM = 3, RIGHT_ARM = 5, LEFT_LEG = 7, RIGHT_LEG = 9 }
 
-const WALKER_ART := preload("res://game/art/death/walker.png")
-const OFFICER_ART := preload("res://game/art/death/officer.png")
+const WALKER_ART := preload("res://game/art/death/walker.tres")
+const OFFICER_ART := preload("res://game/art/death/officer.tres")
 const CELL := Vector2(192, 204)
 const ANCHOR_SPAN := 120.0
 # Atlas anchors lie at y=36 and y=156. Frontal segments precede rear segments.
@@ -369,9 +369,7 @@ func _process(delta: float) -> void:
 	if is_instance_valid(burst_debris):
 		_advance_head_burst(delta)
 	if _elapsed >= _lifetime:
-		if not reported_contact and not _limb_only and is_instance_valid(_shadow):
-			body_settled.emit(_shadow.global_position, _fall_axis)
-		process_mode = Node.PROCESS_MODE_DISABLED
+		retire()
 		return
 	var opacity := 1.0
 	if _limb_only:
@@ -410,6 +408,18 @@ func _process(delta: float) -> void:
 			_place_part(part, start, finish, WIDTHS[index] * _scale, opacity, _layer(index))
 	_update_shadow(stage, progress, opacity)
 
+
+func retire() -> void:
+	if is_queued_for_deletion(): return
+	if not _limb_only and not reported_contact and is_instance_valid(_shadow):
+		reported_contact=true
+		body_settled.emit(_shadow.global_position,_fall_axis)
+	if is_instance_valid(_native_motion) and get_parent().has_method("archive_body"):
+		var animator: AnimationPlayer=_native_motion.get("animation")
+		if animator.is_playing():
+			animator.seek(animator.current_animation_length,true)
+		get_parent().call("archive_body",_native_motion)
+	queue_free()
 
 func _joint(index: int, stage: int, progress: float) -> Vector3:
 	var local: Vector3 = _poses[stage][index].lerp(_poses[stage + 1][index], progress)

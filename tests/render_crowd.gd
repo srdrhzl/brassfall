@@ -8,9 +8,9 @@ func bench():
 	var r=main.run
 	r.set_physics_process(false)
 	r.random.seed=9151
-	r.wave=15
+	r.wave=30
 	r._prepare_wave()
-	for k in 96:
+	for k in r.LIVE_LIMIT:
 		r._spawn_enemy()
 		var e=r.enemies.back()
 		e.position=r.player.position+Vector3(sin(k*2.4),0,cos(k*2.4))*(6.0+k%20)
@@ -23,12 +23,10 @@ func bench():
 		var now=Time.get_ticks_usec()
 		var frame_us=now-last
 		last=now
-		var start=Time.get_ticks_usec()
+		r.casings.eject(Transform3D(Basis.IDENTITY,r.player.position+Vector3.UP),true,Vector3.ZERO)
 		r._move_enemies(1.0/60)
 		r._cursor_aim_point(Vector2(660,240),1.4,true)
 		if tick>=60:samples.append(frame_us)
 	samples.sort()
-	var f=FileAccess.open(OS.get_executable_path().get_base_dir()+"/"+OS.get_cmdline_user_args()[0]+".txt",FileAccess.WRITE)
-	f.store_line(str(samples[60])+" "+str(samples[113]))
-	f.close()
+	print("Wave %d, %d live, median %.1f ms, p95 %.1f ms" % [r.wave,r.enemies.size(),samples[60]/1000.0,samples[113]/1000.0])
 	get_tree().quit()

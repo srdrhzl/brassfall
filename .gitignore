@@ -1,0 +1,8 @@
+.godot/
+game/art/
+docs/gece-vardiyasi.jpg*
+build/
+*.exe
+*.pck
+*.log
+__pycache__/

@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Assets = preload("res://game/asset_io.gd")
+
 const BindPose := preload("res://game/reference_skin.gd")
 const FILES := ["woman", "lean", "heavy", "survivor"]
 const LABELS := ["Infected woman","Lean infected","Heavy infected","Orange survivor"]
@@ -9,6 +11,9 @@ static var skins := {}
 static func dress(sk: Skeleton3D, style: int) -> MeshInstance3D:
 	if not meshes.has(style):
 		meshes[style] = _load_character(FILES[style])
+		if meshes[style]==null:
+			meshes.erase(style)
+			return null
 		skins[style] = BindPose.skin(sk,style)
 	var layer := MeshInstance3D.new()
 	layer.name = LABELS[style]
@@ -28,11 +33,8 @@ static func dress(sk: Skeleton3D, style: int) -> MeshInstance3D:
 	layer.skeleton = NodePath("..")
 	return layer
 
-static func _texture(path: String) -> ImageTexture:
-	var img := Image.new()
-	if img.load_jpg_from_buffer(FileAccess.get_file_as_bytes(path)) != OK: return null
-	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
+static func _texture(path: String) -> Texture2D:
+	return Assets.texture(path)
 
 static func _vectors(file: FileAccess, count: int, dimensions: int) -> Variant:
 	var header := var_to_bytes(PackedVector3Array()) if dimensions == 3 else var_to_bytes(PackedVector2Array())
@@ -43,8 +45,10 @@ static func _vectors(file: FileAccess, count: int, dimensions: int) -> Variant:
 static func _load_character(tag: String) -> ArrayMesh:
 	var path := "res://game/art/cast/"+tag
 	var file := FileAccess.open(path+".bin",FileAccess.READ)
+	if file==null or file.get_length()<8: return null
 	var count := file.get_32()
 	var indices := file.get_32()
+	if count<=0 or file.get_length()<8+count*64+indices*4+12: return null
 	var data := []
 	data.resize(Mesh.ARRAY_MAX)
 	data[Mesh.ARRAY_VERTEX] = _vectors(file,count,3)

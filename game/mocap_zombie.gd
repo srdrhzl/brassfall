@@ -1,5 +1,7 @@
 extends Node3D
 
+const Assets = preload("res://game/asset_io.gd")
+
 signal foot_planted(at: Vector3)
 
 const WALKER_PATH := "res://game/art/Zombie.scn"
@@ -82,6 +84,9 @@ static func attach(actor: Node3D, officer: bool, style: int = 1) -> Node3D:
 	actor.add_child(rig)
 	rig.body_type = style
 	rig.outfit = Wardrobe.dress(rig.skeleton, style)
+	if rig.outfit==null:
+		rig.free()
+		return null
 	rig._initialize_clips()
 	for bone in ["Spine1","LeftArm","RightArm","LeftUpLeg","RightUpLeg"]:
 		rig.gait_bones.append(rig.skeleton.find_bone(bone))
@@ -244,6 +249,7 @@ func enter_crawl() -> void:
 func begin_attack(crawling: bool) -> float:
 	var attacks := [&"melee", &"melee_alt", &"melee_fast"]
 	clip = attacks[strike_index % attacks.size()]
+	if not animation.has_animation(clip): clip = &"melee"
 	strike_index += 1
 	if crawling:
 		clip = &"crawl_melee" if has_crawl_strike else &"crawl"
@@ -432,12 +438,14 @@ const WOUND_BINDS := {
 	3: [7,8], 4: [10,11], 5: [6], 6: [9], 7: [12], 8: [15]
 }
 static var surface_samples := {}
+var entry_patches: Array[MeshInstance3D] = []
 static var wound_quad: QuadMesh
 
 func mark_entry(point: Vector3, direction: Vector3, region: int) -> void:
 	if not surface_samples.has(body_type):
 		var groups := {}
 		var file := FileAccess.open("res://game/art/cast/"+Wardrobe.FILES[body_type]+".surface",FileAccess.READ)
+		if file==null or file.get_length()%28!=0: return
 		while file.get_position() < file.get_length():
 			var bind := file.get_32()
 			var pos := Vector3(file.get_float(),file.get_float(),file.get_float())
@@ -477,15 +485,18 @@ func mark_entry(point: Vector3, direction: Vector3, region: int) -> void:
 	if wound_quad == null:
 		wound_quad = QuadMesh.new()
 		var mat := StandardMaterial3D.new()
-		var texture := Image.new()
-		texture.load_png_from_buffer(FileAccess.get_file_as_bytes("res://game/art/cast/entry.png"))
-		texture.generate_mipmaps()
-		mat.albedo_texture = ImageTexture.create_from_image(texture)
+		mat.albedo_texture = Assets.texture("res://game/art/cast/entry.png")
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		mat.roughness = 0.78
 		wound_quad.material = mat
-	var patch := MeshInstance3D.new()
+	var patch: MeshInstance3D
+	if entry_patches.size()>=12:
+		patch = entry_patches.pop_front()
+		patch.get_parent().remove_child(patch)
+	else:
+		patch = MeshInstance3D.new()
+	entry_patches.append(patch)
 	patch.name = "Entry"
 	patch.mesh = wound_quad
 	patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

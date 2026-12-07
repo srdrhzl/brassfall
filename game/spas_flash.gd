@@ -1,5 +1,7 @@
 extends Node3D
 
+const Assets = preload("res://game/asset_io.gd")
+
 const FRAME_SIZE := Vector2(384, 192)
 const CENTER_FROM_TIP := Vector2(156, 4)
 const METERS_PER_PIXEL := 0.009
@@ -16,10 +18,7 @@ class Shot:
 	var age := 0.0
 
 func _ready() -> void:
-	var img := Image.new()
-	var bytes := FileAccess.get_file_as_bytes("res://game/art/pump_trial/side024_atlas.png")
-	if img.load_png_from_buffer(bytes) == OK:
-		atlas = ImageTexture.create_from_image(img)
+	atlas = Assets.texture("res://game/art/pump_trial/side024_atlas.png")
 
 func fire(tip: Node3D, direction: Vector3, rifle := false) -> bool:
 	if atlas == null:
