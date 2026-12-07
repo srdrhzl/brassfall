@@ -1,0 +1,322 @@
+extends Node3D
+
+signal foot_planted(at: Vector3)
+
+const MODEL_PATH := "res://game/art/Rifle.scn"
+const MODEL_SCALE := 1.33
+# Backward ankle speed during the stable support phases of the in-place clips.
+const WALK_CLIP_SPEED := 1.16
+const JOG_CLIP_SPEED := 2.85
+const MIN_AUDIBLE_STEP_SPEED := 0.32
+const TURN_L := &"W2_Stand_Aim_Turn_In_Place_L_Loop"
+const TURN_R := &"W2_Stand_Aim_Turn_In_Place_R_Loop"
+const LOCOMOTION := [TURN_L, TURN_R,&"idle", &"walk", &"jog", &"W2_Crouch_Aim_Idle_v2", &"W2_CrouchWalk_Aim_F_Loop"]
+
+var weapon_mount: Node3D
+var weapon_attachment: BoneAttachment3D
+var rifle: Node3D
+var rifle_muzzle: Node3D
+var skeleton: Skeleton3D
+var animation: AnimationTree
+var playback: AnimationNodeStateMachinePlayback
+var clip: StringName = &"idle"
+var spine := -1
+var spine_rotation := Quaternion.IDENTITY
+var spine_twisted := false
+var upper_spine := -1
+var upper_spine_rotation := Quaternion.IDENTITY
+var upper_spine_aimed := false
+var weapon_mount_rest: Basis
+var head_index := -1
+var head_bind := Basis.IDENTITY
+var head_original := Quaternion.IDENTITY
+var head_adjusted := false
+var feet := PackedInt32Array()
+var foot_down := PackedByteArray([0, 0])
+var backpedaling := false
+var turn_step := false
+var reload_left := 0.0
+var reload_duration := 1.0
+var kick := 0.0
+var left_arm := -1
+var left_elbow := -1
+var arm_rest := Quaternion.IDENTITY
+var elbow_rest := Quaternion.IDENTITY
+var reload_applied := false
+var held_mag: MeshInstance3D
+
+
+static func attach(actor: Node3D) -> Node3D:
+	if not ResourceLoader.exists(MODEL_PATH, "PackedScene"):
+		return null
+	var packed := load(MODEL_PATH) as PackedScene
+	if packed == null:
+		return null
+	var model := packed.instantiate() as Node3D
+	if model == null:
+		return null
+	var players := model.find_children("*", "AnimationPlayer", true, false)
+	var rigs := model.find_children("*", "Skeleton3D", true, false)
+	var mount := model.find_child("WeaponMount", true, false) as Node3D
+	var rifle_node := model.find_child("Rifle", true, false) as Node3D
+	var muzzle := model.find_child("Muzzle", true, false) as Node3D
+	if players.is_empty() or rigs.is_empty() or mount == null or rifle_node == null or muzzle == null:
+		model.free()
+		return null
+	var source := players[0] as AnimationPlayer
+	for name in [&"idle", &"walk", &"jog", &"fire"]:
+		if not source.has_animation(name):
+			model.free()
+			return null
+
+	model.rotation.y = PI
+	var hero := new()
+	hero.name = "Mocap Hero"
+	hero.scale = Vector3.ONE * MODEL_SCALE
+	hero.weapon_mount = mount
+	hero.weapon_attachment = mount.get_parent() as BoneAttachment3D
+	hero.weapon_mount_rest = mount.basis
+	hero.rifle = rifle_node
+	hero.rifle_muzzle = muzzle
+	hero.skeleton = rigs[0] as Skeleton3D
+	hero.add_child(model)
+	actor.add_child(hero)
+	var outfit := preload("res://game/wardrobe.gd").dress(hero.skeleton, 3)
+	hero.head_index = outfit.skin.get_bind_bone(5)
+	hero.head_bind = outfit.skin.get_bind_pose(5).basis
+	hero._build_animation(source)
+	hero.left_arm = hero.skeleton.find_bone("LeftArm")
+	hero.left_elbow = hero.skeleton.find_bone("LeftForeArm")
+	var hand := BoneAttachment3D.new()
+	hero.skeleton.add_child(hand)
+	hand.bone_name = "LeftHand"
+	hero.held_mag = MeshInstance3D.new()
+	var mag := BoxMesh.new()
+	mag.size = Vector3(0.043,0.14,0.067)
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color = Color("#333a3a")
+	steel.metallic = 0.65
+	mag.material = steel
+	hero.held_mag.mesh = mag
+	hand.add_child(hero.held_mag)
+	hero.held_mag.hide()
+	return hero
+
+
+func _build_animation(source: AnimationPlayer) -> void:
+	var locomotion := AnimationNodeStateMachine.new()
+	for name in LOCOMOTION:
+		var clip_node := AnimationNodeAnimation.new()
+		clip_node.animation = name
+		source.get_animation(name).loop_mode = Animation.LOOP_LINEAR
+		locomotion.add_node(name, clip_node)
+	for from in LOCOMOTION:
+		for to in LOCOMOTION:
+			if from == to:
+				continue
+			var transition := AnimationNodeStateMachineTransition.new()
+			transition.xfade_time = 0.12
+			locomotion.add_transition(from, to, transition)
+
+	var graph := AnimationNodeBlendTree.new()
+	graph.add_node(&"Locomotion", locomotion)
+	graph.add_node(&"Pace", AnimationNodeTimeScale.new())
+	graph.connect_node(&"Pace", 0, &"Locomotion")
+
+	var fire := AnimationNodeAnimation.new()
+	fire.animation = &"fire"
+	source.get_animation(&"fire").loop_mode = Animation.LOOP_NONE
+	graph.add_node(&"FireClip", fire)
+	graph.add_node(&"RecoilPace", AnimationNodeTimeScale.new())
+	graph.connect_node(&"RecoilPace", 0, &"FireClip")
+	var shot := AnimationNodeOneShot.new()
+	shot.fadein_time = 0.03
+	shot.fadeout_time = 0.10
+	spine = skeleton.find_bone("Spine")
+	upper_spine = skeleton.find_bone("Spine2")
+	if spine >= 0:
+		shot.filter_enabled = true
+		var fire_clip := source.get_animation(&"fire")
+		for index in fire_clip.get_track_count():
+			var path := fire_clip.track_get_path(index)
+			if path.get_subname_count() > 0 and _is_torso_track(str(path.get_subname(0))):
+				shot.set_filter_path(path, true)
+	graph.add_node(&"Shot", shot)
+	graph.connect_node(&"Shot", 0, &"Pace")
+	graph.connect_node(&"Shot", 1, &"RecoilPace")
+	graph.connect_node(&"output", 0, &"Shot")
+
+	animation = AnimationTree.new()
+	animation.name = "Hero Motion"
+	add_child(animation)
+	animation.anim_player = animation.get_path_to(source)
+	animation.tree_root = graph
+	animation.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	animation.active = true
+	playback = animation.get("parameters/Locomotion/playback") as AnimationNodeStateMachinePlayback
+	playback.start(clip)
+	feet = PackedInt32Array([skeleton.find_bone("LeftFoot"), skeleton.find_bone("RightFoot")])
+	animation.advance(0.0)
+	_level_head()
+	_sync_weapon_mount()
+	_step_contacts(0.0)
+
+
+func _is_torso_track(bone_name: String) -> bool:
+	var bone := skeleton.find_bone(bone_name)
+	while bone >= 0:
+		if bone == spine:
+			return true
+		bone = skeleton.get_bone_parent(bone)
+	return false
+
+
+func move(step: Vector3, jogging: bool, delta: float, yaw_rate := 0.0) -> void:
+	if reload_applied:
+		skeleton.set_bone_pose_rotation(left_arm,arm_rest)
+		skeleton.set_bone_pose_rotation(left_elbow,elbow_rest)
+		reload_applied = false
+	kick *= exp(-delta*10.5)
+	var distance := step.length()
+	var speed := distance / delta
+	var moving := distance > 0.0001
+	var next_clip: StringName = (&"jog" if jogging else &"walk") if moving else &"idle"
+	var crouching := Input.is_physical_key_pressed(KEY_CTRL)
+	if crouching:
+		next_clip = &"W2_CrouchWalk_Aim_F_Loop" if moving else &"W2_Crouch_Aim_Idle_v2"
+	var pace := 1.0
+	turn_step = not moving and absf(yaw_rate)>0.05
+	if turn_step:
+		next_clip = TURN_L if yaw_rate>0 else TURN_R
+		pace = clampf(absf(yaw_rate)/1.8,0.7,1.9)
+	var gait_yaw := 0.0
+	if moving:
+		var heading := step / distance
+		var parent_heading := -get_parent_node_3d().global_basis.z.normalized()
+		backpedaling = heading.dot(parent_heading) < (-0.04 if backpedaling else -0.12)
+		var gait_heading := -heading if backpedaling else heading
+		var local_heading := get_parent_node_3d().global_basis.inverse() * gait_heading
+		gait_yaw = clampf(atan2(-local_heading.x,-local_heading.z),-0.59,0.59)
+		var authored_speed := 0.75 if crouching else (JOG_CLIP_SPEED if jogging else WALK_CLIP_SPEED)
+		pace = speed / (authored_speed * MODEL_SCALE)
+		if backpedaling:
+			pace = -pace
+	rotation.y = rotate_toward(rotation.y,gait_yaw,delta*4.8)
+	if next_clip != clip:
+		playback.travel(next_clip)
+		clip = next_clip
+	animation.set("parameters/Pace/scale", pace)
+	if upper_spine_aimed:
+		skeleton.set_bone_pose_rotation(upper_spine, upper_spine_rotation)
+		upper_spine_aimed = false
+	elif upper_spine < 0:
+		weapon_mount.basis = weapon_mount_rest
+	if spine_twisted:
+		skeleton.set_bone_pose_rotation(spine, spine_rotation)
+		spine_twisted = false
+	_restore_head()
+	animation.advance(delta)
+	if spine >= 0 and not is_zero_approx(rotation.y):
+		_twist_torso()
+	_level_head()
+	_sync_weapon_mount()
+	_step_contacts(speed)
+
+
+func aim_pivot() -> Vector3:
+	if upper_spine >= 0:
+		return skeleton.to_global(skeleton.get_bone_global_pose(upper_spine).origin)
+	return weapon_mount.global_position
+
+
+func rotate_upper_body(swing: Basis) -> void:
+	if upper_spine < 0:
+		weapon_mount.global_basis = swing * weapon_mount.global_basis
+		return
+	# Retarget the shoulders with the gun so both hands stay in their authored grips.
+	if not upper_spine_aimed:
+		upper_spine_rotation = skeleton.get_bone_pose_rotation(upper_spine)
+		upper_spine_aimed = true
+	var skeleton_axes := skeleton.global_basis.orthonormalized()
+	var shoulder_axis := -get_parent_node_3d().global_basis.x.normalized()
+	var cycle := clampf(1.0-reload_left/maxf(reload_duration,0.01),0.0,1.0)
+	var reach := pow(sin(PI*cycle),2.0) if reload_left>0.0 else 0.0
+	var tilt := Basis(shoulder_axis,0.30*reach-kick)
+	var delta_rotation := (skeleton_axes.transposed() * tilt * swing * skeleton_axes).get_rotation_quaternion()
+	_rotate_bone(upper_spine, delta_rotation)
+	if is_instance_valid(held_mag):
+		held_mag.visible = rifle.visible and reach>0.18
+	if reach>0.0 and not reload_applied and left_arm>=0 and left_elbow>=0:
+		arm_rest = skeleton.get_bone_pose_rotation(left_arm)
+		elbow_rest = skeleton.get_bone_pose_rotation(left_elbow)
+		var across := (skeleton_axes.inverse()*shoulder_axis).normalized()
+		_rotate_bone(left_arm,Quaternion(across,reach*0.68))
+		_rotate_bone(left_elbow,Quaternion(across,-reach*0.40))
+		reload_applied = true
+	_level_head()
+	_sync_weapon_mount()
+
+
+func _restore_head() -> void:
+	if head_adjusted:
+		skeleton.set_bone_pose_rotation(head_index, head_original)
+		head_adjusted = false
+
+
+func _level_head() -> void:
+	if head_index < 0:
+		return
+	_restore_head()
+	head_original = skeleton.get_bone_pose_rotation(head_index)
+	var up := (skeleton.get_bone_global_pose(head_index).basis * head_bind).y.normalized()
+	var vertical := (skeleton.global_basis.inverse() * Vector3.UP).normalized()
+	_rotate_bone(head_index, Quaternion.IDENTITY.slerp(Quaternion(up, vertical), 0.78))
+	head_adjusted = true
+
+
+func _twist_torso() -> void:
+	spine_rotation = skeleton.get_bone_pose_rotation(spine)
+	var local_up := (skeleton.global_basis.inverse() * Vector3.UP).normalized()
+	_rotate_bone(spine, Quaternion(local_up, -rotation.y))
+	spine_twisted = true
+
+
+func _rotate_bone(index: int, delta_rotation: Quaternion) -> void:
+	var parent := skeleton.get_bone_parent(index)
+	var parent_rotation := Quaternion.IDENTITY
+	if parent >= 0:
+		parent_rotation = skeleton.get_bone_global_pose(parent).basis.orthonormalized().get_rotation_quaternion()
+	var local_delta := parent_rotation.inverse() * delta_rotation * parent_rotation
+	var rotation_now := skeleton.get_bone_pose_rotation(index)
+	skeleton.set_bone_pose_rotation(index, (local_delta * rotation_now).normalized())
+
+
+func _sync_weapon_mount() -> void:
+	if weapon_attachment != null and weapon_attachment.get_bone_idx() >= 0:
+		# The rendering update is deferred, but shots are resolved in this physics tick.
+		weapon_attachment.transform = skeleton.get_bone_global_pose(weapon_attachment.get_bone_idx())
+
+
+func _step_contacts(speed: float) -> void:
+	for i in feet.size():
+		if feet[i] < 0:
+			continue
+		var at := skeleton.to_global(skeleton.get_bone_global_pose(feet[i]).origin)
+		var lift := at.y - global_position.y
+		var contact := lift < (0.25 if foot_down[i] == 1 else 0.213)
+		if speed >= MIN_AUDIBLE_STEP_SPEED and contact and foot_down[i] == 0:
+			foot_planted.emit(at)
+		foot_down[i] = 1 if contact else 0
+
+
+func equip_rifle(enabled: bool) -> void:
+	rifle.visible = enabled
+
+
+func play_shot(automatic: bool) -> void:
+	kick = minf(kick + (0.13 if automatic else 0.24),0.28)
+	# Shorten recovery so a new shot still has a visible impact at automatic cadence.
+	var node := (animation.tree_root as AnimationNodeBlendTree).get_node(&"FireClip") as AnimationNodeAnimation
+	node.animation = &"W2_Crouch_Fire_Single" if Input.is_physical_key_pressed(KEY_CTRL) else &"fire"
+	animation.set("parameters/RecoilPace/scale", 5.5 if automatic else 2.0)
+	animation.set("parameters/Shot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)

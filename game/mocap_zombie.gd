@@ -1,0 +1,494 @@
+extends Node3D
+
+signal foot_planted(at: Vector3)
+
+const WALKER_PATH := "res://game/art/Zombie.scn"
+const OFFICER_PATH := "res://game/art/Zombie.scn"
+const MODEL_SCALE := 1.24
+# Median backward movement of the supporting ankle or hand in each in-place clip.
+const MOVEMENT_SPEEDS := {&"walk": 0.187, &"chase": 0.448, &"chase_fast": 0.93, &"crawl": 0.167}
+const HIT_REACTION_DURATION := 0.32
+# The strike ends on frame 72 of the 30 fps crawl loop.
+const CRAWL_STRIKE_END_IN_LOOP := 71.0 / 30.0
+# Measured ankle heights above the ground in the walk and chase clips.
+const FOOT_PLANT_HEIGHT := 0.205
+const FOOT_LIFT_HEIGHT := 0.238
+
+const Wardrobe := preload("res://game/wardrobe.gd")
+var outfit: MeshInstance3D
+var body_type := 0
+var gait_style := 0
+var gait_time := 0.0
+var gait_bones := PackedInt32Array()
+var gait_rest: Array[Quaternion] = []
+var leaping_form := false
+static var spine_plate: SphereMesh
+static var talon: CylinderMesh
+var missing_parts := {}
+var collapsed_bones := PackedInt32Array()
+var model: Node3D
+var animation: AnimationPlayer
+var skeleton: Skeleton3D
+var hands := PackedInt32Array()
+var _feet := PackedInt32Array()
+var _foot_lifted := PackedByteArray([0, 0])
+var head_parts: Node3D
+var _head_center: Node3D
+var _neck_stump: Node3D
+var _hips_index := -1
+var _neck_index := -1
+var _spine_index := -1
+var _reaction_axis := Vector3.ZERO
+var _reaction_time := 0.0
+var _reaction_strength := 0.0
+var _unmodified_spine := Quaternion.IDENTITY
+var _reaction_applied := false
+var strike_index := 0
+var clip: StringName = &"idle"
+var dead := false
+var collapse_left := 0.0
+var has_crawl_strike := false
+
+
+static func attach(actor: Node3D, officer: bool, style: int = 1) -> Node3D:
+	var path := OFFICER_PATH if officer else WALKER_PATH
+	if not ResourceLoader.exists(path, "PackedScene"):
+		return null
+	var scene := load(path) as PackedScene
+	if scene == null:
+		return null
+	var instance := scene.instantiate() as Node3D
+	if instance == null:
+		return null
+	var players := instance.find_children("*", "AnimationPlayer", true, false)
+	var rigs := instance.find_children("*", "Skeleton3D", true, false)
+	if players.is_empty() or rigs.is_empty():
+		instance.free()
+		return null
+	var source := players[0] as AnimationPlayer
+	for name in [&"idle", &"walk", &"chase", &"melee", &"crawl", &"walk_to_crawl", &"death_back"]:
+		if not source.has_animation(name):
+			instance.free()
+			return null
+
+	instance.rotation.y = PI
+	var rig := new()
+	rig.name = "Mocap Infected"
+	rig.model = instance
+	rig.animation = source
+	rig.skeleton = rigs[0] as Skeleton3D
+	rig.scale = Vector3.ONE * MODEL_SCALE
+	rig.add_child(instance)
+	actor.add_child(rig)
+	rig.body_type = style
+	rig.outfit = Wardrobe.dress(rig.skeleton, style)
+	rig._initialize_clips()
+	for bone in ["Spine1","LeftArm","RightArm","LeftUpLeg","RightUpLeg"]:
+		rig.gait_bones.append(rig.skeleton.find_bone(bone))
+	return rig
+
+
+func _initialize_clips() -> void:
+	for name in [&"idle", &"walk", &"chase", &"crawl"]:
+		if animation.has_animation(name):
+			animation.get_animation(name).loop_mode = Animation.LOOP_LINEAR
+	for name in [&"melee", &"crawl_melee", &"walk_to_crawl", &"death_back", &"death_hit_back", &"crawl_death"]:
+		if animation.has_animation(name):
+			animation.get_animation(name).loop_mode = Animation.LOOP_NONE
+	var left := _find_bone([&"LeftHandMiddle3", &"LeftHandMiddle2", &"LeftHand"])
+	var right := _find_bone([&"RightHandMiddle3", &"RightHandMiddle2", &"RightHand"])
+	hands = PackedInt32Array([left, right])
+	_feet = PackedInt32Array([skeleton.find_bone("LeftFoot"), skeleton.find_bone("RightFoot")])
+	head_parts = model.find_child("HeadParts", true, false) as Node3D
+	_head_center = model.find_child("HeadCenter", true, false) as Node3D
+	_neck_stump = model.find_child("NeckStump", true, false) as Node3D
+	_hips_index = skeleton.find_bone("Hips")
+	_neck_index = skeleton.find_bone("Neck")
+	_spine_index = skeleton.find_bone("Spine")
+	has_crawl_strike = animation.has_animation(&"crawl_melee")
+	if _neck_stump != null:
+		_neck_stump.hide()
+	for name in ["LeftStump", "RightStump", "LeftArmStump", "RightArmStump"]:
+		var stump := model.find_child(name, true, false) as Node3D
+		if stump != null:
+			stump.hide()
+	animation.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	animation.play(clip)
+	animation.advance(0.0)
+	set_process(false)
+
+
+func _find_bone(candidates: Array) -> int:
+	for name: StringName in candidates:
+		var index := skeleton.find_bone(name)
+		if index >= 0:
+			return index
+	return -1
+
+
+static func ground_speed(state: StringName, playback_rate: float) -> float:
+	return float(MOVEMENT_SPEEDS[state]) * MODEL_SCALE * playback_rate
+
+
+func locomote(state: StringName, speed: float, delta: float) -> void:
+	if collapse_left > 0.0:
+		collapse_left = maxf(0.0, collapse_left - delta)
+		_advance_pose(delta)
+		return
+	if not animation.has_animation(state):
+		state = &"chase"
+	var pace := 1.0
+	if MOVEMENT_SPEEDS.has(state):
+		pace = speed / ground_speed(state, 1.0)
+	var was_upright := clip in [&"walk", &"chase", &"chase_fast"]
+	# Keep blend time running when the locomotion clip is stopped.
+	animation.speed_scale = 1.0
+	if state != clip:
+		var resumes_crawl := state == &"crawl" and clip == &"crawl_melee"
+		clip = state
+		animation.play(state, 0.11 if state == &"crawl" else 0.20, pace)
+		if resumes_crawl:
+			animation.seek(CRAWL_STRIKE_END_IN_LOOP)
+	elif not is_equal_approx(animation.get_playing_speed(), pace):
+		animation.play(state, -1.0, pace)
+	_advance_pose(delta)
+	_shape_gait(state,speed,delta)
+	if speed > 0.004 and state in [&"walk", &"chase", &"chase_fast"]:
+		_step_contacts(was_upright)
+
+
+func make_leaper() -> void:
+	leaping_form = true
+	scale *= Vector3(1.17,0.78,1.16)
+	if spine_plate == null:
+		spine_plate = SphereMesh.new()
+		spine_plate.radial_segments = 10
+		spine_plate.rings = 5
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color("#454337")
+		mat.roughness = 0.78
+		spine_plate.material = mat
+	for bone in ["Spine2","LeftArm","RightArm"]:
+		var anchor := BoneAttachment3D.new()
+		skeleton.add_child(anchor)
+		anchor.bone_name = bone
+		var plate := MeshInstance3D.new()
+		anchor.add_child(plate)
+		plate.mesh = spine_plate
+		plate.scale = Vector3(0.43,0.26,0.35) if bone=="Spine2" else Vector3(0.22,0.27,0.20)
+
+	if talon==null:
+		talon = CylinderMesh.new()
+		talon.top_radius = 0.005
+		talon.bottom_radius = 0.045
+		talon.height = 0.25
+		talon.radial_segments = 7
+		talon.rings = 1
+		talon.material = spine_plate.material
+	for bone_name in ["LeftHand","RightHand","Spine2"]:
+		var anchor := BoneAttachment3D.new()
+		skeleton.add_child(anchor)
+		anchor.bone_name = bone_name
+		for k in range(-1,2):
+			var claw := MeshInstance3D.new()
+			anchor.add_child(claw)
+			claw.mesh = talon
+			claw.position = Vector3(k*0.048,0.10,0.055) if bone_name!="Spine2" else Vector3(k*0.13,0.15,-0.11)
+			claw.rotation.z = -k*0.22
+			claw.rotation.x = 0.60 if bone_name!="Spine2" else -0.54
+
+
+func _shape_gait(state: StringName,speed: float,delta: float) -> void:
+	if not state in [&"walk",&"chase",&"chase_fast"] or speed<=0.004: return
+	gait_time += delta*(5.0 if state==&"walk" else 8.0)*(1.0+0.055*gait_style)
+	var cycle := sin(gait_time)
+	var lift := maxf(0.0,cycle)
+	var angles: Array
+	match gait_style:
+		1: angles = [0.09,0.15*cycle,-0.08,0.17*lift,-0.04*cycle]
+		2: angles = [0.22,0.48+0.08*cycle,0.40-0.09*cycle,0.06*cycle,-0.06*cycle]
+		3: angles = [0.05+0.08*cycle,0.30*cycle,-0.32*cycle,0.16*cycle,-0.16*cycle]
+		4: angles = [0.25+0.04*cycle,-0.18*cycle,0.25,0.05*cycle,-0.21*lift]
+		_: angles = [0.03,0.04*cycle,-0.04*cycle,0.02*cycle,-0.02*cycle]
+	if leaping_form: angles[0]+=0.27
+	for i in gait_bones.size():
+		var index := gait_bones[i]
+		var rot := skeleton.get_bone_pose_rotation(index)
+		gait_rest.append(rot)
+		var axis := (skeleton.get_bone_global_pose(index).basis.inverse()*Vector3.RIGHT).normalized()
+		skeleton.set_bone_pose_rotation(index, rot*Quaternion(axis,angles[i]))
+
+func _step_contacts(continued: bool) -> void:
+	var floor_height := global_position.y
+	for i in _feet.size():
+		if _feet[i] < 0:
+			continue
+		var at := skeleton.to_global(skeleton.get_bone_global_pose(_feet[i]).origin)
+		var was_lifted := continued and _foot_lifted[i] == 1
+		var threshold := FOOT_PLANT_HEIGHT if was_lifted else FOOT_LIFT_HEIGHT
+		var lifted := at.y - floor_height > threshold
+		if was_lifted and not lifted:
+			at.y = floor_height
+			foot_planted.emit(at)
+		_foot_lifted[i] = int(lifted)
+
+
+func enter_crawl() -> void:
+	clip = &"walk_to_crawl"
+	animation.speed_scale = 1.36
+	animation.play(clip, 0.07)
+	collapse_left = minf(2.35, animation.get_animation(clip).length) / animation.speed_scale
+	_advance_pose(0.0)
+
+
+func begin_attack(crawling: bool) -> float:
+	var attacks := [&"melee", &"melee_alt", &"melee_fast"]
+	clip = attacks[strike_index % attacks.size()]
+	strike_index += 1
+	if crawling:
+		clip = &"crawl_melee" if has_crawl_strike else &"crawl"
+	animation.speed_scale = 1.0
+	if crawling and not has_crawl_strike:
+		animation.play(clip)
+		animation.seek(0.0)
+	else:
+		animation.play(clip, 0.10)
+	_advance_pose(0.0)
+	return animation.get_animation(clip).length
+
+
+func advance_attack(delta: float) -> void:
+	_advance_pose(delta)
+
+
+func react_to_hit(direction: Vector3, strength: float) -> void:
+	var axis := Vector3.UP.cross(direction)
+	if _spine_index < 0 or axis.is_zero_approx() or collapse_left > 0.0:
+		return
+	_reaction_axis = axis.normalized()
+	_reaction_strength = strength * (0.65 if clip in [&"crawl", &"crawl_melee"] else 1.0)
+	_reaction_time = HIT_REACTION_DURATION
+
+
+func _clear_hit_pose() -> void:
+	if _reaction_applied:
+		skeleton.set_bone_pose_rotation(_spine_index, _unmodified_spine)
+		_reaction_applied = false
+
+
+func _advance_pose(delta: float) -> void:
+	for i in gait_rest.size(): skeleton.set_bone_pose_rotation(gait_bones[i],gait_rest[i])
+	gait_rest.clear()
+	_clear_hit_pose()
+	animation.advance(delta)
+	for index in collapsed_bones:
+		skeleton.set_bone_pose_scale(index, Vector3.ONE * 0.001)
+	if _reaction_time <= 0.0:
+		return
+	_reaction_time = maxf(0.0, _reaction_time - delta)
+	var phase := 1.0 - _reaction_time / HIT_REACTION_DURATION
+	var weight := smoothstep(0.0, 0.16, phase) * (1.0 - smoothstep(0.16, 1.0, phase))
+	var spine_world := skeleton.global_basis * skeleton.get_bone_global_pose(_spine_index).basis
+	var local_axis := (spine_world.inverse() * _reaction_axis).normalized()
+	_unmodified_spine = skeleton.get_bone_pose_rotation(_spine_index)
+	skeleton.set_bone_pose_rotation(_spine_index, _unmodified_spine * Quaternion(local_axis, weight * _reaction_strength))
+	_reaction_applied = true
+
+
+func hand_positions() -> PackedVector3Array:
+	var positions := PackedVector3Array()
+	for hand in hands:
+		var point := Vector3.INF
+		if hand >= 0:
+			point = skeleton.to_global(skeleton.get_bone_global_pose(hand).origin)
+		positions.append(point)
+	return positions
+
+
+func torso_segment() -> PackedVector3Array:
+	if _hips_index < 0 or _neck_index < 0:
+		return PackedVector3Array()
+	return PackedVector3Array([
+		skeleton.to_global(skeleton.get_bone_global_pose(_hips_index).origin),
+		skeleton.to_global(skeleton.get_bone_global_pose(_neck_index).origin),
+	])
+
+
+func head_target() -> Transform3D:
+	if is_instance_valid(_head_center):
+		return _head_center.global_transform.orthonormalized()
+	var head_index := skeleton.find_bone("Head")
+	if head_index >= 0 and _neck_index >= 0:
+		var base := skeleton.to_global(skeleton.get_bone_global_pose(head_index).origin)
+		var neck := skeleton.to_global(skeleton.get_bone_global_pose(_neck_index).origin)
+		return Transform3D(global_basis.orthonormalized(), base + neck.direction_to(base) * 0.10)
+	var torso := torso_segment()
+	var axes := global_basis.orthonormalized()
+	if torso.size() == 2:
+		var up := (torso[1] - torso[0]).normalized()
+		var across := axes.x
+		return Transform3D(Basis(across, up, across.cross(up)).orthonormalized(), torso[1] + up * 0.14)
+	return Transform3D(axes, global_position + Vector3.UP * 2.07)
+
+
+func set_head_lost() -> bool:
+	var head := skeleton.find_bone("Head")
+	if head < 0: return false
+	collapsed_bones.append(head)
+	skeleton.set_bone_pose_scale(head, Vector3.ONE * 0.001)
+	if is_instance_valid(head_parts):
+		head_parts.hide()
+	if is_instance_valid(_neck_stump):
+		_neck_stump.show()
+	return true
+
+
+func set_limb_lost(part: StringName) -> void:
+	if missing_parts.has(part):
+		return
+	missing_parts[part] = true
+	var mesh := limb_mesh(part)
+	if mesh != null:
+		mesh.hide()
+	var side := "Left" if part.begins_with("left") else "Right"
+	var index := skeleton.find_bone(side + ("ForeArm" if part.ends_with("arm") else "Leg"))
+	if index >= 0:
+		collapsed_bones.append(index)
+		skeleton.set_bone_pose_scale(index, Vector3.ONE * 0.001)
+	var name := side + ("ArmStump" if part.ends_with("arm") else "Stump")
+	var stump := model.find_child(name, true, false) as Node3D
+	if stump != null:
+		stump.show()
+
+
+func limb_mesh(part: StringName) -> MeshInstance3D:
+	var side := "Left" if part.begins_with("left") else "Right"
+	var name := "Lower" + side + ("Arm" if part.ends_with("arm") else "Leg")
+	return model.find_child(name, true, false) as MeshInstance3D
+
+
+func limb_segment(part: StringName) -> PackedVector3Array:
+	var side := "Left" if part.begins_with("left") else "Right"
+	var joint_name := "Leg"
+	var tip_name := "Foot"
+	if part.ends_with("hand"):
+		joint_name = "Hand"
+		tip_name = "HandMiddle3"
+	elif part.ends_with("foot"):
+		joint_name = "Foot"
+		tip_name = "ToeBase"
+	elif part.ends_with("upper_arm"):
+		joint_name = "Arm"
+		tip_name = "ForeArm"
+	elif part.ends_with("arm"):
+		joint_name = "ForeArm"
+		tip_name = "Hand"
+	elif part.ends_with("thigh"):
+		joint_name = "UpLeg"
+		tip_name = "Leg"
+	var joint := skeleton.find_bone(side + joint_name)
+	var tip := skeleton.find_bone(side + tip_name)
+	if joint < 0 or tip < 0:
+		return PackedVector3Array()
+	return PackedVector3Array([
+		skeleton.to_global(skeleton.get_bone_global_pose(joint).origin),
+		skeleton.to_global(skeleton.get_bone_global_pose(tip).origin),
+	])
+
+
+func play_death(direction: Vector3, crawling: bool) -> float:
+	_clear_hit_pose()
+	_reaction_time = 0.0
+	dead = true
+	var low_pose := clip in [&"crawl", &"crawl_melee"] or (clip == &"walk_to_crawl" and animation.current_animation_position >= 1.4)
+	if crawling and low_pose:
+		if not animation.has_animation(&"crawl_death"):
+			animation.pause()
+			var settle := create_tween().set_parallel(true).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+			var side := 1.0 if direction.dot(global_basis.x) >= 0.0 else -1.0
+			settle.tween_property(self, "rotation:z", side * 0.17, 0.38)
+			settle.tween_property(self, "position:y", position.y - 0.075, 0.38)
+			return 0.38
+		clip = &"crawl_death"
+	else:
+		clip = &"death_hit_back" if direction.dot(-global_basis.z) < -0.2 and animation.has_animation(&"death_hit_back") else &"death_back"
+	animation.speed_scale = 1.0
+	animation.play(clip, 0.10)
+	animation.advance(0.0)
+	set_process(true)
+	return animation.get_animation(clip).length
+
+
+func _process(delta: float) -> void:
+	if dead and animation.is_playing():
+		animation.advance(delta)
+	for index in collapsed_bones:
+		skeleton.set_bone_pose_scale(index, Vector3.ONE * 0.001)
+
+# Rest-pose samples put each mark on the visible clothing, even where the gameplay
+# collision ellipsoid extends beyond it. Sample sets and patch art are shared.
+const WOUND_BINDS := {
+	-1: [13], 0: [0,1,2,3,18,19], 1: [16], 2: [5],
+	3: [7,8], 4: [10,11], 5: [6], 6: [9], 7: [12], 8: [15]
+}
+static var surface_samples := {}
+static var wound_quad: QuadMesh
+
+func mark_entry(point: Vector3, direction: Vector3, region: int) -> void:
+	if not surface_samples.has(body_type):
+		var groups := {}
+		var file := FileAccess.open("res://game/art/cast/"+Wardrobe.FILES[body_type]+".surface",FileAccess.READ)
+		while file.get_position() < file.get_length():
+			var bind := file.get_32()
+			var pos := Vector3(file.get_float(),file.get_float(),file.get_float())
+			var normal := Vector3(file.get_float(),file.get_float(),file.get_float())
+			if not groups.has(bind): groups[bind] = PackedVector3Array()
+			groups[bind].append(pos)
+			groups[bind].append(normal)
+		surface_samples[body_type] = groups
+	var best := INF
+	var best_bind := -1
+	var entry := Vector3.ZERO
+	var facing := Vector3.UP
+	for bind: int in WOUND_BINDS.get(region,[1,2,3]):
+		var bone := outfit.skin.get_bind_bone(bind)
+		var inverse_bind := outfit.skin.get_bind_pose(bind)
+		var world := skeleton.global_transform * skeleton.get_bone_global_pose(bone) * inverse_bind
+		if absf(world.basis.determinant()) < 0.00001: continue
+		var local := world.affine_inverse() * point
+		var incoming := (world.basis.inverse() * direction).normalized()
+		var samples: PackedVector3Array = surface_samples[body_type].get(bind,PackedVector3Array())
+		for i in range(0,samples.size(),2):
+			var cost := local.distance_squared_to(samples[i]) + 0.06 * maxf(0.0,incoming.dot(samples[i+1]))
+			if cost < best:
+				best = cost
+				best_bind = bind
+				entry = inverse_bind * samples[i]
+				facing = (inverse_bind.basis * samples[i+1]).normalized()
+	if best_bind < 0: return
+	var target := outfit.skin.get_bind_bone(best_bind)
+	var anchor_name := "Wounds_" + str(target)
+	var anchor := skeleton.get_node_or_null(anchor_name) as BoneAttachment3D
+	if anchor == null:
+		anchor = BoneAttachment3D.new()
+		anchor.name = anchor_name
+		skeleton.add_child(anchor)
+		anchor.bone_idx = target
+	if wound_quad == null:
+		wound_quad = QuadMesh.new()
+		var mat := StandardMaterial3D.new()
+		var texture := Image.new()
+		texture.load_png_from_buffer(FileAccess.get_file_as_bytes("res://game/art/cast/entry.png"))
+		texture.generate_mipmaps()
+		mat.albedo_texture = ImageTexture.create_from_image(texture)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.roughness = 0.78
+		wound_quad.material = mat
+	var patch := MeshInstance3D.new()
+	patch.name = "Entry"
+	patch.mesh = wound_quad
+	patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	anchor.add_child(patch)
+	var up := Vector3.RIGHT if absf(facing.y)>0.9 else Vector3.UP
+	patch.transform = Transform3D(Basis.looking_at(facing,up,true).scaled(Vector3.ONE*0.145),entry+0.009*facing)

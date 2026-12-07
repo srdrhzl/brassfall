@@ -1,0 +1,68 @@
+extends Node
+
+const CLIPS := ["intro", "pulse", "drive", "surge"]
+const BEAT := 0.462
+const BLEND := 0.20
+var streams: Array[AudioStreamMP3] = []
+var voices: Array[AudioStreamPlayer] = []
+var current := 0
+var active := 0
+var pressure := 0.0
+var target := 1
+var gain := 0.0
+var blend_left := 0.0
+var sample_left := 0.0
+var next_cue := -1.0
+
+func _ready() -> void:
+	for clip in CLIPS:
+		var track := AudioStreamMP3.new()
+		track.data = FileAccess.get_file_as_bytes("res://game/art/music/" + clip + ".mp3")
+		streams.append(track)
+	for i in 2:
+		var voice := AudioStreamPlayer.new()
+		add_child(voice)
+		voices.append(voice)
+		voice.volume_db = -80.0
+	voices[0].stream = streams[0]
+	voices[0].play()
+
+func advance(delta: float, wave: int, player_at: Vector3, enemies: Array) -> void:
+	sample_left -= delta
+	if sample_left <= 0.0:
+		sample_left = 0.35
+		var nearby := 0.0
+		for enemy in enemies:
+			var distance: float = player_at.distance_squared_to(enemy.position)
+			nearby += 1.0 if distance <= 25 else (0.5 if distance <= 81 else 0.0)
+		pressure = clampf(minf((wave-1)/14.0, 1.0)*0.48 + nearby/13.0, 0.0, 1.0)
+		if pressure >= 0.72: target = 3
+		elif pressure >= 0.32 and (target != 3 or pressure < 0.58): target = 2
+		elif pressure < 0.21: target = 1
+
+	var voice := voices[current]
+	var at := voice.get_playback_position()
+	var end := streams[active].get_length()
+	# Let the introduction finish. Change riffs on a beat when crowd pressure shifts.
+	if active > 0 and target != active:
+		if next_cue < 0.0:
+			next_cue = (floorf(at/BEAT)+1.0)*BEAT
+	else:
+		next_cue = -1.0
+	if at >= end-BLEND or not voice.playing or (next_cue >= 0.0 and at >= next_cue):
+		active = target
+		current = 1-current
+		voices[current].stream = streams[active]
+		voices[current].volume_db = -80.0
+		voices[current].play()
+		blend_left = BLEND
+		next_cue = -1.0
+	var desired := db_to_linear(lerpf(-16.0,-6.5,pressure))
+	gain = move_toward(gain, desired, delta*(0.048 if gain < desired else 0.036))
+	blend_left = maxf(0.0,blend_left-delta)
+	var phase := (1.0-blend_left/BLEND)*PI*0.5
+	voices[current].volume_db = linear_to_db(maxf(0.0001,gain*sin(phase)))
+	var previous := voices[1-current]
+	if previous.playing:
+		previous.volume_db = linear_to_db(maxf(0.0001,gain*cos(phase)))
+		if blend_left <= 0.0: previous.stop()

@@ -1,7 +1,8 @@
 config_version=5
 [application]
 config/name="Brassfall"
-run/main_scene="res://arena.tscn"
+config/version="0.4.6"
+run/main_scene="res://game/main.tscn"
 [display]
 window/size/viewport_width=960
 window/size/viewport_height=540
