@@ -31,6 +31,7 @@ func verify():
 	r._spawn_enemy()
 	var enemy=r.enemies.back()
 	enemy.position=Vector3(2,0,-2)
+	enemy.motion_velocity=Vector3.RIGHT*2.0
 	var torso=enemy.zombie_rig.torso_segment()
 	var belly=torso[0].lerp(torso[1],0.26)
 	var chest=torso[0].lerp(torso[1],0.85)
@@ -47,6 +48,14 @@ func verify():
 	var initial=fx.droplets.size()
 	fx.advance(0.05)
 	expect(fx.droplets.size()>initial,"death continues bleeding after impact")
+	var legs=corpse.halves[0].get_parent()
+	var top=corpse.halves[1].get_parent()
+	expect(absf(top.linear_velocity.x-2.0)<0.01 and absf(legs.linear_velocity.x-2.0)<0.01,"both pieces retain the running velocity")
+	var ticks := 0
+	while ticks<240 and corpse.quiet_time < 0.18:
+		await get_tree().physics_frame
+		ticks+=1
+	expect(corpse.settled and corpse.quiet_time >= 0.18,"independent floor contacts and rest")
 	corpse.retire()
 	expect(r.remains.tiles.size()>=4,"both halves and cut surfaces archived")
 	r._spawn_enemy()

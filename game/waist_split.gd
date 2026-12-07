@@ -5,7 +5,9 @@ signal body_settled(at: Vector3, direction: Vector3)
 const WAIST := 0.99
 static var variants := {}
 var halves: Array[Node3D] = []
-var landings: Array[Transform3D] = []
+var landed_count := 0
+var archive_requested := false
+var quiet_time := 0.0
 var keys: Array[String] = []
 var settled := false
 var axis := Vector3.FORWARD
@@ -39,6 +41,8 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 		var norm := Vector3.ZERO
 		var arm := 0.0
 		var leg := 0.0
+		var distal := 0.0
+		var left := 0.0
 		for j in 4:
 			var w := weights[4*i+j]
 			if w<=0.0: continue
@@ -46,14 +50,16 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 			var xf := skin_matrices[bind]
 			pos+=(xf*rest[i])*w
 			norm+=(xf.basis*norms[i])*w
-			if bind in [7,8,10,11]: arm+=w
-			if bind in [13,14,16,17]: leg+=w
+			if bind in [6,7,8,9,10,11]: arm+=w
+			if bind in [12,13,14,15,16,17]: leg+=w
+			if bind in [7,8,10,11,13,14,16,17]: distal+=w
+			if bind in [6,7,8,12,13,14]: left+=w
 		posed.append(pos-center)
 		norms[i]=norm.normalized()
 		var edge := _edge(rest[i])
 		if arm>0.5: edge=maxf(edge,0.08)
-		coords.append(Vector2(edge,0.0))
-		tint.append(Color(arm,leg,1.0 if rest[i].x>0 else 0.0,1.0))
+		coords.append(Vector2(edge,distal))
+		tint.append(Color(arm,leg,left/maxf(arm+leg,0.0001),1.0))
 	arrays[Mesh.ARRAY_VERTEX]=posed
 	arrays[Mesh.ARRAY_NORMAL]=norms
 	arrays[Mesh.ARRAY_TEX_UV2]=coords
@@ -73,12 +79,34 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 		material.shader=preload("res://game/split_outfit.gdshader")
 		material.set_shader_parameter("cloth",outfit.mesh.surface_get_material(0).albedo_texture)
 		material.set_shader_parameter("upper",upper)
+		var joints := [6,7,9,10] if upper else [12,13,15,16]
+		for j in joints.size():
+			var bone := outfit.skin.get_bind_bone(joints[j])
+			var joint := sk.get_bone_global_pose(bone).origin - center
+			material.set_shader_parameter(["root_l","hinge_l","root_r","hinge_r"][j],joint)
 		var mesh: ArrayMesh=cloth_mesh.duplicate()
 		mesh.surface_set_material(0,material)
+		var rigid := RigidBody3D.new()
+		rigid.mass = 2.0 if upper else 1.5
+		rigid.collision_layer = 0
+		rigid.collision_mask = preload("res://game/casings.gd").FLOOR_LAYER
+		rigid.contact_monitor = true
+		rigid.max_contacts_reported = 4
+		var points := PackedVector3Array()
+		for i in posed.size():
+			if (coords[i].x >= 0.0) == upper:
+				points.append(posed[i] * size)
+		var hull := ConvexPolygonShape3D.new()
+		hull.points = points
+		var collider := CollisionShape3D.new()
+		collider.shape = hull
+		rigid.add_child(collider)
+		body.add_child(rigid)
+		rigid.global_transform = Transform3D(orientation, impact_center)
 		var pivot := Node3D.new()
-		body.add_child(pivot)
+		rigid.add_child(pivot)
+		pivot.scale = size
 		body.halves.append(pivot)
-		pivot.global_transform=Transform3D(orientation.scaled_local(size),impact_center)
 		var piece := MeshInstance3D.new()
 		piece.mesh=mesh
 		pivot.add_child(piece)
@@ -87,26 +115,14 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 		cap.mesh=_torn_surface(cloth_mesh,upper)
 		pivot.add_child(cap)
 		
-		var twist := (flank+body.axis*side*(0.46 if upper else -0.65)).normalized()
-		var landing := pivot.global_transform
-		var rotation := randf_range(1.28,1.65)*(1.0 if upper else -1.0)
-		landing.basis=landing.basis.rotated(twist,rotation)
-		var duration := 0.33 if upper else 0.27
-		var shove := body.axis*(randf_range(0.83,1.12) if upper else 0.20)+flank*side*(0.23 if upper else -0.24)
-		landing.origin+=shove
-		landing.origin.y=0.19
-		body.landings.append(landing)
-		var start := pivot.global_transform
+		var bias := clampf((wound-impact_center).dot(flank), -0.4, 0.4)
+		var inherited: Vector3 = actor.get("motion_velocity")
+		rigid.linear_velocity = inherited + body.axis * (1.45 if upper else 0.20)
+		rigid.angular_velocity = flank * (4.3 if upper else -2.8) + body.axis * (side + bias)
+		rigid.body_entered.connect(body._contact.bind(rigid,material), CONNECT_ONE_SHOT)
 		var tween := pivot.create_tween()
-		tween.tween_method(func(t: float):
-			var basis_now := start.basis.rotated(twist,rotation*t)
-			var at := start.origin+shove*t
-			at.y=lerpf(start.origin.y,landing.origin.y,t*t)+0.09*sin(PI*t)
-			pivot.global_transform=Transform3D(basis_now,at)
-			material.set_shader_parameter("fling",sin(PI*t)*0.45+t*0.55)
-		,0.0,1.0,duration)
+		tween.tween_method(func(t: float): material.set_shader_parameter("fling",t),0.0,1.0,0.64)
 		parent.get("projectile_fx").start_bleeding(pivot,upper)
-	body.get_tree().create_timer(0.34).timeout.connect(body._land)
 	body.get_tree().create_timer(4.5).timeout.connect(body.retire)
 	actor.hide()
 	actor.queue_free()
@@ -163,19 +179,35 @@ static func _torn_surface(source: ArrayMesh, upper: bool) -> ArrayMesh:
 				tool.add_vertex(v)
 	return tool.commit()
 
-func _land() -> void:
-	if settled: return
-	settled=true
-	for pose in landings: piece_landed.emit(pose.origin,axis+Vector3.DOWN)
-	body_settled.emit(landings[0].origin,axis)
+func _contact(_floor: Node, rigid: RigidBody3D, material: ShaderMaterial) -> void:
+	landed_count += 1
+	rigid.angular_damp = 1.8
+	var recoil := create_tween()
+	recoil.tween_method(func(t: float): material.set_shader_parameter("contact_bend",sin(PI*t)*(1.0-t)),0.0,1.0,0.26)
+	var at := rigid.global_position
+	at.y = preload("res://game/casings.gd").FLOOR_HEIGHT
+	piece_landed.emit(at, rigid.linear_velocity)
+	if landed_count == halves.size():
+		settled = true
+		body_settled.emit(at, axis)
 
 func retire() -> void:
 	if is_queued_for_deletion(): return
-	_land()
+	archive_requested = true
+	if not settled or quiet_time < 0.18: return
 	for i in halves.size():
 		var pivot := halves[i]
-		pivot.global_transform=landings[i]
 		for j in pivot.get_child_count():
 			var part := pivot.get_child(j) as MeshInstance3D
 			get_parent().get("remains").stamp(keys[i]+str(j),part.mesh,part.global_transform,16,4.0)
 	queue_free()
+
+func _physics_process(delta: float) -> void:
+	if not settled: return
+	for pivot in halves:
+		var rigid := pivot.get_parent() as RigidBody3D
+		if not rigid.sleeping and (rigid.linear_velocity.length() > 0.07 or rigid.angular_velocity.length() > 0.22):
+			quiet_time = 0.0
+			return
+	quiet_time += delta
+	if archive_requested: retire()

@@ -88,6 +88,7 @@ class Fighter extends Node3D:
 	var damage_remainder := 0.0
 	var officer := false
 	var gait := 0.0
+	var motion_velocity := Vector3.ZERO
 	var stride := 0.0
 	var pose_elapsed := 0.0
 	var pose_phase := 0
@@ -1320,6 +1321,7 @@ func _move_enemies(delta: float) -> void:
 			enemy_cells[key] = []
 		enemy_cells[key].append(actor)
 	for enemy in enemies:
+		enemy.motion_velocity = Vector3.ZERO
 		var offset := player.position - enemy.position
 		var distance := offset.length()
 		enemy.stagger = maxf(0.0, enemy.stagger - delta)
@@ -1370,6 +1372,7 @@ func _move_enemies(delta: float) -> void:
 		playback_rate *= (1.0 + 0.35 * log(intensity)) * enemy.pace * (0.22 if enemy.stagger > 0.0 else 1.0)
 		var pace := MocapZombie.ground_speed(animation, playback_rate)
 		var before := enemy.position
+		var rig_height := enemy.zombie_rig.position.y if enemy.zombie_rig != null else 0.0
 		var jumping := false
 		if enemy.leaper and not enemy.crawling:
 			enemy.leap_cooldown = maxf(0.0,enemy.leap_cooldown-delta)
@@ -1407,7 +1410,10 @@ func _move_enemies(delta: float) -> void:
 			var alignment := maxf(0.0, forward.dot(steering.normalized()))
 			var step := minf(pace * approach * alignment * delta, remaining)
 			_move_in_arena(enemy, steering * step, 0.4)
-		var speed := enemy.position.distance_to(before) / delta
+		enemy.motion_velocity = (enemy.position - before) / delta
+		var speed := enemy.motion_velocity.length()
+		if enemy.zombie_rig != null:
+			enemy.motion_velocity.y += (enemy.zombie_rig.position.y - rig_height) / delta
 		if enemy.zombie_rig != null:
 			if speed < 0.004 and not enemy.crawling:
 				animation = &"idle"
@@ -1523,7 +1529,7 @@ func _damage_player(damage: int) -> void:
 func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := false, severed := -1, split := false) -> void:
 	if not enemies.has(enemy):
 		return
-	if enemy.leaper and enemy.zombie_rig != null: enemy.zombie_rig.position.y = 0.0
+	if not split and enemy.leaper and enemy.zombie_rig != null: enemy.zombie_rig.position.y = 0.0
 	enemies.erase(enemy)
 	kill_count += 1
 	wave_kills += 1
