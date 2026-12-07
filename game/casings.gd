@@ -89,7 +89,7 @@ func _acquire(rifle: bool) -> Casing:
 			settled[cell].erase(recycled)
 			if settled[cell].is_empty(): settled.erase(cell)
 		pose.origin.y = FLOOR_HEIGHT+0.017
-		archive.stamp("rifle" if rifle else "shell",rifle_mesh if rifle else shotgun_mesh,pose,64,TILE_SIZE)
+		archive.stamp("rifle" if rifle else "shell",rifle_mesh if rifle else shotgun_mesh,pose,64,TILE_SIZE,true)
 		if not active.has(recycled): active.append(recycled)
 		return recycled
 	var slot := Casing.new()

@@ -4,7 +4,7 @@ extends Node3D
 # retain their cover while replacing the oldest overlapping instances.
 var tiles := {}
 
-func stamp(key: String, mesh: Mesh, world: Transform3D, capacity: int, tile_size: float) -> void:
+func stamp(key: String, mesh: Mesh, world: Transform3D, capacity: int, tile_size: float, movable := false) -> void:
 	var cell := Vector2i(floori(world.origin.x/tile_size),floori(world.origin.z/tile_size))
 	var id := key+"@"+str(cell)
 	if not tiles.has(id):
@@ -18,11 +18,15 @@ func stamp(key: String, mesh: Mesh, world: Transform3D, capacity: int, tile_size
 		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(batch)
 		batch.position = Vector3(cell.x*tile_size,0,cell.y*tile_size)
-		tiles[id] = {"batch":batch,"next":0}
+		var poses: Array[Transform3D] = []
+		if movable: poses.resize(capacity)
+		tiles[id] = {"batch":batch,"next":0,"poses":poses}
 	var tile: Dictionary = tiles[id]
 	var batch: MultiMeshInstance3D = tile.batch
 	var mm := batch.multimesh
-	mm.set_instance_transform(tile.next,batch.global_transform.affine_inverse()*world)
+	var pose := batch.global_transform.affine_inverse()*world
+	if movable: tile.poses[tile.next] = pose
+	mm.set_instance_transform(tile.next,pose)
 	mm.visible_instance_count = mini(capacity,mm.visible_instance_count+1)
 	tile.next = (int(tile.next)+1)%capacity
 
@@ -35,8 +39,9 @@ func scuff(key: String, at: Vector3, heading: Vector3, tile_size: float) -> void
 			var batch: MultiMeshInstance3D = tile.batch
 			var local := batch.to_local(at)
 			for i in batch.multimesh.visible_instance_count:
-				var pose := batch.multimesh.get_instance_transform(i)
+				var pose: Transform3D = tile.poses[i]
 				if pose.origin.distance_squared_to(local)>0.11: continue
 				pose.origin += heading*0.09
 				pose.basis = pose.basis.rotated(Vector3.UP,0.38)
+				tile.poses[i] = pose
 				batch.multimesh.set_instance_transform(i,pose)

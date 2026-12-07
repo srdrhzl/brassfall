@@ -1,5 +1,8 @@
 .godot/
-game/art/
+game/art/*
+!game/art/cast/
+game/art/cast/*
+!game/art/cast/*.jpg.import
 docs/gece-vardiyasi.jpg*
 build/
 *.exe

@@ -99,6 +99,44 @@ static func build(parent: Node3D, layout: int, tint: Color, half_extents: Vector
 	else:
 		scene._wreck(Vector3(-half_extents.x - 1.4, 0.02, car_z), -0.52 + float(layout % 5) * 0.15, layout)
 
+	scene._batch_boxes()
+
+# Share one unit cube for untextured architecture; retain local spatial culling.
+func _batch_boxes() -> void:
+	var cells := {}
+	for node: MeshInstance3D in stage.find_children("*","MeshInstance3D",true,false):
+		if not node.mesh is BoxMesh or not node.material_override is StandardMaterial3D or node.get_child_count() > 0:
+			continue
+		var at := stage.to_local(node.global_position)
+		var cell := Vector2i(floori(at.x / 12.0), floori(at.z / 12.0))
+		if not cells.has(cell): cells[cell] = []
+		cells[cell].append(node)
+	var cube := BoxMesh.new()
+	var paint := StandardMaterial3D.new()
+	paint.vertex_color_use_as_albedo = true
+	paint.roughness = 0.87
+	cube.material = paint
+	for cell: Vector2i in cells:
+		var nodes: Array = cells[cell]
+		if nodes.size() < 2: continue
+		var batch := MultiMeshInstance3D.new()
+		var instances := MultiMesh.new()
+		instances.transform_format = MultiMesh.TRANSFORM_3D
+		instances.use_colors = true
+		instances.mesh = cube
+		instances.instance_count = nodes.size()
+		stage.add_child(batch)
+		batch.position = Vector3(cell.x * 12.0,0,cell.y * 12.0)
+		var inverse := batch.global_transform.affine_inverse()
+		for i in nodes.size():
+			var node: MeshInstance3D = nodes[i]
+			var pose := inverse * node.global_transform
+			pose.basis = pose.basis.scaled_local(node.mesh.size)
+			instances.set_instance_transform(i,pose)
+			instances.set_instance_color(i,node.material_override.albedo_color)
+			node.free()
+		batch.multimesh = instances
+
 func _light(layout: int) -> void:
 	var world := WorldEnvironment.new()
 	var ambient := Environment.new()
@@ -115,6 +153,7 @@ func _light(layout: int) -> void:
 	sun.light_color = Color("#fff1db")
 	sun.light_energy = 1.06
 	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 140.0
 	stage.add_child(sun)
 

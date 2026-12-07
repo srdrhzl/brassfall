@@ -36,11 +36,13 @@ func verify():
 	r._prepare_wave()
 	r.wave_delay=0
 	r._process_wave(60)
+	check(r.wave_spawned==1,"spawn backlog spread across ticks")
+	for tick in r.LIVE_LIMIT-1: r._process_wave(1.0/60)
 	check(r.enemies.size()==r.LIVE_LIMIT and r.wave_spawned==r.LIVE_LIMIT,"final wave backpressure")
 	for actor in r.enemies.duplicate():
 		r.enemies.erase(actor)
 		actor.free()
-	r._process_wave(0.1)
+	for tick in r.LIVE_LIMIT: r._process_wave(1.0/60)
 	check(r.wave_spawned==r.LIVE_LIMIT*2 and r.enemies.size()==r.LIVE_LIMIT,"deferred spawn quota retained")
 	for actor in r.enemies.duplicate():
 		r.enemies.erase(actor)
@@ -214,7 +216,7 @@ func verify():
 		var counts=Vector2i.ZERO
 		var paced=true
 		for sec in range(1,61):
-			r._process_wave(1.0)
+			for tick in 60: r._process_wave(1.0/60)
 			paced=paced and r.wave_spawned==floori(sec*total/60.0)
 			for e in r.enemies.duplicate():
 				if e.sprinter:counts.y+=1

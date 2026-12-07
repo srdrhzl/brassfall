@@ -52,11 +52,14 @@ var collapse_left := 0.0
 var has_crawl_strike := false
 
 
+static var packed_models: Dictionary[String, PackedScene] = {}
+
 static func attach(actor: Node3D, officer: bool, style: int = 1) -> Node3D:
 	var path := OFFICER_PATH if officer else WALKER_PATH
-	if not ResourceLoader.exists(path, "PackedScene"):
-		return null
-	var scene := load(path) as PackedScene
+	if not packed_models.has(path):
+		if not ResourceLoader.exists(path, "PackedScene"): return null
+		packed_models[path] = load(path) as PackedScene
+	var scene: PackedScene = packed_models[path]
 	if scene == null:
 		return null
 	var instance := scene.instantiate() as Node3D

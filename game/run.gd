@@ -1219,7 +1219,8 @@ func _process_wave(delta: float) -> void:
 	if mode == "survival":
 		wave_clock = minf(Survival.SPAWN_SECONDS, wave_clock + delta)
 		var due := floori(wave_clock * wave_quota / Survival.SPAWN_SECONDS + 0.00001)
-		while wave_spawned < due and enemies.size()<LIVE_LIMIT:
+		# Drain the due queue over physics ticks, including after a crowded fight.
+		if wave_spawned < due and enemies.size()<LIVE_LIMIT:
 			_spawn_enemy()
 		if wave_clock < Survival.SPAWN_SECONDS or wave_spawned<wave_quota:
 			return
