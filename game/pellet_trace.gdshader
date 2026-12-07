@@ -9,6 +9,6 @@ void fragment() {
 	float coverage = 1.0 - smoothstep(0.28, 1.0, cross_distance);
 	float tail = smoothstep(0.0, 0.34, along);
 	float nose = smoothstep(0.0, 0.009, UV.y);
-	ALBEDO = vec3(0.72, 0.48, 0.085);
-	ALPHA = coverage * tail * nose * (0.37 + 0.31 * along) * visibility_weight;
+	ALBEDO = vec3(0.96);
+	ALPHA = coverage * tail * nose * (0.38 + 0.19 * along) * visibility_weight;
 }

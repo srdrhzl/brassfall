@@ -6,8 +6,8 @@ const Assets = preload("res://game/asset_io.gd")
 signal floor_splash(at: Vector3)
 
 const GROUND_SHADER := preload("res://game/blood_ground.gdshader")
-const MAX_DROPLETS := 180
-const MAX_STAINS := 128
+const MAX_DROPLETS := 2160
+const MAX_STAINS := 512
 const FLOOR_Y := preload("res://game/ground_plane.gd").STAIN
 const GRAVITY := 16.8
 const SPLASH_COOLDOWN := 0.09
@@ -43,7 +43,7 @@ class Tracer extends Node3D:
 		if is_instance_valid(view):
 			var p := view.unproject_position(head)
 			var pixels_per_unit := p.distance_to(view.unproject_position(head + lateral))
-			visible_width = maxf(width, 2.3 / maxf(1.0, pixels_per_unit))
+			visible_width = width / maxf(1.0, pixels_per_unit)
 		var basis := Basis(lateral * visible_width, axis * length, lateral.cross(axis))
 		streak.global_transform = Transform3D(basis, (tail + head) * 0.5)
 
@@ -55,6 +55,7 @@ class Droplet:
 	var color: Color
 	var life := 2.3
 	var leaves_stain: bool
+	var feeds_pool := false
 	var primary: bool
 
 
@@ -70,6 +71,8 @@ var droplet_batch: MultiMesh
 var wet_cells := {}
 var water_clouds: Array[MeshInstance3D] = []
 var water_mesh: PlaneMesh
+var pools := {}
+var pool_tiles := {}
 var stain_material: Material
 var stain_tiles := {}
 var stain_batch: MultiMesh
@@ -115,7 +118,7 @@ func _ready() -> void:
 func add_tracer(at: Vector3, rifle: bool, primary: bool) -> Tracer:
 	var tracer := Tracer.new()
 	add_child(tracer)
-	tracer.width = 0.105 if rifle else (0.065 if primary else 0.055)
+	tracer.width = 1.8 if rifle or primary else 1.5
 	tracer.view = camera
 	tracer.streak = _mesh(tracer, streak_quad, (streak_material if rifle else pellet_material).duplicate())
 	tracer.draw_segment(at, at)
@@ -123,28 +126,60 @@ func add_tracer(at: Vector3, rifle: bool, primary: bool) -> Tracer:
 
 
 func blood_spray(point: Vector3, direction: Vector3, count: int, force := 1.0, surface: StringName = &"flesh") -> void:
-	if spray_mesh.material and is_instance_valid(camera):
-		_show_impact(point,direction,force)
-	var spread_axis := _horizontal_direction(direction)
-	var strength := clampf(force, 0.32, 2.45)
-	var heavy_surface := surface in [&"head", &"bone"]
-	var place := point
-	place.y = maxf(place.y, FLOOR_Y + 0.012)
-	for index in mini(count, MAX_DROPLETS - droplets.size()):
-		var primary := index == 0
-		var heavy := primary or random.randf() < (0.52 if heavy_surface else 0.34)
-		var radius := random.randf_range(0.032, 0.071) if heavy else random.randf_range(0.014, 0.032)
-		radius *= sqrt(strength) * (1.12 if heavy_surface else 1.0)
-		var angle := TAU * (float(index) + random.randf_range(0.0, 0.9)) / maxi(1,count)
-		var outward := spread_axis.rotated(Vector3.UP, angle)
-		var speed := random.randf_range(1.9, 4.7) * sqrt(strength)
-		if index % 4 == 1:
-			outward = -outward
-			speed *= 0.60
-		var velocity := outward * speed
-		velocity.y = random.randf_range(3.6, 7.0) * sqrt(strength) + clampf(direction.y, -0.9, 0.9) * 0.54
-		var tint := Color("#b23941").lerp(Color("#69151e"), random.randf())
-		_add_droplet(place, velocity, radius, tint, heavy, primary)
+	# Render the visible jet with the same ballistic particles that mark the ground.
+	var axis := direction.normalized()
+	if axis.is_zero_approx(): axis = Vector3.UP
+	var side := axis.cross(Vector3.UP)
+	if side.length_squared()<0.01: side=axis.cross(Vector3.RIGHT)
+	side=side.normalized()
+	var up := side.cross(axis)
+	for i in count:
+		var angle := random.randf_range(0,TAU)
+		var cone := sqrt(random.randf())*0.39
+		var jet := (axis+cone*(side*cos(angle)+up*sin(angle))).normalized()
+		var velocity := jet*random.randf_range(2.6,5.9)*force + Vector3.UP*0.55
+		var radius := random.randf_range(0.018,0.043)
+		_add_droplet(point,velocity,radius,Color("#932036"),true,i==0)
+
+var wounds: Array[Dictionary] = []
+
+func attach_bleeding(skeleton: Skeleton3D, point: Vector3) -> void:
+	var best := INF
+	var nearest := -1
+	var local := skeleton.to_local(point)
+	for i in skeleton.get_bone_count():
+		var d := skeleton.get_bone_global_pose(i).origin.distance_squared_to(local)
+		if d<best:
+			best=d
+			nearest=i
+	if nearest<0: return
+	var attachment := BoneAttachment3D.new()
+	skeleton.add_child(attachment)
+	attachment.bone_idx=nearest
+	var mark := Node3D.new()
+	attachment.add_child(mark)
+	mark.position=skeleton.get_bone_global_pose(nearest).affine_inverse()*local
+	start_bleeding(mark,false)
+
+func start_bleeding(anchor: Node3D, heavy: bool) -> void:
+	if wounds.size()>=48: wounds.pop_front()
+	wounds.append({"anchor":weakref(anchor),"time":3.6 if heavy else 2.8,"next":0.0,"heavy":heavy})
+
+func _bleed(delta: float) -> void:
+	for i in range(wounds.size()-1,-1,-1):
+		var w := wounds[i]
+		var anchor: Node3D = w.anchor.get_ref()
+		w.time-=delta
+		if not is_instance_valid(anchor) or w.time<=0:
+			wounds.remove_at(i)
+			continue
+		w.next-=delta
+		if w.next>0: continue
+		w.next=0.055 if w.heavy else 0.10
+		var strength := minf(1.0,w.time)
+		for j in (6 if w.heavy else 3):
+			var v := Vector3(random.randf_range(-0.6,0.6),-1.3,random.randf_range(-0.6,0.6))*strength
+			_add_droplet(anchor.global_position,v,0.03+0.017*strength,Color("#85182a"),true,false,true)
 
 
 func _show_impact(point: Vector3, direction: Vector3, force: float) -> void:
@@ -156,7 +191,7 @@ func _show_impact(point: Vector3, direction: Vector3, force: float) -> void:
 		sprays.append(new_spray)
 	var spray := sprays[spray_slot]
 	spray_slot = (spray_slot+1)%12
-	var forward := (direction+Vector3.UP*0.55).slide(camera.global_basis.z).normalized()
+	var forward := (direction+Vector3.UP*0.12).slide(camera.global_basis.z).normalized()
 	if forward.is_zero_approx(): forward = camera.global_basis.y
 	var axes := Basis(forward,camera.global_basis.z.cross(forward),camera.global_basis.z)
 	var size := clampf(force,0.6,2.0)
@@ -178,20 +213,20 @@ func ground_splash(point: Vector3, velocity: Vector3, force := 1.0, surface: Str
 	_deposit(point, velocity, radius, _floor_hardness(point, surface), true)
 
 
-func _add_droplet(point: Vector3, velocity: Vector3, radius: float, tint: Color, leaves_stain: bool, primary: bool) -> void:
-	if droplets.size() >= MAX_DROPLETS:
-		return
+func _add_droplet(point: Vector3, velocity: Vector3, radius: float, tint: Color, leaves_stain: bool, primary: bool, feeds_pool := false) -> void:
 	var drop := Droplet.new()
 	drop.position = point
 	drop.velocity = velocity
 	drop.radius = radius
 	drop.color = tint
+	drop.feeds_pool = feeds_pool
 	drop.leaves_stain = leaves_stain
 	drop.primary = primary
 	droplets.append(drop)
 
 
 func advance(delta: float) -> void:
+	_bleed(delta)
 	for i in range(water_clouds.size()-1,-1,-1):
 		var cloud := water_clouds[i]
 		var age := float(cloud.get_meta("age"))+delta
@@ -219,11 +254,13 @@ func _advance_droplets(delta: float) -> void:
 			var landing_time := (drop.velocity.y + sqrt(drop.velocity.y * drop.velocity.y + 2.0 * GRAVITY * above)) / GRAVITY
 			var at := drop.position + drop.velocity * clampf(landing_time, 0.0, delta)
 			var velocity := drop.velocity + FALL_ACCELERATION * landing_time
-			droplets.remove_at(i)
+			droplets[i] = droplets.back()
+			droplets.pop_back()
+			if drop.feeds_pool and (not surface_at.is_valid() or surface_at.call(at)!=&"water"):
+				_grow_pool(at,drop.radius)
 			if drop.leaves_stain:
 				_deposit(at, velocity, drop.radius, _floor_hardness(at, ground_surface), drop.primary)
-		elif drop.life <= 0.0:
-			droplets.remove_at(i)
+		
 		else:
 			drop.position = finish
 			drop.velocity += FALL_ACCELERATION * delta
@@ -254,7 +291,7 @@ func _deposit(at: Vector3, velocity: Vector3, radius: float, hardness: float, pr
 	var tangent := velocity.slide(Vector3.UP)
 	var momentum := clampf(tangent.length() / maxf(absf(velocity.y) + 0.5, 1.0), 0.0, 1.0)
 	var forward := _horizontal_direction(velocity)
-	var width := clampf(radius * lerpf(3.1, 4.2, hardness) + absf(velocity.y) * 0.010, 0.05, 0.60)
+	var width := clampf(radius * lerpf(1.5, 2.8, hardness) + radius * minf(absf(velocity.y), 8.0) * 0.06, 0.022, 0.60)
 	var length := width * lerpf(1.08, 2.08, momentum)
 	var opacity := clampf(0.58 + radius * 2.6 + absf(velocity.y) * 0.026, 0.64, 0.97)
 	_add_stain(at, forward, width, length, hardness, momentum, opacity)
@@ -277,8 +314,6 @@ func _deposit(at: Vector3, velocity: Vector3, radius: float, hardness: float, pr
 func _add_stain(at: Vector3, forward: Vector3, width: float, length: float, hardness: float, momentum: float, opacity: float) -> void:
 	if surface_at.is_valid() and surface_at.call(at-Vector3.BACK*maxf(width,length)) == &"water": return
 	var key := Vector2i(floori(at.x * 8.0), floori(at.z * 8.0))
-	if wet_cells.has(key):
-		return
 	wet_cells[key] = true
 	var cell := Vector2i(floori(at.x/4.0),floori(at.z/4.0))
 	if not stain_tiles.has(cell):
@@ -300,6 +335,25 @@ func _add_stain(at: Vector3, forward: Vector3, width: float, length: float, hard
 			var sample := pose * Vector3(x / maxf(8.0 * width, 0.01), 0, z / maxf(8.0 * length, 0.01))
 			wet_cells[Vector2i(floori(sample.x * 8.0), floori(sample.z * 8.0))] = true
 
+# Nearby drips feed a single patch. Keep its orientation and outline stable as its area grows.
+func _grow_pool(at: Vector3, radius: float) -> void:
+	var cell := Vector2i(roundi(at.x*2.0),roundi(at.z*2.0))
+	var tile := Vector2i(floori(cell.x/8.0),floori(cell.y/8.0))
+	if not pool_tiles.has(tile):
+		pool_tiles[tile]=_create_batch(stain_batch.mesh,stain_material,64,true,"Pooling Blood")
+	var batch: MultiMesh=pool_tiles[tile]
+	if not pools.has(cell):
+		var index := batch.visible_instance_count
+		batch.visible_instance_count=index+1
+		pools[cell]={"index":index,"area":0.01,"at":Vector3(at.x,FLOOR_Y+0.004,at.z),"angle":random.randf()*TAU}
+		batch.set_instance_color(index,Color.WHITE)
+		batch.set_instance_custom_data(index,Color(0.02,random.randf(),0.5,0.0))
+	var pool: Dictionary=pools[cell]
+	pool.area=minf(1.4,float(pool.area)+radius*radius*5.0)
+	var width := sqrt(float(pool.area))
+	var pose := Transform3D(Basis(Vector3.UP,pool.angle).scaled_local(Vector3(width,1,width*0.8)),pool.at)
+	batch.set_instance_transform(pool.index,global_transform.affine_inverse()*pose)
+
 func wet_at(at: Vector3) -> bool:
 	var key := Vector2i(floori(at.x * 8.0), floori(at.z * 8.0))
 	for x in range(-1, 2):
@@ -311,6 +365,8 @@ func wet_at(at: Vector3) -> bool:
 
 func _draw_blood() -> void:
 	var to_local_fx := global_transform.affine_inverse()
+	if droplets.size()>droplet_batch.instance_count:
+		droplet_batch.instance_count=ceili(droplets.size()/512.0)*512
 	droplet_batch.visible_instance_count = droplets.size()
 	for i in droplets.size():
 		var drop := droplets[i]

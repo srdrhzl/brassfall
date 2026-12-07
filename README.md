@@ -1,4 +1,4 @@
-# Brassfall v18.3
+# Brassfall v18.8
 
 Godot 4.7.2 için 3D hayatta kalma ve hikâye oyunu. Giriş sahnesi `game/main.tscn`.
 

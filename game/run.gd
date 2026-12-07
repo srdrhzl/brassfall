@@ -50,7 +50,8 @@ const SHOTGUN_FULL_RANGE := 15.0
 const TRIAL_PELLETS := 8
 const TRIAL_FLIGHT_SECONDS := 0.065
 const TRIAL_SPREAD := 0.039
-const PELLET_TRACE_LENGTH := 9.5
+const PELLET_TRACE_LENGTH := 16.0
+const PELLET_GAME_SPEED := 15.0 / 0.04
 const RICOCHET_OFFSET := 0.028
 const RICOCHET_SPEED := 0.61
 const RICOCHET_REACH := 3.6
@@ -721,7 +722,7 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 	projectile.segment_origin = muzzle
 	projectile.direction = direction
 	projectile.reach = ARENA.length() * 2.1
-	projectile.speed = projectile.reach / TRIAL_FLIGHT_SECONDS
+	projectile.speed = PELLET_GAME_SPEED if _is_shotgun(loadout) else projectile.reach / TRIAL_FLIGHT_SECONDS
 	projectile.spread_applied = true
 	if not rifle:
 		if index > 0:
@@ -790,6 +791,7 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 	# Bound the full horizontal sweep, including the extended crawl pose.
 	var end := start + direction * step
 	var sweep := Rect2(Vector2(start.x, start.z), Vector2.ZERO).expand(Vector2(end.x, end.z)).grow(3.0)
+	var exit_point := Vector3.INF
 	var target: Fighter
 	var hit_region := HitRegion.TORSO
 	for enemy in enemies:
@@ -800,6 +802,7 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 		if interval.x < step or (contact.is_empty() and interval.x == step):
 			step = interval.x
 			target = enemy
+			exit_point = start + direction * interval.y
 			hit_region = int(interval.z)
 
 	projectile.position = start + direction * step
@@ -819,7 +822,7 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 			_finish_tracer(projectile)
 			return false
 		var through := _is_shotgun(projectile.loadout) and not projectile.ricocheted and Vector2(target.position.x-projectile.shot_position.x,target.position.z-projectile.shot_position.z).length() <= SHOTGUN_FULL_RANGE
-		_projectile_impact(projectile, target, projectile.position, hit_region)
+		_projectile_impact(projectile, target, projectile.position, hit_region,exit_point)
 		if through:
 			projectile.hits += 1
 			return true
@@ -908,7 +911,7 @@ func _strike_surface(projectile: Projectile, normal: Vector3, surface: StringNam
 func _finish_tracer(projectile: Projectile) -> void:
 	if projectile.tracer != null:
 		combat_glow.end_projectile(projectile.tracer.get_instance_id())
-		var fade := 0.19 if _is_shotgun(projectile.loadout) or projectile.loadout == Loadout.AR else ProjectileFX.TRACER_FADE
+		var fade := 0.115 if _is_shotgun(projectile.loadout) or projectile.loadout == Loadout.AR else ProjectileFX.TRACER_FADE
 		effects.append({"node": projectile.tracer, "time": fade, "duration": fade, "kind": "tracer"})
 		projectile.tracer = null
 
@@ -1035,7 +1038,7 @@ func _leg_segment(enemy: Fighter, side: int) -> PackedVector3Array:
 func _range_points(distance: float) -> float:
 	return 10.0 if distance <= 8.0 else (7.0 if distance <= 10.0 else 5.0)
 
-func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, hit_region := HitRegion.TORSO) -> void:
+func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, hit_region := HitRegion.TORSO, exit_point := Vector3.INF) -> void:
 	var offset := projectile.shot_position - enemy.global_position
 	var distance := Vector2(offset.x, offset.z).length()
 	var points := float(DAMAGE_POINTS[projectile.loadout])
@@ -1077,12 +1080,15 @@ func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, 
 		_play_impact(point, count, head)
 	if is_instance_valid(enemy.zombie_rig) and not (head and enemy.hp <= 0):
 		enemy.zombie_rig.mark_entry(point, projectile.direction, hit_region)
+		if exit_point.is_finite(): enemy.zombie_rig.mark_entry(exit_point,-projectile.direction,hit_region)
 	var scatter := 9 if count == 1 else (22 if first_hit else 5)
-	if head and enemy.hp <= 0:
-		projectile_fx.blood_spray(point, projectile.direction, 23, 1.82, &"head")
-	else:
-		var surface := &"head" if head else (&"bone" if calf else &"flesh")
-		projectile_fx.blood_spray(point, projectile.direction, scatter, 1.48 if head else 1.32, surface)
+	var pump_action := projectile.loadout in [Loadout.HEAVY_SHOTGUN, Loadout.PUMP]
+	var split := pump_action and close_blast and hit_region==HitRegion.TORSO and _abdominal_hit(enemy,point)
+	var volume := 4 * (23 if head else scatter)
+	if split: volume *= 2
+	projectile_fx.blood_spray(point,-projectile.direction,volume if exit_point.is_finite() else volume*3,1.16)
+	if exit_point.is_finite():
+		projectile_fx.blood_spray(exit_point,projectile.direction,volume*2,1.65)
 
 	if close_blast:
 		_side_blast(projectile, enemy)
@@ -1090,12 +1096,20 @@ func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, 
 		var severed := _fatal_limb(enemy, hit_region, damage)
 		if close_blast and severed < 0 and not head:
 			severed = DeathVisual.Part.LEFT_ARM if enemy.to_local(point).x < 0.0 else DeathVisual.Part.RIGHT_ARM
-		_kill(enemy, projectile.direction, point, head, severed)
+		_kill(enemy, projectile.direction, point, head, severed,split)
 	elif forearm and is_instance_valid(enemy.zombie_rig):
 		_detach_arm(enemy, hit_region == HitRegion.LEFT_FOREARM, projectile.direction)
 	elif calf:
 		_damage_leg(enemy, hit_region, damage, projectile.direction)
 
+
+func _abdominal_hit(enemy: Fighter, point: Vector3) -> bool:
+	if not is_instance_valid(enemy.zombie_rig): return false
+	var torso := enemy.zombie_rig.torso_segment()
+	if torso.size()!=2: return false
+	var spine := torso[1]-torso[0]
+	var along := (point-torso[0]).dot(spine)/maxf(spine.length_squared(),0.0001)
+	return along >= -0.24 and along <= 0.50
 
 func _side_blast(projectile: Projectile, target: Fighter) -> void:
 	for other in enemies:
@@ -1506,7 +1520,7 @@ func _damage_player(damage: int) -> void:
 		_finish(false)
 
 
-func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := false, severed := -1) -> void:
+func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := false, severed := -1, split := false) -> void:
 	if not enemies.has(enemy):
 		return
 	if enemy.leaper and enemy.zombie_rig != null: enemy.zombie_rig.position.y = 0.0
@@ -1519,7 +1533,16 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 	if enemy.officer and not has_rifle and not is_instance_valid(rifle_drop):
 		_spawn_rifle(enemy.position, enemy.carried_rifle)
 	var head_center := _head_target(enemy).origin if head else Vector3.INF
-	var corpse := DeathVisual.spawn(self, enemy, camera, enemy.officer, direction, point, severed, random, enemy.missing_leg, enemy.zombie_rig, head_center)
+	var corpse: Node3D
+	if split:
+		corpse = preload("res://game/waist_split.gd").spawn(self,enemy,point,direction)
+	else:
+		if point.is_finite() and is_instance_valid(enemy.zombie_rig):
+			var patches := enemy.zombie_rig.entry_patches
+			for i in range(maxi(0,patches.size()-3),patches.size()):
+				projectile_fx.start_bleeding(patches[i],false)
+			if head or patches.is_empty(): projectile_fx.attach_bleeding(enemy.zombie_rig.skeleton,point)
+		corpse = DeathVisual.spawn(self, enemy, camera, enemy.officer, direction, point, severed, random, enemy.missing_leg, enemy.zombie_rig, head_center)
 	corpse.connect("piece_landed", projectile_fx.ground_splash)
 	corpse.connect("body_settled", _body_settled)
 	corpses.append(corpse)
@@ -2016,7 +2039,7 @@ func _process_effects(delta: float) -> void:
 			effects.remove_at(i)
 		elif effect.kind == "tracer":
 			var tracer := node as ProjectileFX.Tracer
-			(tracer.streak.material_override as ShaderMaterial).set_shader_parameter("visibility_weight", smoothstep(0.0, 0.13, effect.time))
+			(tracer.streak.material_override as ShaderMaterial).set_shader_parameter("visibility_weight", smoothstep(0.0, 1.0, effect.time / effect.duration))
 		elif effect.kind == "rocket_blast":
 			node.scale += Vector3.ONE * delta * 13.0
 		elif effect.kind == "rocket_smoke":
