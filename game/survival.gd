@@ -19,6 +19,18 @@ static func composition(wave: int) -> Vector2i:
 		return OPENING_WAVES[index]
 	return Vector2i(80, 50) + Vector2i(2, 3) * (index - 6)
 
+# Packs of infected animals that join a wave, spread over its spawn window.
+static func animal_packs(wave: int) -> int:
+	if wave < 2:
+		return 0
+	return mini(8, 1 + floori((wave - 2) * 0.6))
+
+# Chance that a walker spawns as a mutated giant.
+static func giant_share(wave: int) -> float:
+	if wave < 4:
+		return 0.0
+	return minf(0.06, 0.015 * (wave - 3))
+
 static func quota(wave: int) -> int:
 	var mix := composition(wave)
 	return mix.x + mix.y

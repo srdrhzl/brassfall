@@ -14,4 +14,5 @@ static func sound(path: String) -> AudioStream:
 		return load(path) as AudioStream
 	if not FileAccess.file_exists(path): return null
 	if path.ends_with(".mp3"): return AudioStreamMP3.load_from_file(path)
+	if path.ends_with(".ogg"): return AudioStreamOggVorbis.load_from_file(path)
 	return AudioStreamWAV.load_from_buffer(FileAccess.get_file_as_bytes(path))

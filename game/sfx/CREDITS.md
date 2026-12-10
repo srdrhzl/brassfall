@@ -1,0 +1,12 @@
+# Sound credits
+
+All files in this folder are CC0 1.0 (public domain). Attribution is not required; sources
+are listed so they can be checked. Files were trimmed, converted to mono 44.1 kHz Ogg Vorbis
+and loudness-normalised.
+
+| Files | Source | Licence |
+|---|---|---|
+| step_earth_*, step_stone_*, step_gravel_* | Kenney "Impact Sounds" (footstep_grass, footstep_concrete, footstep_snow) via https://github.com/Boyquotes/kenney-impact-sounds-for-godot | CC0 1.0 |
+| step_blood_* | "25 CC0 mud SFX", https://opengameart.org/content/25-cc0-mud-sfx | CC0 1.0 |
+| step_body_* | "Squish sounds effects", https://opengameart.org/content/squish-sounds-effects | CC0 1.0 |
+| stomp_body_* | "8 wet squish, slurp impacts", https://opengameart.org/content/8-wet-squish-slurp-impacts | CC0 1.0 |

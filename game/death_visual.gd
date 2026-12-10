@@ -115,6 +115,8 @@ static func spawn(parent: Node3D, actor: Node3D, camera: Camera3D, officer: bool
 		if death._missing_part == death._severed:
 			death._severed = -1
 	death._loose_spin = death._mirror * random.randf_range(4.0, 6.5)
+	# The collapse is animated every frame, not every physics tick.
+	death.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	parent.add_child(death, true)
 	actor.reparent(death)
 	death._rig = Node3D.new()
@@ -178,6 +180,7 @@ static func spawn_lost_limb(parent: Node3D, camera: Camera3D, floor_y: float, of
 	limb._impact = direction.slide(Vector3.UP).normalized()
 	limb._fall_axis = limb._impact if not limb._impact.is_zero_approx() else limb._side_axis.cross(Vector3.UP).normalized()
 	limb._loose_spin = 5.4
+	limb.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	parent.add_child(limb, true)
 	limb._rig = Node3D.new()
 	limb.add_child(limb._rig)

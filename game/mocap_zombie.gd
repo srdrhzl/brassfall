@@ -50,6 +50,11 @@ var clip: StringName = &"idle"
 var dead := false
 var collapse_left := 0.0
 var has_crawl_strike := false
+# Locomotion posed every rendered frame instead of every physics tick (near, visible infected).
+var render_driven := false
+var _render_state: StringName = &"idle"
+var _render_speed := 0.0
+var _render_continued := false
 
 
 static var packed_models: Dictionary[String, PackedScene] = {}
@@ -97,9 +102,12 @@ static func attach(actor: Node3D, officer: bool, style: int = 1) -> Node3D:
 
 
 func _initialize_clips() -> void:
-	for name in [&"idle", &"walk", &"chase", &"crawl"]:
+	for name in [&"idle", &"walk", &"chase", &"chase_fast", &"crawl"]:
 		if animation.has_animation(name):
 			animation.get_animation(name).loop_mode = Animation.LOOP_LINEAR
+	for name in SMOOTHED_CLIPS:
+		if animation.has_animation(name):
+			smooth_clip(animation.get_animation(name), SMOOTHED_CLIPS[name])
 	for name in [&"melee", &"crawl_melee", &"walk_to_crawl", &"death_back", &"death_hit_back", &"crawl_death"]:
 		if animation.has_animation(name):
 			animation.get_animation(name).loop_mode = Animation.LOOP_NONE
@@ -126,6 +134,67 @@ func _initialize_clips() -> void:
 	set_process(false)
 
 
+# The run clips were captured at 30 fps with large joint turns between keys; a sprinter's
+# arm moved up to 41 degrees from one key to the next. These clips are resampled at 60 fps
+# with a short loop-aware smoothing window so limbs pass through the in-between angles.
+const SMOOTHED_CLIPS := {&"chase_fast": 2, &"chase": 1, &"melee_fast": 1}
+
+static func smooth_clip(clip: Animation, radius: int) -> void:
+	if clip.has_meta("smoothed"):
+		return
+	clip.set_meta("smoothed", true)
+	var looped := clip.loop_mode == Animation.LOOP_LINEAR
+	for track in clip.get_track_count():
+		var kind := clip.track_get_type(track)
+		var count := clip.track_get_key_count(track)
+		if count < 4 or not kind in [Animation.TYPE_ROTATION_3D, Animation.TYPE_POSITION_3D]:
+			continue
+		var rotation := kind == Animation.TYPE_ROTATION_3D
+		# Sample at twice the key rate, then smooth.
+		var span := clip.length
+		var steps := (count - 1) * 2 if not looped else count * 2
+		var samples := []
+		var previous := Quaternion.IDENTITY
+		for i in steps + 1:
+			var at := minf(span, span * i / float(steps))
+			if rotation:
+				var q: Quaternion = clip.rotation_track_interpolate(track, at)
+				if i > 0 and q.dot(previous) < 0.0:
+					q = -q
+				previous = q
+				samples.append(q)
+			else:
+				samples.append(clip.position_track_interpolate(track, at))
+		var smoothed := []
+		var last := samples.size() - 1
+		for i in samples.size():
+			var total = Quaternion(0, 0, 0, 0) if rotation else Vector3.ZERO
+			var weight := 0.0
+			for offset in range(-radius * 2, radius * 2 + 1):
+				var j := i + offset
+				if looped:
+					j = posmod(j, last)
+				else:
+					j = clampi(j, 0, last)
+				var w := float(radius * 2 + 1 - absi(offset))
+				var value = samples[j]
+				if rotation and (value as Quaternion).dot(samples[i]) < 0.0:
+					value = -(value as Quaternion)
+				total += value * w
+				weight += w
+			smoothed.append((total / weight).normalized() if rotation else total / weight)
+		if looped:
+			smoothed[last] = smoothed[0]
+		while clip.track_get_key_count(track) > 0:
+			clip.track_remove_key(track, 0)
+		for i in smoothed.size():
+			var at := span * i / float(steps)
+			if rotation:
+				clip.rotation_track_insert_key(track, at, smoothed[i])
+			else:
+				clip.position_track_insert_key(track, at, smoothed[i])
+
+
 func _find_bone(candidates: Array) -> int:
 	for name: StringName in candidates:
 		var index := skeleton.find_bone(name)
@@ -138,8 +207,11 @@ static func ground_speed(state: StringName, playback_rate: float) -> float:
 	return float(MOVEMENT_SPEEDS[state]) * MODEL_SCALE * playback_rate
 
 
-func locomote(state: StringName, speed: float, delta: float) -> void:
+# With per_frame, this only picks the clip and its rate; _process poses the skeleton on
+# every rendered frame, so fast limbs pass through more in-between angles at high refresh rates.
+func locomote(state: StringName, speed: float, delta: float, per_frame := false) -> void:
 	if collapse_left > 0.0:
+		_set_render_driven(false)
 		collapse_left = maxf(0.0, collapse_left - delta)
 		_advance_pose(delta)
 		return
@@ -159,6 +231,13 @@ func locomote(state: StringName, speed: float, delta: float) -> void:
 			animation.seek(CRAWL_STRIKE_END_IN_LOOP)
 	elif not is_equal_approx(animation.get_playing_speed(), pace):
 		animation.play(state, -1.0, pace)
+	if per_frame:
+		_render_continued = was_upright and (render_driven or _render_continued)
+		_render_state = state
+		_render_speed = speed
+		_set_render_driven(true)
+		return
+	_set_render_driven(false)
 	_advance_pose(delta)
 	_shape_gait(state,speed,delta)
 	if speed > 0.004 and state in [&"walk", &"chase", &"chase_fast"]:
@@ -228,12 +307,14 @@ func _shape_gait(state: StringName,speed: float,delta: float) -> void:
 
 func _step_contacts(continued: bool) -> void:
 	var floor_height := global_position.y
+	# Heights were measured on a walker; a scaled giant lifts its feet proportionally higher.
+	var size := global_basis.get_scale().y / MODEL_SCALE
 	for i in _feet.size():
 		if _feet[i] < 0:
 			continue
 		var at := skeleton.to_global(skeleton.get_bone_global_pose(_feet[i]).origin)
 		var was_lifted := continued and _foot_lifted[i] == 1
-		var threshold := FOOT_PLANT_HEIGHT if was_lifted else FOOT_LIFT_HEIGHT
+		var threshold := (FOOT_PLANT_HEIGHT if was_lifted else FOOT_LIFT_HEIGHT) * size
 		var lifted := at.y - floor_height > threshold
 		if was_lifted and not lifted:
 			at.y = floor_height
@@ -241,7 +322,15 @@ func _step_contacts(continued: bool) -> void:
 		_foot_lifted[i] = int(lifted)
 
 
+func _set_render_driven(enabled: bool) -> void:
+	if enabled == render_driven:
+		return
+	render_driven = enabled
+	set_process(enabled or dead)
+
+
 func enter_crawl() -> void:
+	_set_render_driven(false)
 	clip = &"walk_to_crawl"
 	animation.speed_scale = 1.36
 	animation.play(clip, 0.07)
@@ -250,6 +339,7 @@ func enter_crawl() -> void:
 
 
 func begin_attack(crawling: bool) -> float:
+	_set_render_driven(false)
 	var attacks := [&"melee", &"melee_alt", &"melee_fast"]
 	clip = attacks[strike_index % attacks.size()]
 	if not animation.has_animation(clip): clip = &"melee"
@@ -406,6 +496,7 @@ func limb_segment(part: StringName) -> PackedVector3Array:
 
 
 func play_death(direction: Vector3, crawling: bool) -> float:
+	_set_render_driven(false)
 	_clear_hit_pose()
 	_reaction_time = 0.0
 	dead = true
@@ -429,6 +520,15 @@ func play_death(direction: Vector3, crawling: bool) -> float:
 
 
 func _process(delta: float) -> void:
+	if render_driven and not dead:
+		_advance_pose(delta)
+		_shape_gait(_render_state, _render_speed, delta)
+		if _render_speed > 0.004 and _render_state in [&"walk", &"chase", &"chase_fast"]:
+			_step_contacts(_render_continued)
+			_render_continued = true
+		else:
+			_render_continued = false
+		return
 	if dead and animation.is_playing():
 		animation.advance(delta)
 	for index in collapsed_bones:

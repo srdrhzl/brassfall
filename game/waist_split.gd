@@ -30,6 +30,7 @@ static var _prepared := {}
 static func prepare(mesh: ArrayMesh) -> Dictionary:
 	if _prepared.has(mesh): return _prepared[mesh]
 	var arrays := mesh.surface_get_arrays(0)
+	var source_arrays := arrays.duplicate()
 	var rest: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
 	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
@@ -67,7 +68,7 @@ static func prepare(mesh: ArrayMesh) -> Dictionary:
 	arrays[Mesh.ARRAY_TEX_UV2] = coords
 	var live := ArrayMesh.new()
 	live.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],mesh.get_meta("lods",{}))
-	var data := {"rest": rest, "bones": bones, "weights": weights, "crossings": crossings, "factors": factors, "live": live}
+	var data := {"rest": rest, "bones": bones, "weights": weights, "crossings": crossings, "factors": factors, "live": live, "arrays": source_arrays}
 	_prepared[mesh] = data
 	return data
 

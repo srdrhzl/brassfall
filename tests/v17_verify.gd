@@ -74,7 +74,7 @@ func verify():
 		wheel.pressed=true
 		wheel.button_index=MOUSE_BUTTON_WHEEL_DOWN
 		r._input(wheel)
-	check(r.zoom_level==4,"four zoom levels")
+	check(is_equal_approx(r.zoom_level,pow(r.ZOOM_STEP,3)),"fine zoom steps")
 	r.zoom_level=1
 	r._spawn_enemy()
 	var coast=r.enemies.back()
@@ -262,6 +262,8 @@ func verify():
 	for e in r.enemies.duplicate():
 		r.enemies.erase(e)
 		e.queue_free()
+	# Infected animal packs from the earlier schedule checks are hostiles too.
+	r.creatures.clear_all()
 	r.score=87654321
 	r.wave=30
 	r._prepare_wave()
