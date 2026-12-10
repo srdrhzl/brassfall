@@ -52,3 +52,65 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 - Saçma ölüm sırası (1b).
 - Co-op için girdi komutu ve RNG ayrımı (1c).
 - Elle oynanış testi Serdar'da.
+
+## 2026-12-11, Tur 2
+
+### İstenenler (Serdar, video eki ile)
+1. Fizik interpolasyonu (120 FPS için).
+2. Hızlı koşan (hırçın) zombilerin elleri 90°'den 40°'ye tek seferde atlıyor; 90-89-88… diye akıcı geçsin.
+3. AK-47 ile kalabalığa girip tararken hâlâ takılıyor.
+4. Gerçekçi adım sesi; cesetlerin üzerinden geçerken "vıcık vıcık" basma sesi.
+5. Zoom ya çok yakın ya çok uzak; milimetrik zoom.
+6. Oyun kendini tekrar ediyor: zombileşen hayvanlar (modelleriyle), dev gibi uzun boylu mutant zombiler.
+7. Referans videodaki gibi dinamik bir motor. Hedef: Crimsonland'in 2026 3D versiyonu; altyapıyı kur.
+8. Onay: Yalnızca CC0 varlık indirilebilir, kaynaklar CREDITS dosyasına yazılsın ("Evet, CC0 indir").
+
+### Yapılanlar (ayrıntı ve sayılar `OPUS.md` → "Tur 2")
+
+**1. Fizik interpolasyonu:**
+- Açıldı. Efekt, havuz ve HUD düğümlerinde kapalı.
+- Kamera render karesinde interpolasyonlu oyuncuyu takip ediyor.
+- Bu sırada interpolasyonun ortaya çıkardığı NaN doğma hatası bulundu ve düzeltildi.
+
+**2. Kol atlaması:**
+- Hızlı klipler 2× örneklenip yumuşatıldı.
+- Yakındaki zombiler her render karesinde pozlanıyor.
+- 60 Hz'de en büyük kol adımı 20.8° → 11.8°, 120 Hz'de 5.9°.
+
+**3. AK takılması:**
+- Ceset arşivleme GPU geri okumasından iş parçacığında CPU skinning'e taşındı.
+- AK'da en kötü kare 59–110 → 31–41 ms.
+
+**4. Adım sesleri:**
+- Toprak, taş, çakıl, kan/çamur ve ceset setleri (toplam 35 CC0 kayıt).
+- Ceset üstünde ıslak ezilme sesi, dev için gümleyen adım.
+
+**5. Zoom:**
+- Tekerlek başına %7 adım, aralık 0.55–3.2.
+- Touchpad pinch, `+`/`-` tuşları ve numpad.
+
+**6. Hayvanlar ve dev:**
+- Zombi köpek ve kurt sürüleri (Quaternius CC0 modelleri, enfekte kürk shader'ı).
+- Saldırı: çömel, atıl, ısır, kaç.
+- Mutasyona uğramış dev: 1.9× boy, 7× can, ağır vuruş.
+- Pompalıda dev zombiyi tek karede öldüren gizli bir hata bulundu ve düzeltildi.
+
+**7. Dinamik dünya:**
+- Mermiyle itilen sandık ve variller.
+- 3 isabette patlayan kırmızı variller: zincirleme patlama, zombi öldürme, objeleri fırlatma.
+- Yürüyenler objeleri itiyor, patlamada kamera sarsılıyor.
+
+**8. Kaynaklar:** `game/sfx/CREDITS.md`, `game/creatures/CREDITS.md`, hepsi CC0.
+
+**Testler:**
+- v17: 65/65 (iki test güncellendi, gerekçe `OPUS.md`'de).
+- wounds: 19/19.
+- Yeni senaryolar: hayvanlar, objeler, kalabalık maliyeti.
+- Benchmark (72 zombi): pompalı 114 fps, AK 90 fps (makine oynaması 2–3×).
+
+**Exe:** `Brassfall_opus_perf.exe` (Serdar'ın İndirilenler klasöründe).
+
+**Elle denenmesi gerekenler:**
+- 120/144 Hz ekranda his.
+- Hayvan ve dev sıklığı ile hasar dengesi.
+- Varil patlamasının oyuncuya verdiği hasar.

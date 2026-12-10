@@ -143,3 +143,186 @@ Laptop güç durumu yüzünden aynı exe'nin iki koşusu arasında 2–3 kat far
 | `firsts` | İlk ve ikinci olay maliyetleri |
 | `remains 30` | Bölünme maliyeti ve arşiv sonrası kare |
 | `crowd 72` | Kalabalık tick maliyeti (animasyon, gölge varyantları) |
+
+---
+
+# Tur 2 (2026-12-11): 120 FPS interpolasyon, animasyon, ses, zoom, hayvanlar, dev, fizik objeleri
+
+Serdar'ın isteği (özet): fizik interpolasyonu (120 FPS), hızlı zombilerin kollarının
+açıdan açıya atlaması, AK ile kalabalıkta takılma, gerçekçi adım ve ceset üstü "vıcık" sesi,
+milimetrik zoom, zombileşmiş hayvanlar ve mutant dev, referans videodaki gibi dinamik dünya,
+"Crimsonland tarzı 3D" için altyapı. Dış varlık olarak yalnızca CC0 indirildi (onaylı).
+
+## Ne değişti, neden
+
+### 1. Fizik interpolasyonu (`project.godot`, `run.gd`, `death_visual.gd`, `actor_art.gd`)
+- `physics/common/physics_interpolation=true`. Fizik 60 Hz'de kalıyor, ekran 120/144 Hz'de iki fizik adımı arasında yumuşak çiziliyor.
+- Fizik dışı hareket eden veya havuzdan yeniden kullanılan düğümlerde interpolasyon kapalı:
+  - `projectile_fx`, `combat_glow`, `gun_vfx`, `casings`, `remains`, `landing_fx`, HUD,
+  - ceset ve kopan uzuv görselleri, aktör sprite'ı.
+  - Açık kalsalar bir karelik "sürüklenme" görülürdü.
+- **Kamera:** interpolasyon kapalı. `_process` içinde `player.get_global_transform_interpolated()` ile takip ediyor (`_follow_camera`).
+  - Kök neden: interpolasyon açıkken kamera ilk kare çizilmeden önce birim dönüşümle ışın atıyordu.
+  - Sonuç: ekran kenarı doğma noktası NaN oluyordu ("Volume can't be set to NaN").
+  - Bu, v17'de "zombie walks around wagon" ve "nonlethal shot marks survivor" testlerini deterministik biçimde düşürüyordu.
+  - `_spawn_enemy` artık yatay ışını atlıyor ve NaN konumda güvenli noktaya düşüyor.
+- Isınma sonunda `player.reset_physics_interpolation()` çağrılıyor.
+- Ölçüm (`smooth` senaryosu, ~200 fps): kamera interpolasyonsuz 239 karenin 59'unda hareket ediyordu. Şimdi 239/239 karede, adım ~0.0074.
+
+### 2. Hızlı zombilerde kolların atlaması (`mocap_zombie.gd`)
+- Kök neden: mocap klipleri 30 fps anahtar karelerden ve doğrusal ara değerden oluşuyor.
+  - `chase_fast` hızında kol bir fizik adımında 20.8°'ye kadar sıçrıyordu.
+  - Poz yalnızca fizik adımında güncellendiği için 120 Hz ekranda da aynı sıçrama görünüyordu.
+- `smooth_clip()`: `chase_fast` (yarıçap 2), `chase` ve `melee_fast` (yarıçap 1) klipleri yükleme anında 2× anahtar hızında yeniden örnekleniyor.
+  - Üçgen ağırlıklı, döngüyü bilen bir pencereyle yumuşatılıyor. Quaternion yarıküreleri hizalanıyor.
+  - Klip başına bir kez, ~13 ms.
+- Yakındaki görünen zombiler artık **her render karesinde** pozlanıyor:
+  - Kalabalıkta 6 m, normalde 10 m içinde.
+  - `locomote(..., per_frame)` ve `_process` içinde `_advance_pose`.
+  - Uzaktakiler eski LOD ile devam ediyor.
+- `still_time` histerezisi: hız 0.25 sn boyunca sıfıra yakın kalmadan idle klibine geçilmiyor. Böylece yürü↔dur titremesi kalktı.
+- Kübik ara değer denendi ve reddedildi: döngü dikişinde 175° takla atıyordu, maliyeti de 2×'ti.
+- Ölçüm (`animdump`, `chase_fast`, pace 1):
+
+  | Ölçü | Önce | Sonra |
+  |---|---|---|
+  | 60 Hz en büyük adım | 20.8° | 11.8° |
+  | 120 Hz render pozlamada en büyük adım | — | 5.9° |
+  | Sarsıntı (jerk) | 9.6 | 2.5 |
+  | Advance maliyeti | 32–34 µs | 32–34 µs (değişmedi) |
+
+### 3. AK ile kalabalıkta takılma (`corpse_bake.gd` yeni, `waist_split.gd`, `run.gd`)
+- Kök neden: ölen her zombi arşivlenirken `bake_mesh_from_current_skeleton_pose` GPU'dan geri okuma yapıyordu. AK'nın hızlı ölümlerinde bu art arda 59–110 ms'lik karelere yol açıyordu.
+- Yeni yol:
+  - Skin matrisleri (`bone_global_pose * bind_pose`) yakalanıyor.
+  - Pozlanmış pozisyon, normal ve tanjant `WorkerThreadPool` iş parçacığında CPU'da hesaplanıyor.
+  - Hazır olunca `_process` ArrayMesh'i kurup damgalıyor.
+  - Aynı kıyafet ve poz anahtarı için önbellek var.
+  - `_exit_tree` bekleyen işleri bekliyor.
+- İlk ölçüm: AK fazında en kötü kare 59–110 → 31.5 ms.
+
+### 4. Adım sesleri (`footsteps.gd`, `asset_io.gd`, `game/sfx/`)
+- Zemine göre kayıtlı CC0 adım setleri: `earth` 5, `stone` 5, `gravel` 5, `blood` 8 (çamur, "vıcık"), `body` 8 (ıslak ezilme).
+- Ceset üstüne basınca `body` seti çalıyor, oyuncuda ayrıca kan veya ezilme katmanı ekleniyor.
+- Aynı klip arka arkaya iki kez çalınmıyor.
+- `.ogg` yükleme desteği eklendi (`AudioStreamOggVorbis.load_from_file`).
+- Ceset tespiti:
+  - `_body_settled` ceset hücrelerini işaretliyor (`body_cells`).
+  - Yeni düşmüş ama henüz oturmamış cesetler `_on_body()` ile yakalanıyor.
+- Kaynaklar ve lisanslar: `game/sfx/CREDITS.md` (Kenney + OpenGameArt, hepsi CC0).
+- Dönüştürme: ffmpeg, mono 44.1 kHz, sessizlik kırpma, fade, loudnorm, Vorbis q4. Toplam 308 KB.
+
+### 5. Milimetrik zoom (`run.gd`)
+- Dört sabit seviye yerine sürekli zoom:
+  - Aralık 0.55–3.2.
+  - Her tekerlek çentiğinde %7 adım.
+  - Hassas touchpad'lerde tekerleğin `factor` değeri kullanılıyor.
+  - Touchpad pinch (`InputEventMagnifyGesture`) destekleniyor.
+  - Klavye: `+`, `-` ve numpad `+`, `-`.
+- Kamera boyutu her karede yumuşak geçiyor.
+- `tests/v17_verify.gd`: "four zoom levels" kontrolü yeni davranışa göre "fine zoom steps" olarak güncellendi.
+
+### 6. Zombileşmiş hayvanlar (`infected_creatures.gd` yeni, `run.gd`, `survival.gd`)
+- **Modeller:**
+  - Quaternius "Animal Pack Vol.2" (CC0) köpek ve kurt, `game/creatures/` altında.
+  - Çalışma anında `FBXDocument` ile yükleniyor, editör import'u gerekmiyor.
+  - İskelete göre gerçek boya ölçekleniyor (köpek 1.05 m, kurt 1.55 m) ve -Z'ye çevriliyor.
+  - Şablon `PackedScene` olarak önbellekte tutuluyor. Statik değişkende düğüm tutmak çıkışta segfault veriyordu, düzeltildi.
+- **Görünüm:** "enfekte kürk" shader'ı (uyuz lekeleri ve kanlı yırtıklar).
+- **Davranış:**
+  - Zikzaklı sürü koşusu ve birbirinden ayrılma.
+  - Avın üstüne yığılmıyor, ısırma mesafesinde dolanıyor.
+  - Saldırı döngüsü: çömelme (0.22 sn) → atılma ve ısırma (0.30 sn) → geri sıçrayıp kaçma (vur-kaç).
+  - Isırık: köpek 9, kurt 15 hasar.
+  - Ölünce yana devriliyor, kayıp duruyor; kan lekesi ve "ceset" adım sesi bırakıyor. 14 sn sonra yere gömülüyor (en fazla 24 leş).
+- **İsabet:**
+  - Hayvanın zemin izinde duran uzun bir elipsoit kullanılıyor. Tepeden bakan oyunda alçak hayvan, mermi izini nerede keserse oradan vuruluyor.
+  - Önceki sorun: namlu en fazla 32° eğildiği için yakındaki köpeğin üstünden geçiliyordu.
+  - Gövdenin ön %20'si kafa sayılıyor.
+  - Namlu dibindeki hayvan için ilk adımda ışın namlunun 0.9 m gerisinden başlıyor.
+  - İmleç hayvanın üstündeyken nişan noktası hayvana kilitleniyor.
+- **Dalga:**
+  - Sürüler yürüyen zombi kotasına ek olarak kendi takvimleriyle geliyor (`Survival.animal_packs`). 2. dalgadan itibaren dalga başına 1–8 sürü.
+  - 4. dalgadan sonra %35 kurt, diğerleri 2–3'lü köpek sürüsü.
+  - Aynı anda en fazla 16 hayvan.
+  - Dalga, yaşayan hayvan kalmayınca bitiyor.
+  - Bilerek ayrı takvim seçildi: v17'nin "60 second schedule" ve kota testleri aynen geçiyor.
+- **Diğer:** roket ve varil patlamaları hayvanları da öldürüyor. Açılış ısınmasında her tür bir kez çiziliyor.
+
+### 7. Mutasyona uğramış dev (`run.gd`, `mocap_zombie.gd`, `footsteps.gd`)
+- 4. dalgadan sonra sprinter ve leaper olmayan yürüyenlerin %1.5–6'sı dev oluyor.
+- Fiziksel özellikler: 1.9× boy, 7× can, %80 tempo. Adım boyu ölçekle büyüdüğü için yer hızı yaklaşık normal yürüyen kadar.
+- Saldırı: daha uzun menzil, 34 hasarlık vuruş.
+- İsabet hacimleri (gövde, kafa, kol, bacak) `bulk` ile ölçekleniyor.
+- Kafa vuruşu ve yakın pompalı patlaması deve anında ölüm vermiyor. Kafa hâlâ 2.2× hasar alıyor.
+- Ayak izi eşikleri ölçekle büyüyor.
+- Her adımda toz kaldırıyor ve 16 m'ye kadar duyulan derin, gümleyen bir adım sesi var.
+- "Mutasyona uğramış dev yaklaşıyor" uyarısı gösteriliyor.
+- **Bu sırada bulunan hata:** pompalının "yakında delip geçen saçma" kuralı saçmayı hedefin içinden devam ettiriyordu. Hedef ölmeyince saçma bir sonraki adımda aynı hedefi yeniden vuruyordu (aynı karede onlarca kez). Normal zombiler zaten ilk saçmada öldüğü için görünmüyordu, dev tek karede ölüyordu. Artık saçma yalnızca öldürdüğü gövdenin içinden geçiyor.
+
+### 8. Dinamik dünya: fizik objeleri (`physics_props.gd` yeni, `run.gd`)
+- Referans videodaki gibi Jolt `RigidBody3D` objeler:
+  - kırmızı patlayıcı varil,
+  - gri metal varil,
+  - tahta sandık.
+- Yerleşim: hayatta kalma modunda 9 küme (14 civarı obje), oyuncudan ve arabadan uzakta. Obje zemini görünmez bir `WorldBoundaryShape3D`.
+- **Mermiye tepki:**
+  - Mermi objeyi isabet noktasından itiyor; impuls silah gücüyle orantılı.
+  - Metalde kıvılcım çıkıyor, mermi orada duruyor.
+  - Bir pompalı atışı sandığı ~1–1.5 m kaydırıyor.
+- **Kırmızı varil:**
+  - 3 isabette fitil alıyor: dönme sarsıntısı, 0.55 sn sonra patlama.
+  - Patlama 3.4 m içindeki zombi ve hayvanları öldürüyor, oyuncuya mesafeye göre hasar veriyor.
+  - Çevredeki objeleri havaya fırlatıyor; menzildeki diğer kırmızı variller zincirleme patlıyor.
+- **İtiş:** oyuncu, zombiler ve hayvanlar objeleri omuzlayıp itiyor.
+  - Maliyet: 2 m ızgara ile 72 zombi + 16 hayvan + 14 objede tik başına ~0.14 ms.
+  - İlk sürüm 0.34 ms'ydi.
+- **Ortak patlama:**
+  - Roket patlaması ortak `_explode()` fonksiyonuna taşındı.
+  - Patlamada kamera sarsıntısı var (`camera_shake`, sönümlü).
+  - Başka kod kamerayı taşırsa takip oradan devam ediyor.
+
+## Çalıştırılan testler ve sonuçlar
+Bu dalın son hali; Jolt ve interpolasyon açık; dışa aktarılmış exe'ye repo dosyaları bindirilerek.
+
+| Test | Sonuç |
+|---|---|
+| `tests/v17_verify.gd` | **65/65 PASS**, çıkış kodu 0 |
+| `wounds184` | **19/19 PASS** |
+| `tests/opus/infected_animals.gd` (5 hayvan + dev + yürüyen) | Hayvanlar kovalıyor, ısırıyor (3–9 ısırık), 5/5 hayvan ve dev öldürülüyor, dev 7 pompalı atışında ölüyor, en kötü kare 28 ms (ekran görüntüsü kaydı kapalıyken) |
+| `tests/opus/physics_props.gd` | Sandık 1.0–1.5 m itiliyor, varil patlıyor, yanındaki 3 zombi ölüyor, zincirleme ikinci varil patlıyor, en kötü kare 23 ms |
+| `tests/opus/crowd_new_systems.gd` | Tik başına: 16 hayvan 155–186 µs, obje itme 142 µs, 72 zombi `_move_enemies` 2.3–2.6 ms |
+| `frame_benchmark` (72 zombi, 1280x720, vsync kapalı) | Pompalı 114 fps (p95 15.1 ms), AK 90 fps (p95 16.9, maks 40.8 ms), boşta 100 fps, fizik tick toplamı 6.65 ms |
+
+Benchmark notları:
+- Aynı makinede koşudan koşuya 2–3× oynama var.
+- Tur 1 sonunda AK 76–96 fps, pompalı 137–159 fps ölçülmüştü.
+- AK'nın en kötü karesi 59–110 ms'den 31–41 ms'ye düştü.
+
+Diğer kontroller:
+- Ses kontrolü (`sndcheck`): tüm setler yükleniyor ve çalıyor.
+- Görsel kontrol (ekran görüntüleri):
+  - kanlı kürklü kurt ve köpek sürüsü,
+  - yana devrilmiş leşler ve kan gölü,
+  - devin boy farkı,
+  - varil patlaması sonrası fırlayan sandık ve devrilen varil.
+- "resources still in use at exit" uyarısı GitHub'daki temel sürümde de var, bu turdan gelmiyor.
+
+**Oynanabilir exe:** `Brassfall_opus_perf.exe`, Jolt ve interpolasyon açık. `--quit-after` ile açılış duman testi hatasız.
+
+## Testte yapılan değişiklikler
+- `tests/v17_verify.gd`:
+  - "four zoom levels" → "fine zoom steps": zoom artık sürekli.
+  - "finale" öncesinde `r.creatures.clear_all()` eklendi. Test yalnızca zombileri temizliyordu, önceki takvim kontrollerinde doğan hayvan sürüleri dalga sonunu engelliyordu.
+
+## Doğrulanamayanlar
+- Gerçek 120/144 Hz ekranda elle oynanış hissi. Ölçümler dummy ses ve pencereli modda alındı.
+- Hayvan ve dev dengesi (hasar, sıklık) elle oynanıp ayarlanmalı. Sayılar tek yerde: `KINDS`, `Survival.animal_packs` / `giant_share`, `_make_giant`.
+- Hayvan modellerinde koşu, saldırı ve ölüm klibi yok. Bunlar prosedürel (gövde zıplaması, eğilme, devrilme). Yürüme klibi hıza göre hızlandırılıyor.
+- Hikâye modunda objeler ve hayvanlar yok (yalnızca hayatta kalma).
+
+## Crimsonland tarzı 3D için sonraki altyapı önerileri
+- Hasar ve isabet geometrisini tek "Hurtbox" arayüzünde toplamak. Şu an zombi, hayvan ve obje üç ayrı yol.
+- Silah ve perk verisini `Resource` dosyalarına taşımak (veri odaklı silah/perk listesi).
+- Yerden toplanan güçlendirmeler.
+- Kalabalık animasyonunu GPU'ya (VAT) taşıyıp 300+ düşmana çıkmak.
