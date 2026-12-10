@@ -10,3 +10,5 @@ window/stretch/mode="canvas_items"
 [rendering]
 renderer/rendering_method="gl_compatibility"
 environment/defaults/default_clear_color=Color(0.15,0.17,0.14,1)
+[physics]
+3d/physics_engine="Jolt Physics"
