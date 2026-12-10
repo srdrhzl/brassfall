@@ -18,6 +18,7 @@ const ProjectileFX := preload("res://game/projectile_fx.gd")
 const ProjectileSurfaces := preload("res://game/projectile_surfaces.gd")
 const CombatAudio := preload("res://game/combat_audio.gd")
 const DeathVisual := preload("res://game/death_visual.gd")
+const WaistSplit := preload("res://game/waist_split.gd")
 const CORPSE_LIMIT := 16
 enum HitRegion { LEFT_CALF = -1, TORSO = 0, RIGHT_CALF = 1, HEAD = 2, LEFT_FOREARM = 3, RIGHT_FOREARM = 4, LEFT_UPPER_ARM = 5, RIGHT_UPPER_ARM = 6, LEFT_THIGH = 7, RIGHT_THIGH = 8 }
 
@@ -273,6 +274,7 @@ func _ready() -> void:
 	add_child(infected_audio)
 	add_child(landing_fx)
 	add_child(footsteps)
+	_warm_infected()
 	player = _create_fighter(false, true)
 	player.position = Vector3(-1.2,0,4.2)
 	_set_weapon(0)
@@ -283,6 +285,117 @@ func _ready() -> void:
 	_create_audio()
 	_prepare_wave()
 	_update_hud()
+	_warm_effects()
+
+
+# Load every infected outfit and its split data while the run is being built.
+# The first infected of each kind otherwise stalls the frame in which it appears.
+func _warm_infected() -> void:
+	var holder := Node3D.new()
+	add_child(holder)
+	for style in 3:
+		var rig := MocapZombie.attach(holder, false, style)
+		if rig != null and rig.outfit != null:
+			WaistSplit.prepare(rig.outfit.mesh)
+	holder.free()
+
+
+# Draw every combat effect once, far outside the arena and under a black cover, before
+# play starts. The first shot, kill and split otherwise wait for shader compilation.
+# Everything the warm-up changes is restored, so the run starts in the same state.
+func _warm_effects() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var cover := CanvasLayer.new()
+	cover.layer = 128
+	var shade := ColorRect.new()
+	shade.color = Color.BLACK
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	cover.add_child(shade)
+	add_child(cover)
+	var muted := AudioServer.is_bus_mute(0)
+	AudioServer.set_bus_mute(0, true)
+	var home_player := player.position
+	var home_camera := camera.position
+	var kept_ammo: Array = ammo.duplicate()
+	var kept_salvo := salvo
+	var kept_weapon := selected_weapon
+	var kept_wounds := projectile_fx.wounds.size()
+	var kept_spray := projectile_fx.spray_slot
+	var kept_dust := landing_fx.cursor
+	var kept_heat: float = combat_glow.get("_pressure")
+	var spot := Vector3(400.0, 0.0, 0.0)
+	player.position = spot
+	camera.position = spot + camera_offset
+	var temporary: Array[Node] = []
+	for index in [0, 1]:
+		_set_weapon(index)
+		_aim_weapon()
+		fire_delay = 0.0
+		_fire()
+	casings.eject(_ejection_port(false), false, Vector3.ZERO)
+	_process_projectiles(1.0 / 60.0)
+	for kind in 3:
+		var victim := _create_fighter(false)
+		victim.position = spot + Vector3(-2.0 + 2.0 * kind, 0.0, -2.5)
+		if victim.zombie_rig == null:
+			victim.free()
+			continue
+		victim.zombie_rig.locomote(&"walk", 0.4, 0.2)
+		var torso := victim.zombie_rig.torso_segment()
+		var point := torso[0].lerp(torso[1], 0.26)
+		victim.zombie_rig.mark_entry(point, Vector3.RIGHT, HitRegion.TORSO)
+		if kind == 2:
+			temporary.append(WaistSplit.spawn(self, victim, point, Vector3.RIGHT))
+		else:
+			var head := _head_target(victim).origin if kind == 1 else Vector3.INF
+			temporary.append(DeathVisual.spawn(self, victim, camera, false, Vector3.RIGHT, point, -1, random, 0, victim.zombie_rig, head))
+	projectile_fx._show_impact(spot + Vector3.UP, Vector3.RIGHT, 1.0)
+	combat_glow.impact(spot, Vector3.UP, &"stone")
+	landing_fx.impact(spot)
+	# Blood batches draw nothing until their first drop; show one instance of each.
+	for batch in projectile_fx.find_children("*", "MultiMeshInstance3D", false, false):
+		var source := (batch as MultiMeshInstance3D).multimesh
+		var twin := MultiMesh.new()
+		twin.transform_format = source.transform_format
+		twin.use_colors = source.use_colors
+		twin.use_custom_data = source.use_custom_data
+		twin.mesh = source.mesh
+		twin.instance_count = 1
+		twin.set_instance_transform(0, Transform3D(Basis.IDENTITY, spot + Vector3(0.0, 0.02, 1.0)))
+		if twin.use_colors:
+			twin.set_instance_color(0, Color.WHITE)
+		var copy := MultiMeshInstance3D.new()
+		copy.multimesh = twin
+		copy.material_override = (batch as MultiMeshInstance3D).material_override
+		copy.cast_shadow = (batch as MultiMeshInstance3D).cast_shadow
+		add_child(copy)
+		temporary.append(copy)
+	for frame in 3:
+		RenderingServer.force_draw(true, 1.0 / 60.0)
+	for node in temporary:
+		if is_instance_valid(node):
+			node.free()
+	for projectile in projectiles:
+		_finish_tracer(projectile)
+	projectiles.clear()
+	projectile_fx.wounds.resize(kept_wounds)
+	projectile_fx.spray_slot = kept_spray
+	landing_fx.cursor = kept_dust
+	combat_glow.set("_pressure", kept_heat)
+	for voice in shot_voices:
+		voice.stop()
+	ammo = kept_ammo
+	salvo = kept_salvo
+	recoil = 0.0
+	fire_delay = 0.0
+	shotgun_cycle = -1.0
+	_set_weapon(kept_weapon)
+	player.position = home_player
+	camera.position = home_camera
+	_aim_weapon()
+	AudioServer.set_bus_mute(0, muted)
+	cover.queue_free()
 
 
 func _exit_tree() -> void:
@@ -1420,7 +1533,9 @@ func _move_enemies(delta: float) -> void:
 			enemy.pose_elapsed += delta
 			var in_view := view * (enemy.global_position + Vector3.UP)
 			var visible_pose := absf(in_view.x) <= half_width + 2.0 and absf(in_view.y) <= half_height + 2.0
-			var full_rate := visible_pose or distance < 4.0 or enemies.size() < 40
+			# Large crowds pose visible infected beyond 9 m on alternate ticks.
+			var crowded := enemies.size() >= 40
+			var full_rate := not crowded or distance < 4.0 or (visible_pose and (distance < 9.0 or (frame + enemy.pose_phase) % 2 == 0))
 			if full_rate or (frame + enemy.pose_phase) % 18 == 0 or enemy.pose_elapsed >= 0.30:
 				enemy.zombie_rig.locomote(animation, speed, enemy.pose_elapsed)
 				enemy.pose_elapsed = 0.0
@@ -1541,7 +1656,7 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 	var head_center := _head_target(enemy).origin if head else Vector3.INF
 	var corpse: Node3D
 	if split:
-		corpse = preload("res://game/waist_split.gd").spawn(self,enemy,point,direction)
+		corpse = WaistSplit.spawn(self,enemy,point,direction)
 	else:
 		if point.is_finite() and is_instance_valid(enemy.zombie_rig):
 			var patches := enemy.zombie_rig.entry_patches
