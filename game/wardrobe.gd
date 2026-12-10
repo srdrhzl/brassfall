@@ -63,6 +63,8 @@ static func _load_character(tag: String) -> ArrayMesh:
 	data[Mesh.ARRAY_TANGENT] = FileAccess.get_file_as_bytes(path+".tan").to_float32_array()
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data,[],lods)
+	# Split halves rebuild this surface and reuse the same detail levels.
+	mesh.set_meta("lods",lods)
 	var material := StandardMaterial3D.new()
 	material.albedo_texture = _texture(path+"_color.jpg")
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC

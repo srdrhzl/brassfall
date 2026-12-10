@@ -46,6 +46,24 @@ func scuff(key: String, at: Vector3, heading: Vector3, tile_size: float) -> void
 				tile.poses[i] = pose
 				batch.multimesh.set_instance_transform(i,pose)
 
+# Split halves keep their skinned nodes, which share one mesh per outfit, so retiring
+# them needs no bake. A crowded tile frees its oldest node.
+func keep_pose(key: String, node: Node3D) -> void:
+	var world := node.global_transform
+	var cell := Vector2i(floori(world.origin.x/4.0),floori(world.origin.z/4.0))
+	var id := "pose/"+key+"@"+str(cell)
+	if not tiles.has(id): tiles[id] = {"slots": [], "next": 0}
+	var tile: Dictionary = tiles[id]
+	if tile.slots.size() < 16:
+		tile.slots.append(node)
+	else:
+		var old: Node = tile.slots[tile.next]
+		if is_instance_valid(old): old.queue_free()
+		tile.slots[tile.next] = node
+	tile.next = (int(tile.next)+1)%16
+	node.reparent(self)
+	node.global_transform = world
+
 # Articulated corpses each have their own baked geometry. Reuse the oldest
 # display slot in a crowded tile, while keeping every retained pose intact.
 func stamp_pose(key: String, mesh: Mesh, world: Transform3D) -> void:
