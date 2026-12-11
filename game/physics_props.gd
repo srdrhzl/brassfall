@@ -13,6 +13,8 @@ var props: Array[RigidBody3D] = []
 var random := RandomNumberGenerator.new()
 # Called with (center, radius) when an explosive barrel goes off.
 var exploded: Callable
+## Called with the drum when a shot punctures it and its fuse starts.
+var fuse_lit: Callable
 var _shapes := {}
 var _meshes := {}
 var _materials := {}
@@ -104,6 +106,8 @@ func _light_fuse(body: RigidBody3D) -> void:
 	body.apply_torque_impulse(Vector3(random.randf_range(-6.0, 6.0), 0.0, random.randf_range(-6.0, 6.0)))
 	var timer := get_tree().create_timer(BARREL_FUSE, false, true)
 	timer.timeout.connect(_burst.bind(body))
+	if fuse_lit.is_valid():
+		fuse_lit.call(body, BARREL_FUSE)
 
 
 func _burst(body: RigidBody3D) -> void:

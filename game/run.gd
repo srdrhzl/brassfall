@@ -28,6 +28,7 @@ const HudFx := preload("res://game/hud_fx.gd")
 const Perks := preload("res://game/perks.gd")
 const PerkPicker := preload("res://game/perk_picker.gd")
 const Synth := preload("res://game/synth.gd")
+const FireFx := preload("res://game/fire_fx.gd")
 const CORPSE_LIMIT := 16
 enum HitRegion { LEFT_CALF = -1, TORSO = 0, RIGHT_CALF = 1, HEAD = 2, LEFT_FOREARM = 3, RIGHT_FOREARM = 4, LEFT_UPPER_ARM = 5, RIGHT_UPPER_ARM = 6, LEFT_THIGH = 7, RIGHT_THIGH = 8 }
 
@@ -221,6 +222,10 @@ var limb_geometry := CapsuleMesh.new()
 var enemies: Array[Fighter] = []
 var projectiles: Array[Projectile] = []
 var combat_glow := preload("res://game/combat_glow.gd").new()
+var fire_fx := FireFx.new()
+## Zombies on fire: seconds of burning left and damage not yet applied.
+var burning := {}
+var fire_sting := 0.0
 var gun_vfx := preload("res://game/gun_vfx.gd").new()
 var music := preload("res://game/combat_music.gd").new()
 var casings := preload("res://game/casings.gd").new()
@@ -325,6 +330,8 @@ func _ready() -> void:
 	add_child(projectile_fx)
 	combat_glow.camera = camera
 	add_child(combat_glow)
+	add_child(fire_fx)
+	fire_fx.setup(camera, random)
 	add_child(gun_vfx)
 	add_child(casings)
 	add_child(remains)
@@ -343,6 +350,7 @@ func _ready() -> void:
 	creatures.arena_step = _creature_step
 	add_child(props)
 	props.exploded = _barrel_blast
+	props.fuse_lit = fire_fx.fuse
 	if mode == "survival" and world == null:
 		_scatter_props()
 	# Effects move between physics ticks, reuse pooled nodes or never move at all.
@@ -413,6 +421,7 @@ func _warm_effects() -> void:
 	player.position = spot
 	camera.position = spot + camera_offset
 	var temporary: Array[Node] = []
+	temporary.append_array(fire_fx.warm(spot))
 	# The level-up glow and shock ring use their own additive material; compile it here.
 	_ring(spot, Color("#f2b04e"), 2.0, 0.3)
 	_light_pillar(spot)
@@ -572,6 +581,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_process_wave(delta)
 	_move_enemies(delta)
+	_process_burning(delta)
 	creatures.advance(delta, player.global_position)
 	_bump_props()
 	music.advance(delta, wave, player.position, enemies)
@@ -1173,13 +1183,13 @@ func _advance_rocket(projectile: Projectile, step: float, delta: float) -> bool:
 		effects.append({"node": flame, "time": 0.07, "kind": "rocket_flame"})
 	if projectile.traveled < projectile.reach - 0.00001:
 		return true
-	_explode(projectile.position, BLAST_RADIUS)
+	_explode(projectile.position, BLAST_RADIUS, FireFx.Blast.ROCKET)
 	_finish_tracer(projectile)
 	return false
 
 
 # Rockets and barrels: kills walkers and animals in reach, hurts the player, throws props.
-func _explode(center: Vector3, radius: float) -> void:
+func _explode(center: Vector3, radius: float, kind: int) -> void:
 	var ground := Vector2(center.x, center.z)
 	for enemy: Fighter in enemies.duplicate():
 		var at := enemy.global_position
@@ -1193,15 +1203,15 @@ func _explode(center: Vector3, radius: float) -> void:
 		_damage_player(maxi(1, roundi(45.0 * (1.0 - distance / radius))))
 	combat_glow.impact(center, Vector3.UP, &"stone")
 	_play_blast(center, 0.0)
-	_add_sparks(to_local(center), Vector3(0.6, 0.8, 0.0), 18)
-	var fireball := _mesh(self, sphere_geometry, to_local(center), Vector3.ONE * radius * 0.42, _material(Color("#ff9c43"), true))
-	effects.append({"node": fireball, "time": 0.22, "kind": "rocket_blast"})
+	for heading in 3:
+		_add_sparks(to_local(center) + Vector3.UP * 0.4, Vector3(1, 0, 0).rotated(Vector3.UP, heading * TAU / 3.0), 10)
+	fire_fx.explosion(center, radius, kind)
 
 
 func _barrel_blast(center: Vector3, radius: float) -> void:
 	if ended:
 		return
-	_explode(center, radius)
+	_explode(center, radius, FireFx.Blast.FUEL)
 	camera_shake = maxf(camera_shake, 0.5)
 
 
@@ -3110,9 +3120,7 @@ func _ember_burst(at: Vector3) -> void:
 	bursting = false
 	combat_glow.impact(at, Vector3.UP, &"stone")
 	_add_sparks(to_local(at) + Vector3.UP * 0.4, Vector3(0.0, 1.0, 0.0), 16)
-	var fireball := _mesh(self, sphere_geometry, to_local(at) + Vector3.UP * 0.5, Vector3.ONE * radius * 0.34, _material(Color("#ff6a1f"), true))
-	effects.append({"node": fireball, "time": 0.2, "kind": "rocket_blast"})
-	_ring(at, Color("#ff7a2a"), radius * 1.1, 0.42)
+	fire_fx.explosion(at, radius, FireFx.Blast.EMBER)
 	camera_shake = maxf(camera_shake, 0.3)
 	_play_blast(at, -3.0)
 
@@ -3204,3 +3212,49 @@ func _perks_closed() -> void:
 	var ease_in := create_tween()
 	ease_in.set_ignore_time_scale(true)
 	ease_in.tween_property(Engine, "time_scale", 1.0, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+
+# ---------------------------------------------------------------- fire
+
+const BURN_TIME := 3.2
+const BURN_DAMAGE := 28.0
+
+# Burning fuel sets walkers alight; once lit they burn on even after leaving it.
+func _process_burning(delta: float) -> void:
+	if ended:
+		return
+	if not fire_fx.pools.is_empty():
+		for enemy in enemies:
+			if not burning.has(enemy) and fire_fx.burning_at(enemy.global_position):
+				# Bodies burn unevenly, so a group caught together does not drop on the same frame.
+				var lasting := BURN_TIME * random.randf_range(0.8, 1.25)
+				burning[enemy] = [lasting, 0.0, BURN_DAMAGE * random.randf_range(0.8, 1.2)]
+				fire_fx.burn_body(enemy, lasting)
+		# Standing in the fire hurts; the hit immunity paces it to a few points a second.
+		if fire_fx.burning_at(player.global_position):
+			fire_sting -= delta
+			if fire_sting <= 0.0:
+				fire_sting = 0.7
+				_damage_player(6)
+				if ended:
+					return
+	if burning.is_empty():
+		return
+	for enemy: Fighter in burning.keys():
+		if not is_instance_valid(enemy) or not enemies.has(enemy):
+			burning.erase(enemy)
+			continue
+		var state: Array = burning[enemy]
+		state[0] -= delta
+		state[1] += float(state[2]) * delta
+		var whole := int(state[1])
+		if whole > 0:
+			state[1] -= whole
+			enemy.hp -= whole
+			if enemy.hp <= 0:
+				burning.erase(enemy)
+				# No hit point: fire leaves no bullet wound to bleed from.
+				_kill(enemy, -enemy.global_transform.basis.z)
+				continue
+		if state[0] <= 0.0:
+			burning.erase(enemy)

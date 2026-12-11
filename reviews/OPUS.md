@@ -600,3 +600,131 @@ Oynanabilir exe: `Brassfall_opus_perks.exe` (İndirilenler).
 - Seslerin gerçek hoparlördeki dengesi. Testler `--audio-driver Dummy` ile çalıştı.
 - Gamepadde kart seçimi (Select / yön tuşu yukarı açar, sol çubuk ve A ile seçilir).
 - Seviye temposu ve Kor Patlaması 3. seviyenin gücü. Bunlar elle oynayınca ayarlanmalı. Eğri `perks.gd` içindeki `need()` fonksiyonunda, oranlar ilgili fonksiyonlarda.
+
+---
+
+# Tur 5: Gerçekçi alev ve patlamalar
+
+İstek: "alevler. gerçekçi alevler olsun. gerçek hayatta nasıl patlama oluyorsa zamanlaması alev dağılımı her şey gerçekçi olsun. internete ücretsiz varsa pack indirebilirsin."
+
+## Kaynak: gerçek akışkan simülasyonu flipbook'ları (CC0)
+
+Unity Labs'in Houdini'de simüle edilmiş patlama, alev ve duman dizileri kullanıldı. Kaynak: https://unity.com/blog/engine-platform/free-vfx-image-sequences-flipbooks. Lisans CC0: "Here are some image sequences we want to share with you under CC0 license." 8 set indirildi ve karelere tek tek bakıldı. Kullanılan dördü:
+
+| Dosya | Kaynak | Kullanım |
+|---|---|---|
+| `explosion_big.webp` | Explosion02HD, 25 kare | Ana ateş topu |
+| `explosion_small.webp` | Explosion00, 25 kare | Yan loblar ve kor patlaması |
+| `flame.webp` | Flame02, 64 kare, döngü | Yanan yakıt, parçalar, bedenler |
+| `smoke.webp` | WispySmoke01, 64 kare, döngü | Duman sütunu, toz halkası, yanık izi |
+
+İşlem:
+- TGA'lar Godot ile kenar temizliği (`fix_alpha_edges`) yapılıp WebP'ye çevrildi. Toplam 2 MB.
+- Lisans ve kaynak bilgisi `game/vfx/CREDITS.md` dosyasında.
+- İndirme: Windows'un kendi sertifika deposuyla (`Invoke-WebRequest`). Python ve curl bu makinede sertifika zincirini doğrulayamadı; doğrulama kapatılmadı.
+
+## Zamanlama: gerçek patlamanın sırası
+
+Hepsi `game/fire_fx.gd` içinde.
+
+**Delinen yakıt varili (fitil 0,55 sn):**
+- Delikten alev fışkırır ve fitil boyunca büyür.
+- Duman tüter, turuncu ışık giderek artar.
+
+**Yakıt patlaması:**
+1. **0–0,06 sn:** beyaz-sarı ışık patlaması. Işık üstel olarak söner (τ ≈ 60 ms).
+2. **0–0,1 sn:** ateş topu boyuna ulaşır (hızlı genişleme).
+3. **0,1–1 sn:** ateş turuncuya döner. Flipbook karekök saatle oynatılır: alevli kısım hızlı, soğuyan duman yavaş geçer; gerçek ateş topu da böyle soğur. İki yan lob ve hızla yükselen bir yanan buhar topu, bulutu düz bir karttan çıkarıp derinlik verir.
+4. **1–3,4 sn:** kara duman yükselir, rüzgârla kayar, yayılırken incelir.
+
+**Zeminde:**
+- Toz şok halkası 0,16 saniyede dışa doğru yayılır.
+- Yanık izi 32 saniye kalır.
+
+**Dökülen yakıt (6–9 sn):**
+- 7 ayrı alev dili. Ortadakiler daha uzun ve uzun süre yanar, kenarlar önce söner.
+- Yakıt azaldıkça alevler alçalır ve yanan alan daralır.
+- Üstünden yükselen kara duman sütunu sönerken seyrekleşir.
+- Titreşen turuncu bir nokta ışığı (birden fazla frekans) çevreyi aydınlatır.
+
+**Yanan parçalar:**
+- 5 parça balistik olarak (yerçekimiyle) fırlar, havada duman izi bırakır.
+- Düştükleri yerde 2–4 saniye yanar.
+
+**Roket (patlayıcı):**
+- Ateş topu daha sert.
+- Duman siyah değil gri-kahve. Bunun için shader'a soğuk kısmı yeniden boyayan bir ayar eklendi.
+- Geniş toz halkası, 2 yanan parça ve geç kalkan açık renkli toz bulutu.
+
+**Kor Patlaması perki:**
+- Küçük, kısa bir ateş topu ve 1,6–2,8 saniye yanan bir ceset ateşi.
+- Önceki turdaki turuncu halka gerçekçi görünmediği için kaldırıldı.
+
+## Oyuna etkisi
+
+- **Alev zombileri tutuşturur.** Alevdeki zombi tutuşur; ateş üstünde taşınır. Saniyede ~28 hasar alır ve ~3,2 saniye yanar; her beden farklı sürede yanar. Ölünce alev yere iner ve bir süre daha yanar.
+- **Oyuncu da yanar.** Alevin içinde duran oyuncu saniyede birkaç can kaybeder. Bunu mevcut darbe dokunulmazlığı yönetiyor.
+- **Yanarak ölen zombiye kurşun yarası ve kanama eklenmiyor.** İlk sürümde ekleniyordu. Bu hem gerçekçi değildi hem de ilk seferinde 35–40 ms'lik bir kareye yol açıyordu.
+
+## Teknik
+
+- **Tek shader.** Üç yönelim kullanıyor: kameraya bakan (ateş topu, duman), dik duran (alevler sadece dikey eksende döner, yani yere basar ve yukarı yalar) ve yere yatık (yanık izi, toz).
+  - İki kare arasında harmanlama var, yavaş oynatılan karelerde atlama görünmüyor.
+  - Kameraya bakan kart, zemini kesmesin diye kameraya doğru çekiliyor.
+- **Işık bütçesi:** en fazla 3 ışıklık havuz. Gölge yok. Kullanılmayan ışık gizleniyor.
+- **Sınırlar:** en fazla 220 kart ve 14 yanan beden.
+- **Önceden derleme:** shader ve ışıklar koşu açılışındaki `_warm_effects` aşamasında hazırlanıyor.
+- **Önbellek:** dokular oturum başına bir kez çözülüyor. İlk sürümde her koşu başında çözülüyordu; harita açılışı +180 ms'ydi, düzeltildi.
+- **Kendi rastgele sayı akışı:** `fire_fx`, koşunun rastgele üretecinden sayı çekmiyor. Böylece tohumlu testlerin sırası kaymıyor.
+- **Eski efektler kaldırıldı.** Eski turuncu küre "patlama"lar gitti.
+- **Varil fitili kancası:** varil fitili yandığında `physics_props.gd` artık `fuse_lit` geri çağrısını çalıştırıyor.
+
+## Testler
+
+| Test | Sonuç |
+|---|---|
+| `tests/opus/fire.gd` (yeni, `fire` senaryosu) | **10/10 PASS** (toz ve gece haritası) |
+| v17 | **65/65 PASS** |
+| Yaralar | **19/19 PASS** |
+| Perkler | **16/16 PASS** |
+| opusmaps (7 harita) | Tamamlanan çalıştırmalarda 7/7, ortalama 6,72 ms. Aralıklı donma için aşağıya bakın. |
+
+Yangın testi şunları kontrol ediyor:
+- Delinen varilde alev jeti çıkıyor.
+- Patlama fitilden 0,57 saniye sonra geliyor.
+- 28 kart çiziliyor.
+- Yakındaki 4 zombi patlamada ölüyor.
+- Yakıta giren 3 zombi tutuşuyor ve alev taşıyor, 4,6 saniye içinde yanıp ölüyor.
+- Havuz sönüyor, ışıklar kapanıyor ve yerde ateş kalmıyor.
+- Roket ve kor patlaması hatasız çalışıyor.
+
+**Kare süresi:** patlamadan sonraki 0,2–4 saniyede en kötü kare 12,7–14,1 ms (144 Hz). İlk sürümde 40 ms'lik bir kare vardı. Kaynağı ölçerek bulundu: yanarak ölen zombiye eklenen yara ve kanama. Kaldırıldı.
+
+**Ekran görüntüsüyle zaman çizelgesi kontrolü:**
+- Toz haritası: fitil, parlama (0,02 s), ateş topu (0,1 s), yuvarlanan alev (0,3 s), duman (0,8 s), dökülen yakıt (1,6 s), duman sütunu (3 s), sönme (6 s).
+- Roket: 0,04 / 0,25 / 0,9 / 2 saniye.
+- Kor patlaması.
+- Gece haritasında aynı dizi: parlama sokağı aydınlatıyor, yanan yakıt çevresini turuncuya boyuyor.
+
+Görüntülere bakılarak düzeltilenler:
+- Alevler mum gibi küçüktü. Flipbook'ta parlak alev hücrenin %45'i kadar; buna göre büyütüldü.
+- Duman düz siyah bir disk gibiydi; soğudukça incelir hale getirildi.
+- Roket dumanı griye çekildi.
+- Toz halkası kumda görünmüyordu; açık renk yapıldı.
+- Yanan alan görünen alevlerden büyüktü; yakıtla birlikte daralıyor.
+
+## Aralıklı donma (bu turda bulundu, önceden de vardı)
+
+Harita testi bazen hiç bitmedi. Karelerin akışı tamamen durdu: koşu açılışında, klasik haritada ya da yürürken. 3. turda bir kez görülen "açıklanamayan zaman aşımı" da büyük olasılıkla buydu. Ölçümler, aynı test ve 120 saniyelik süre sınırıyla:
+
+| Derleme | Dikey senkronizasyon | Tamamlanan |
+|---|---|---|
+| 0f74dba (alevler yok) | açık | 3/4 |
+| Bu tur | açık | 2/4 (ayrıca önceki iki uzun denemenin biri karda, biri kanyonda dondu) |
+| Bu tur | `--disable-vsync` | **6/6** |
+
+Sonuç:
+- Donma bu turdaki değişiklikten gelmiyor.
+- Dikey senkronizasyonlu kare sunumunda oluşuyor (OpenGL swap). Bu dizüstündeki NVIDIA sürücüsü ve arka planda açık, odaksız test penceresi en olası etken.
+
+Oyuncunun önündeki, odaklı pencerede de olup olmadığı doğrulanamadı. Oyunda bir donma görürsen önce Ayarlar'dan V-Sync'i kapatıp dene. Kod değişikliği yapılmadı.

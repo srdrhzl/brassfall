@@ -201,3 +201,33 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 - Seslerin gerçek hoparlördeki dengesi. Testler sessiz sürücüyle çalıştı.
 
 **Sıradaki:** 2. madde, yerden toplanan silahlar ve kısa güçlendirmeler.
+
+---
+
+## Tur 5: Gerçekçi alev ve patlamalar
+
+**İstek:** Alevler gerçekçi olsun: patlamanın zamanlaması, alevin dağılımı, her şey gerçekteki gibi. Ücretsiz paket varsa indir.
+
+**Yapılan:**
+- **Kaynak:** Unity Labs'in CC0 lisanslı, gerçek akışkan simülasyonundan üretilmiş patlama, alev ve duman flipbook'ları indirildi. Lisans ve kaynak `game/vfx/CREDITS.md`'de.
+- **Delinen varil:** önce deliğinden alev fışkırıyor. 0,55 saniye sonra patlıyor: beyaz parlama, ateş topu, kararan ve yükselen duman, zeminde toz halkası, yanık izi. Etrafa yanan parçalar fırlıyor.
+- **Dökülen yakıt:** 6–9 saniye düzensizce yanıyor. Ortası en son sönüyor, üstünden kara duman yükseliyor, çevreyi titreyen turuncu ışıkla aydınlatıyor.
+- **Ateşin etkisi:** alevden geçen zombiler tutuşuyor ve birkaç saniyede yanıp ölüyor. Oyuncu da alevde hasar alıyor.
+- **Roket:** daha sert ateş topu, gri-kahve duman ve toz.
+- **Kor Patlaması perki:** küçük patlama ve ceset ateşi.
+
+**Testler:**
+- Yeni yangın testi 10/10 (gündüz ve gece).
+- v17 65/65, yaralar 19/19, perkler 16/16, 7 harita.
+- Patlama sırasında en kötü kare 12,7–14,1 ms.
+
+**Bulunan ayrı sorun:**
+- Oyun bazen tamamen donuyor. Önceki derlemede de oluyor, dikey senkronizasyon kapalıyken olmuyor (ayrıntı `OPUS.md`'de).
+- Sende de olursa Ayarlar'dan V-Sync'i kapatıp dene ve bana haber ver.
+
+**Exe:** `Brassfall_opus_fire.exe` (İndirilenler).
+
+**Elle denenmesi gerekenler:**
+- Patlama sesinin görüntüyle uyumu.
+- Gerçek oyunda varil zincirleme patlamaları (bir varil diğerini tutuşturuyor).
+- Alev hasarının dengesi.
