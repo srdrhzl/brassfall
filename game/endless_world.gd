@@ -497,8 +497,8 @@ func step_at(point: Vector3) -> StringName:
 
 
 func _road_distance(point: Vector3) -> float:
-	var dx := absf(posmod(point.x + BLOCK * 0.5, BLOCK) - BLOCK * 0.5)
-	var dz := absf(posmod(point.z + BLOCK * 0.5, BLOCK) - BLOCK * 0.5)
+	var dx := absf(fposmod(point.x + BLOCK * 0.5, BLOCK) - BLOCK * 0.5)
+	var dz := absf(fposmod(point.z + BLOCK * 0.5, BLOCK) - BLOCK * 0.5)
 	return minf(dx, dz)
 
 

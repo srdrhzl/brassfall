@@ -39,6 +39,8 @@ var ui_theme: Theme
 var title_font: FontVariation
 var backdrop: Node3D
 var backdrop_id := ""
+# The short dip to black while a map card rebuilds the backdrop; OYNA cancels it.
+var map_dip: Tween
 var backdrop_camera: Camera3D
 var backdrop_world: EndlessWorld
 var backdrop_clock := 0.0
@@ -202,6 +204,9 @@ func _apply_settings() -> void:
 # ---------------------------------------------------------------- menu world
 
 func _show_backdrop(id: String) -> void:
+	# Never build a menu world once a run is starting: it would take the run's camera.
+	if screen == "loading" or screen == "run":
+		return
 	if is_instance_valid(backdrop) and backdrop_id == id:
 		return
 	_free_backdrop()
@@ -574,6 +579,8 @@ func _swatch(info: Dictionary) -> GradientTexture2D:
 
 
 func _choose_map(id: String) -> void:
+	if screen == "loading" or screen == "run":
+		return
 	if id == map_id and is_instance_valid(backdrop) and backdrop_id == id:
 		return
 	map_id = id
@@ -589,11 +596,13 @@ func _choose_map(id: String) -> void:
 			if other != card and is_instance_valid(other):
 				other.set_pressed_no_signal(false)
 	# A short dip to black hides the world being rebuilt.
+	if map_dip != null and map_dip.is_valid():
+		map_dip.kill()
 	fader.color.a = 0.0
-	var dip := create_tween()
-	dip.tween_property(fader, "color:a", 1.0, 0.14)
-	dip.tween_callback(_show_backdrop.bind(id))
-	dip.tween_property(fader, "color:a", 0.0, 0.45)
+	map_dip = create_tween()
+	map_dip.tween_property(fader, "color:a", 1.0, 0.14)
+	map_dip.tween_callback(_show_backdrop.bind(id))
+	map_dip.tween_property(fader, "color:a", 0.0, 0.45)
 
 
 func _describe_map(animate: bool) -> void:
@@ -676,6 +685,9 @@ func _launch() -> void:
 	if screen == "loading":
 		return
 	screen = "loading"
+	# A map card clicked just before OYNA must not fade the loading curtain back out.
+	if map_dip != null and map_dip.is_valid():
+		map_dip.kill()
 	var info := WorldMaps.find(map_id)
 	loading_label.text = (str(info.name).to_upper() + "\n") if mode == "survival" else ""
 	loading_label.text += "YÜKLENİYOR"

@@ -927,3 +927,72 @@ Mantıklı olabileceği yer: ileride elle tasarlanmış, tepeli bir harita (ör.
 ## Exe
 
 `Brassfall_opus_models.exe` (İndirilenler), `--quit-after 900` ile açılıp kapatıldı; betik hatası yok.
+
+---
+
+# Tur 8: Fable incelemesinin düzeltmeleri
+
+**İstek:** "Evet, düzelt". Fable 5.2 incelemesinde (`reviews/FABLE_REVIEW.md`) doğruladığım 4 önemli bulgu ve 3 küçük hata.
+
+## Ne değişti, neden
+
+**Ö1. Editörle export (95 yeni `.import` dosyası).**
+- Bulgu doğruydu, üstelik Fable'ın sandığından ciddi çıktı:
+  - Kurt ve köpek modelleri `FBXDocument.append_from_file` ile, çalışma sırasında `.fbx` dosyasından yükleniyor.
+  - Godot'nun normal export'unda `.fbx` sahneye import edilir ve ham dosya pakete girmez.
+  - Sonuç: hayvanlar oyundan sessizce kaybolurdu.
+- Dalın eklediği bütün ham varlıklara `importer="keep"` yazan `.import` dosyaları eklendi:
+  - `game/ground` (22), `game/models` (32), `game/vfx` (4) içindeki `.webp` dosyaları.
+  - `game/sfx` içindeki 35 `.ogg`.
+  - `game/creatures` içindeki 2 `.fbx`.
+- Godot "keep" dosyasını olduğu gibi pakete koyar, `.import` dosyasını koymaz. Oyun da bu dosyaları kendi kodunu kullanarak (`Image.load`, `AudioStreamOggVorbis.load_from_file`, `FBXDocument`) bu turlarda test edildiği gibi okur.
+- `.res` modeller Godot'nun kendi biçimi; import gerektirmiyor.
+- Test paketleme aracım (scratch `build_pack.py`) artık aynı kuralı uyguluyor: keep `.import` dosyalarını pakete koymuyor.
+- **Doğrulanamadı:** bu makinede Godot editörü yok. README'deki `--import` ve `--export-release` adımlarını çalıştıramadım. İlk editör export'unda hayvanları, zemin ve model dokularını, sesleri bir kez kontrol etmek gerekiyor.
+
+**Ö2. Ateş artık yakın dövüş bağışıklığı vermiyor** (`game/run.gd`).
+- `_damage_player(damage, paced := true)`. Yanma hasarı `paced = false` ile geliyor: bağışıklığa takılmıyor ve bağışıklık başlatmıyor.
+- Ateşin kendi 0,7 saniyelik saati korunuyor; ısırık, vuruş ve patlama eskisi gibi 0,66 saniyelik bağışıklıkla sınırlı.
+
+**Ö3. İSABET yüzdesi** (`game/run.gd`).
+- `_count_hit(projectile)`: bir isabet artık tetik başına sayılıyor (`projectile.salvo`). Pompalının 8 saçması ya da üç gövdeyi delen mermi tek isabet; `shots_fired` ile aynı birim.
+- `_warm_effects` atış ve isabet sayaçlarını geri yüklüyor. Isınma atışları istatistiğe girmiyor.
+
+**Ö4. Menü yarışı** (`game/main.gd`).
+- Harita kartının karartması `map_dip` olarak tutuluyor. OYNA (`_launch`) bu tween'i durduruyor.
+- `_choose_map` ve `_show_backdrop`, ekran "loading" ya da "run" iken hiçbir şey yapmıyor.
+- Koşu bitince menüye dönüşte `_page` ekranı sıfırladığı için kartlar yine çalışıyor.
+
+**K1.** `_road_distance`: `posmod` → `fposmod`. Kaldırım mesafesi artık kesirli ve sokağın iki yanında simetrik.
+
+**K12. Işıklar** (`game/fire_fx.gd`).
+- Yanan yakıt gölleri ışık alırken bir ışığı patlama parlaması için boşta bırakıyor (`_borrow_light(1)`).
+- Hepsi doluysa parlama en eski gölün ışığını alıyor (`_take_pool_light`).
+
+**K15. Varsayılan harita testi** (`tests/opus/default_map.gd`, yeni).
+- Senin testlerin klasik arenaya sabitli kaldı. Bu test Toz Ovası'nda gerçek bir menü → OYNA → koşu yolunu sınıyor.
+- Menü yarışı, akış dünyası, taranmış modeller ve prop'lar.
+- Yol mesafesi, ateş bağışıklığı, isabet sayımı ve ısınma istatistiği.
+- Üç yakıt gölü yanarken patlamanın ışığı.
+- Yakına konan 4 zombiyle kısa bir çatışma.
+- Kullanıcı ayar dosyasına dokunuyor (harita seçimi kaydediliyor) ama sonunda eski haline geri yazıyor.
+
+**Test güncellemesi:** `tests/opus/perks.gd` delip geçme kontrolünü `hits_landed` farkıyla yapıyordu; Ö3'ten sonra bu 1 oluyor. Kontrol artık mermiyi alan gövdeleri sayıyor (3). Ayrıca isabetin bir kez sayıldığını ayrı kontrol ediyor.
+
+## Testler
+
+| Test | Sonuç |
+|---|---|
+| `default_map` (yeni) | **18/18 PASS**, 2 çalıştırmada. İlk denemelerde bulunan hatalar testin kendisindeydi: perde kontrolü 0,7 s'lik açılıştan önce yapılıyordu, seviye kartları oyunu duraklatıyordu, zombiler 25 m uzakta doğuyordu. |
+| v17 | **65/65 PASS** |
+| Yaralar | **19/19 PASS** |
+| Perkler (`opus_perks`) | **PERKS_DONE fails=0**. Delip geçen mermi 3 gövde, 1 isabet. |
+| Yangın, toz ve gece | **FIRE_DONE fails=0** ×2 |
+| Hayvanlar (`tests/opus/infected_animals.gd`) | BEASTS_DONE: 6 öldürme, dev öldü |
+| `physics_props` | PROPS_DONE: 1 patlama, sandık 1,2 m. İki çalıştırma makine meşgulken 2–7 s'lik takılmalarla patlamasız bitti. Hemen ardından tur 6 derlemesi (R6) ve bu derleme aynı testte aynı takılma desenini verdi (ekran görüntüsü kayıtları, ≈670 ms) ve ikisi de patlamayla bitti. Gerileme değil. |
+| `split_remains` | RETAINED |
+| Harita turu (7 harita, görüntüsüz) | Ortalama kare 7,0–8,6 ms |
+
+## Exe
+
+`Brassfall_opus_fixes.exe` (İndirilenler), `--quit-after 900` ile açılıp kapatıldı; betik hatası yok.

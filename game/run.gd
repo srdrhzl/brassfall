@@ -249,7 +249,10 @@ var prune_anchor := Vector3.ZERO
 var hud_fx: HudFx
 var health_fill: StyleBoxFlat
 var shots_fired := 0
+# Accuracy counts trigger pulls that hit something: a shotgun salvo or a round that
+# pierces three bodies is one hit, matching shots_fired.
 var hits_landed := 0
+var counted_salvo := -1
 var headshots := 0
 var cleared_note := ""
 var perks: Perks
@@ -412,6 +415,8 @@ func _warm_effects() -> void:
 	var home_camera := camera.position
 	var kept_ammo: Array = ammo.duplicate()
 	var kept_salvo := salvo
+	var kept_shots := shots_fired
+	var kept_hits := hits_landed
 	var kept_weapon := selected_weapon
 	var kept_wounds := projectile_fx.wounds.size()
 	var kept_spray := projectile_fx.spray_slot
@@ -489,6 +494,9 @@ func _warm_effects() -> void:
 		voice.stop()
 	ammo = kept_ammo
 	salvo = kept_salvo
+	shots_fired = kept_shots
+	hits_landed = kept_hits
+	counted_salvo = -1
 	recoil = 0.0
 	fire_delay = 0.0
 	shotgun_cycle = -1.0
@@ -1405,8 +1413,14 @@ func _leg_segment(enemy: Fighter, side: int) -> PackedVector3Array:
 func _range_points(distance: float) -> float:
 	return 10.0 if distance <= 8.0 else (7.0 if distance <= 10.0 else 5.0)
 
+func _count_hit(projectile: Projectile) -> void:
+	if projectile.salvo != counted_salvo:
+		counted_salvo = projectile.salvo
+		hits_landed += 1
+
+
 func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, hit_region := HitRegion.TORSO, exit_point := Vector3.INF) -> void:
-	hits_landed += 1
+	_count_hit(projectile)
 	if hud_fx != null:
 		hud_fx.hit(false, hit_region == HitRegion.HEAD)
 	var offset := projectile.shot_position - enemy.global_position
@@ -1888,7 +1902,7 @@ func _creature_killed(_kind: StringName, _at: Vector3, points: float) -> void:
 
 
 func _creature_shot(projectile: Projectile, hit: Dictionary) -> void:
-	hits_landed += 1
+	_count_hit(projectile)
 	if hud_fx != null:
 		hud_fx.hit(false, false)
 	var creature: Node3D = hit.creature
@@ -2148,8 +2162,8 @@ func _check_enemy_contact(enemy: Fighter, previous: float, hands_now: PackedVect
 			return
 
 
-func _damage_player(damage: int) -> void:
-	if ended or immunity>0.0 or damage<=0: return
+func _damage_player(damage: int, paced := true) -> void:
+	if ended or damage<=0 or (paced and immunity>0.0): return
 	if perks != null:
 		damage = maxi(1, roundi(damage * perks.damage_taken_scale()))
 		if perks.rank("adrenaline") > 0:
@@ -2159,7 +2173,8 @@ func _damage_player(damage: int) -> void:
 			return
 	player.hp = maxi(0, player.hp - damage)
 	_play_hit(player)
-	immunity = 0.66
+	if paced:
+		immunity = 0.66
 	camera_shake = maxf(camera_shake, 0.32)
 	if hud_fx != null:
 		hud_fx.hurt_from(_nearest_threat())
@@ -3230,12 +3245,13 @@ func _process_burning(delta: float) -> void:
 				var lasting := BURN_TIME * random.randf_range(0.8, 1.25)
 				burning[enemy] = [lasting, 0.0, BURN_DAMAGE * random.randf_range(0.8, 1.2)]
 				fire_fx.burn_body(enemy, lasting)
-		# Standing in the fire hurts; the hit immunity paces it to a few points a second.
+		# Standing in the fire hurts on its own clock. It must not grant the hit immunity
+		# that paces melee, or a player in the flames would shrug off nearly every bite.
 		if fire_fx.burning_at(player.global_position):
 			fire_sting -= delta
 			if fire_sting <= 0.0:
 				fire_sting = 0.7
-				_damage_player(6)
+				_damage_player(6, false)
 				if ended:
 					return
 	if burning.is_empty():

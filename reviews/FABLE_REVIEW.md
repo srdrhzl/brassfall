@@ -16,6 +16,8 @@
 | K12 Paylaşılan 3 ışık | **Doğru.** Yakıt gölleri ve parlamalar aynı 3 ışığı paylaşıyor. |
 | K15 Senin testlerin | **Doğru, ama notlarda yazıyor.** Değişiklikler `OPUS.md` içinde tur 2–3 bölümlerinde belirtilmiş. Ancak senin testlerin artık sadece klasik arenayı sınıyor; varsayılan harita olan toz ovası kapsanmıyor. |
 
+**Tur 8'de düzeltildi:** Ö1, Ö2, Ö3, Ö4, K1, K12 ve K15 (Toz Ovası testi). Ayrıntı `OPUS.md`, tur 8.
+
 Diğer küçük bulgular kontrol edilmedi; Fable'ın güven notlarıyla aşağıda duruyorlar.
 
 ---

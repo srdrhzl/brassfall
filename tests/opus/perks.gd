@@ -129,7 +129,13 @@ func _process(_d):
 			proj.spread_applied = true
 			for step in 40:
 				if not r._advance_projectile(proj, 1.0 / 60.0): break
-			check(r.hits_landed - hit_before == 3, "piercing round hits three walkers (%d)" % (r.hits_landed - hit_before))
+			# Accuracy counts the round once; the walkers it went through carry its salvo.
+			var pierced := 0
+			for walker in line:
+				if is_instance_valid(walker) and walker.last_hit_salvo == 90000:
+					pierced += 1
+			check(pierced == 3, "piercing round hits three walkers (%d)" % pierced)
+			check(r.hits_landed - hit_before == 1, "and counts once for accuracy (%d)" % (r.hits_landed - hit_before))
 		840:
 			print("STATS ", r.stats())
 			# Second wind: a lethal blow leaves the player standing once.

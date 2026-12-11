@@ -452,7 +452,8 @@ func _spill(at: Vector3, radius: float, life: float) -> void:
 	pool.radius = radius
 	pool.life = life
 	pool.phase = random.randf() * TAU
-	pool.light = _borrow_light()
+	# A burning pool keeps one light free for the next blast's flash.
+	pool.light = _borrow_light(1)
 	if pool.light != null:
 		pool.light.light_color = Color(1.0, 0.55, 0.22)
 		pool.light.omni_range = 7.5
@@ -481,6 +482,8 @@ func _scrap(at: Vector3, speed: float, lift: float) -> void:
 func _flash(at: Vector3, peak: float, reach: float, follow: Node3D, tail := 2.4, tail_time := 0.7) -> void:
 	var light := _borrow_light()
 	if light == null:
+		light = _take_pool_light()
+	if light == null:
 		return
 	var flash := Flash.new()
 	flash.light = light
@@ -494,9 +497,25 @@ func _flash(at: Vector3, peak: float, reach: float, follow: Node3D, tail := 2.4,
 	flashes.append(flash)
 
 
-func _borrow_light() -> OmniLight3D:
+# A free light, if more than `keep_free` are free.
+func _borrow_light(keep_free := 0) -> OmniLight3D:
+	var free: Array[OmniLight3D] = []
 	for light in lights:
 		if not _light_busy(light):
+			free.append(light)
+	if free.size() <= keep_free:
+		return null
+	free[0].visible = true
+	free[0].light_energy = 0.0
+	return free[0]
+
+
+# A flash matters more than a pool's glow: take the light of the oldest burning pool.
+func _take_pool_light() -> OmniLight3D:
+	for pool in pools:
+		if pool.light != null:
+			var light := pool.light
+			pool.light = null
 			light.visible = true
 			light.light_energy = 0.0
 			return light

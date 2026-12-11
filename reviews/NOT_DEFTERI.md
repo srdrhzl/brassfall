@@ -306,3 +306,23 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
   4. Menüde harita seçip hemen OYNA'ya basınca nadir bir geçiş hatası çıkıyor.
 - 15 küçük bulgu daha var.
 - Düzeltmeler henüz yapılmadı.
+
+---
+
+## Tur 8: Fable bulgularının düzeltilmesi
+
+**İstek:** "Evet, düzelt".
+
+**Yapılanlar:**
+- **Editörle derleme:** yeni dokular, sesler ve hayvan modelleri artık editör export'unda da test edildikleri gibi pakete giriyor.
+  - Bunu yapmasaydık editörle alınan derlemede köpek ve kurtlar hiç görünmeyecekti.
+  - Bu makinede Godot editörü olmadığı için gerçek export'u deneyemedim; ilk editör derlemesinde bir kez bakmak lazım.
+- **Ateş:** ateşte durmak artık zombi ısırıklarına karşı koruma vermiyor.
+- **İsabet yüzdesi:** atış başına sayılıyor; pompalıda artık hep %100 çıkmıyor.
+- **Menü:** harita seçip hemen OYNA'ya basınca oluşan nadir hata giderildi.
+- **Küçükler:** kaldırım mesafesi düzeltildi. Yakıt gölleri yanarken patlamalar yine parlıyor.
+- **Yeni test:** varsayılan harita Toz Ovası için menüden koşuya, çatışmaya kadar 18 kontrol.
+
+**Testler:** hepsi geçti (ayrıntı `OPUS.md`, tur 8).
+
+**Exe:** `Brassfall_opus_fixes.exe` (İndirilenler).
