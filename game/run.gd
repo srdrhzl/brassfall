@@ -292,6 +292,13 @@ var splash_voice: AudioStreamPlayer2D
 var reload_sound: AudioStreamPlayer
 var relay_sound: AudioStreamPlayer
 var stage_hud: Label
+var wave_hud: Label
+var weapon_hud: Label
+# The goal line shows for a few seconds after it changes; the key help only at the start.
+var goal_shown := ""
+var goal_since := 0.0
+var help_until := 14.0
+var help_pad := false
 var counter_hud: Label
 var goal_hud: Label
 var help_hud: Label
@@ -2791,20 +2798,28 @@ func _create_hud() -> void:
 	root.add_child(hunt_arrow)
 	hunt_arrow.hide()
 
-	var top_left := HudWidgets.panel(root, Vector2(0, 0), Vector4(22, 18, 310, 89))
-	var left := HudWidgets.panel_content(top_left)
-	stage_hud = HudWidgets.label(left, 14, ACCENT)
-	var title := HudWidgets.label(left, 25, WHITE)
-	title.text = str(chapter.title) if mode == "story" else str(map_info.get("name", "Hayatta Kalma"))
+	# Frameless corners: small text and a thin bar over the world instead of four big
+	# panels, so the map around the player stays in view. The map name is in the wave
+	# banner and the pause menu.
+	var top_left := HudWidgets.corner(root, Vector2(0, 0), Vector4(24, 14, 480, 80))
+	stage_hud = HudWidgets.bare_label(top_left, 12, Color(ACCENT, 0.85))
+	stage_hud.visible = mode == "story"
+	wave_hud = HudWidgets.bare_label(top_left, 22, WHITE)
+	counter_hud = HudWidgets.bare_label(top_left, 13, Color("#d7e2df"))
 
-	var top_right := HudWidgets.panel(root, Vector2(1, 0), Vector4(-232, 18, -22, 89))
-	# The wave counter can be wider than the panel: grow toward the screen, not off it.
-	top_right.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	var right := HudWidgets.panel_content(top_right)
-	counter_hud = HudWidgets.label(right, 14, ACCENT)
-	health_hud = HudWidgets.label(right, 15, WHITE)
+	var bottom_left := HudWidgets.corner(root, Vector2(0, 1), Vector4(24, -90, 560, -16))
+	goal_hud = HudWidgets.bare_label(bottom_left, 16, WHITE)
+	help_hud = HudWidgets.bare_label(bottom_left, 12, Color("#c3d2d2"))
+	var health_row := HBoxContainer.new()
+	health_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	health_row.add_theme_constant_override("separation", 10)
+	bottom_left.add_child(health_row)
+	health_hud = HudWidgets.bare_label(health_row, 17, WHITE)
+	health_hud.custom_minimum_size.x = 76
 	var bar_background := StyleBoxFlat.new()
-	bar_background.bg_color = Color("#334247")
+	bar_background.bg_color = Color(0.05, 0.07, 0.07, 0.7)
+	bar_background.border_color = Color(0, 0, 0, 0.6)
+	bar_background.set_border_width_all(1)
 	var bar_fill := StyleBoxFlat.new()
 	bar_fill.bg_color = MINT
 	bar_fill.set_corner_radius_all(2)
@@ -2812,21 +2827,22 @@ func _create_hud() -> void:
 	health_fill = bar_fill
 	health_bar = ProgressBar.new()
 	health_bar.show_percentage = false
-	health_bar.custom_minimum_size.y = 7
+	health_bar.custom_minimum_size = Vector2(190, 8)
+	health_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	health_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	health_bar.add_theme_stylebox_override("background", bar_background)
 	health_bar.add_theme_stylebox_override("fill", bar_fill)
-	right.add_child(health_bar)
+	health_row.add_child(health_bar)
 
-	var bottom_left := HudWidgets.panel(root, Vector2(0, 1), Vector4(22, -90, 485, -16))
-	var bottom := HudWidgets.panel_content(bottom_left)
-	goal_hud = HudWidgets.label(bottom, 18, WHITE)
-	help_hud = HudWidgets.label(bottom, 13, Color("#b0c3c5"))
-
-	var bottom_right := HudWidgets.panel(root, Vector2(1, 1), Vector4(-232, -90, -22, -16))
-	var weapons := HudWidgets.panel_content(bottom_right)
-	var weapon_tag := HudWidgets.label(weapons, 13, ACCENT)
-	weapon_tag.text = "SİLAH"
-	ammo_hud = HudWidgets.label(weapons, 18, WHITE)
+	var bottom_right := HudWidgets.corner(root, Vector2(1, 1), Vector4(-300, -70, -24, -14))
+	var weapon_row := HBoxContainer.new()
+	weapon_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	weapon_row.alignment = BoxContainer.ALIGNMENT_END
+	weapon_row.add_theme_constant_override("separation", 12)
+	bottom_right.add_child(weapon_row)
+	weapon_hud = HudWidgets.bare_label(weapon_row, 15, Color(ACCENT, 0.95), HORIZONTAL_ALIGNMENT_RIGHT)
+	weapon_hud.size_flags_vertical = Control.SIZE_SHRINK_END
+	ammo_hud = HudWidgets.bare_label(weapon_row, 26, WHITE, HORIZONTAL_ALIGNMENT_RIGHT)
 
 	crosshair = HudWidgets.label(root, 20, WHITE)
 	crosshair.text = "+"
@@ -2874,22 +2890,26 @@ func _update_hud() -> void:
 	if age<hud_clock: return
 	hud_clock=age+0.08
 	_update_hunt_arrow()
-	stage_hud.text = "%s   /   BÖLÜM %02d" % [chapter.act, chapter_index + 1] if mode == "story" else "BRASSFALL   /   HAYATTA KALMA"
+	if mode == "story":
+		stage_hud.text = "%s  /  BÖLÜM %02d  ·  %s" % [chapter.act, chapter_index + 1, str(chapter.title)]
 	var remaining := wave_quota - wave_spawned + enemies.size()
 	if mode == "story":
-		counter_hud.text = "DALGA %d/%d   ·   KALAN %d" % [wave, chapter.waves, remaining]
+		wave_hud.text = "DALGA %d/%d" % [wave, chapter.waves]
+		counter_hud.text = "KALAN %d" % remaining
 	else:
-		counter_hud.text = "DALGA %s   ·   KALAN %d   ·   %d LEŞ   ·   ×%.1f" % [("%d/%d" % [wave, final_wave]) if final_wave > 0 else str(wave), remaining, kill_count, _intensity()]
-	health_hud.text = "CAN %d   ·   PUAN %d" % [player.hp, score]
+		wave_hud.text = "DALGA %s" % (("%d/%d" % [wave, final_wave]) if final_wave > 0 else str(wave))
+		counter_hud.text = "KALAN %d   ·   %d LEŞ   ·   ×%.1f" % [remaining, kill_count, _intensity()]
+	health_hud.text = "CAN %d" % player.hp
 	health_bar.value = player.hp
 	health_fill.bg_color = Color("#e0402c").lerp(Color("#f2b04e"), clampf((player.hp - 15) / 30.0, 0.0, 1.0)).lerp(MINT, clampf((player.hp - 45) / 30.0, 0.0, 1.0))
 	if world != null:
 		world.set_vitality(player.hp / 100.0)
 	hit_vignette.color.a = immunity * 0.07
 	var weapon_name: String = LOADOUT_NAMES[loadout]
-	ammo_hud.text = "%s  %02d / %02d" % [weapon_name, ammo[loadout], _capacity(loadout)]
+	weapon_hud.text = weapon_name
+	ammo_hud.text = "%02d / %02d" % [ammo[loadout], _capacity(loadout)]
 	if reload_delay > 0.0:
-		ammo_hud.text = "%s  ·  Doluyor" % weapon_name
+		ammo_hud.text = "Doluyor"
 	var interact_key := "A / Çarpı" if using_pad else "F"
 	if is_instance_valid(rifle_drop) and player.position.distance_to(rifle_drop.position) < 1.65:
 		goal_hud.text = "%s  ·  Otomatik tüfeği al" % interact_key
@@ -2909,6 +2929,18 @@ func _update_hud() -> void:
 	else:
 		goal_hud.text = "Dalgayı durdur"
 	help_hud.text = "Sol çubuk yürü   ·   LB koş   ·   Sağ çubuk nişan   ·   RT ateş" if using_pad else "Tab silah değiştir   ·   WASD yürü   ·   Shift koş   ·   Sol tık ateş   ·   R doldur   ·   Ctrl çömel"
+	# Key help at the start of a run and again when the player picks up a gamepad.
+	if using_pad != help_pad:
+		help_pad = using_pad
+		help_until = age + 8.0
+	help_hud.modulate.a = clampf((help_until - age) / 1.5, 0.0, 1.0)
+	# Story objectives and things to do (pick up, extract, relay) stay; survival chatter
+	# such as "stop the wave" shows for a few seconds when it changes, then fades.
+	if goal_hud.text != goal_shown:
+		goal_shown = goal_hud.text
+		goal_since = age
+	var lasting := mode == "story" or is_instance_valid(rifle_drop) and player.position.distance_to(rifle_drop.position) < 1.65 or extracting or waiting_relay
+	goal_hud.modulate.a = 1.0 if lasting else clampf(1.0 - (age - goal_since - 4.0) / 1.0, 0.0, 1.0)
 
 
 

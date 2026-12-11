@@ -996,3 +996,48 @@ Mantıklı olabileceği yer: ileride elle tasarlanmış, tepeli bir harita (ör.
 ## Exe
 
 `Brassfall_opus_fixes.exe` (İndirilenler), `--quit-after 900` ile açılıp kapatıldı; betik hatası yok.
+
+---
+
+# Tur 9: İnce, çerçevesiz HUD
+
+**İstek:** "artık şu köşedeki büyük kartları al abi, ergonomik bir şeyler yap, haritayı kapatıyorlar çok" (Toz Ovası ekran görüntüsüyle).
+
+## Ne değişti, neden
+
+Dört köşedeki koyu paneller (≈290 × 70 px, sağ üstteki daha geniş) ekranın köşelerini dolduruyordu. Bu kamerada köşeler oyuncudan en uzak noktalar ve zombilerin geldiği yerler. Paneller kalktı; yerine dünyanın üstüne doğrudan yazılan, kontur ve gölgeli küçük yazılar geldi.
+
+- **`game/hud_widgets.gd`:**
+  - `corner()`: köşeye bağlı, köşeden içeri doğru büyüyen çerçevesiz kutu.
+  - `bare_label()`: 5 px koyu kontur ve yumuşak gölge. Kar ve kum üstünde de okunuyor.
+- **Sol üst:**
+  - "DALGA 1/30" (22 px) ve altında "KALAN · LEŞ · ×yoğunluk" (13 px).
+  - Harita adı paneli kalktı. Ad dalga başındaki ortadaki yazıda zaten var.
+  - Hikâye modunda üstte küçük bir "bölüm / başlık" satırı.
+  - Seçilen perk amblemleri bu satırın altında. 32 px'ten 26 px'e küçüldü, daha saydam.
+- **Sol alt:**
+  - "CAN 100" ve 190 × 8 px'lik ince can çubuğu. Puan, üstteki büyük puanla tekrar ettiği için bu satırdan çıktı.
+  - Görev satırı: hikâye görevleri, tüfek alma, tahliye ve kontrol noktası gibi yapılacak işler kalıcı. "Dalgayı durdur" ve "Sıradaki dalgaya hazırlan" gibi hayatta kalma yazıları değiştiğinde 4 saniye görünüp kayboluyor.
+  - Tuş ipuçları koşunun ilk 14 saniyesinde görünüyor; oyun kumandasına geçilince 8 saniye tekrar çıkıyor.
+- **Sağ alt:**
+  - Silah adı küçük ve vurgu renginde; mermi sayısı büyük (26 px). Panel ve "SİLAH" başlığı kalktı.
+  - Radar 74 px'ten 58 px yarıçapa küçüldü, köşeye yaklaştı, arka planı daha saydam.
+- **Seviye etiketi** ("SV 1"): kontur eklendi. Kar haritasında okunmuyordu; bu sorun önceki turlardan kalmaydı.
+
+## Testler
+
+| Test | Sonuç |
+|---|---|
+| Harita turu (toz, kar, gece, liman) | Ekran görüntüleri incelendi. Yazılar dört haritada da okunuyor, köşeler açık. |
+| Perkler | **PERKS_DONE fails=0**. Amblem şeridi ve kartlar görüntüde kontrol edildi. |
+| v17 | **65/65 PASS**. Hikâye modunu da çalıştırıyor; HUD betik hatası yok. |
+| Yaralar | **19/19 PASS** |
+| `default_map` | **18/18 PASS** |
+| Yangın (toz) | **FIRE_DONE fails=0** |
+| `split_remains` | RETAINED |
+
+**Görsel olarak denetlenmeyen:** hikâye modunun HUD'ı. v17 hikâyeyi hatasız çalıştırıyor ama o sırada ekran görüntüsü almıyor.
+
+## Exe
+
+`Brassfall_opus_hud.exe` (İndirilenler), `--quit-after 900` ile açılıp kapatıldı; betik hatası yok.

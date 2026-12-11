@@ -326,3 +326,22 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 **Testler:** hepsi geçti (ayrıntı `OPUS.md`, tur 8).
 
 **Exe:** `Brassfall_opus_fixes.exe` (İndirilenler).
+
+---
+
+## Tur 9: Köşedeki büyük kartlar kalktı
+
+**İstek:** "köşedeki büyük kartları al, ergonomik bir şey yap, haritayı kapatıyorlar".
+
+**Yapılanlar:**
+- Dört köşedeki koyu paneller kaldırıldı. Yerine haritanın üstüne doğrudan yazılan, konturlu küçük yazılar geldi.
+- **Sol üst:** dalga, kalan zombi, leş sayısı ve perk amblemleri.
+- **Sol alt:** can sayısı ve ince can çubuğu.
+  - "Dalgayı durdur" gibi yazılar birkaç saniye görünüp kayboluyor.
+  - Tuş ipuçları sadece başta görünüyor.
+- **Sağ alt:** silah adı ve büyük mermi sayısı, üstünde daha küçük radar.
+- Kar haritasında okunmayan "SV" seviye yazısı düzeltildi.
+
+**Testler:** hepsi geçti; dört haritada ekran görüntüsüyle kontrol edildi.
+
+**Exe:** `Brassfall_opus_hud.exe` (İndirilenler).

@@ -8,7 +8,7 @@ const CREAM := Color("#f6e8d1")
 const BLOOD := Color("#e0402c")
 const COMBO_WINDOW := 2.6
 const RADAR_RANGE := 34.0
-const RADAR_RADIUS := 74.0
+const RADAR_RADIUS := 58.0
 const STREAKS := {5: "SERİ!", 10: "KATLİAM!", 20: "DURDURULAMAZ!", 35: "KIYAMET!", 50: "EFSANE!"}
 const PerkIcons := preload("res://game/perk_icons.gd")
 const Perks := preload("res://game/perks.gd")
@@ -377,6 +377,7 @@ func _draw_experience() -> void:
 	if xp_flash > 0.0:
 		draw_rect(bar.grow(2.0 + 6.0 * (1.0 - xp_flash)), Color(GOLD, 0.6 * xp_flash), false, 2.0)
 	var tag := "SV %d" % perks.level
+	draw_string_outline(font, Vector2(left - 46, XP_Y + 7), tag, HORIZONTAL_ALIGNMENT_RIGHT, 40, 13, 4, Color(0.03, 0.04, 0.04, 0.9))
 	draw_string(font, Vector2(left - 46, XP_Y + 7), tag, HORIZONTAL_ALIGNMENT_RIGHT, 40, 13, Color(GOLD, 0.95))
 	if perks.pending > 0:
 		# A glowing tip tells the player a choice is waiting.
@@ -385,22 +386,22 @@ func _draw_experience() -> void:
 	_draw_perk_tray(perks)
 
 
-# Chosen perks as small emblems under the top-left panel, with their rank.
+# Chosen perks as small emblems under the wave counter, with their rank.
 func _draw_perk_tray(perks: Perks) -> void:
-	var x := 22.0
-	var y := 100.0
+	var x := 24.0
+	var y := 78.0
 	for perk: Dictionary in Perks.PERKS:
 		var rank := perks.rank(perk.id)
 		if rank == 0:
 			continue
 		var tint := Perks.color(perk.id)
-		var box := Rect2(x, y, 32, 32)
-		draw_rect(box, Color(0.05, 0.07, 0.07, 0.82))
+		var box := Rect2(x, y, 26, 26)
+		draw_rect(box, Color(0.05, 0.07, 0.07, 0.6))
 		draw_rect(box, Color(tint, 0.45), false, 1.0)
-		PerkIcons.draw(self, perk.id, box.get_center(), 11.0, tint)
+		PerkIcons.draw(self, perk.id, box.get_center(), 9.0, tint)
 		if int(perk.max) > 1:
-			draw_string(font, Vector2(x + 22, y + 30), str(rank), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, CREAM)
-		x += 36.0
+			draw_string(font, Vector2(x + 18, y + 25), str(rank), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, CREAM)
+		x += 30.0
 
 
 func _draw_combo_bar() -> void:
@@ -442,8 +443,9 @@ func _draw_wedges() -> void:
 
 
 func _draw_radar() -> void:
-	var center := Vector2(size.x - 22.0 - RADAR_RADIUS - 30.0, size.y - 96.0 - RADAR_RADIUS - 14.0)
-	draw_circle(center, RADAR_RADIUS + 3.0, Color(0.02, 0.03, 0.03, 0.55))
+	# Tucked into the corner right above the ammo line.
+	var center := Vector2(size.x - 24.0 - RADAR_RADIUS - 4.0, size.y - 56.0 - RADAR_RADIUS - 8.0)
+	draw_circle(center, RADAR_RADIUS + 3.0, Color(0.02, 0.03, 0.03, 0.4))
 	draw_arc(center, RADAR_RADIUS + 3.0, 0, TAU, 48, Color(accent, 0.55), 1.5, true)
 	draw_arc(center, RADAR_RADIUS * 0.5, 0, TAU, 32, Color(accent, 0.16), 1.0, true)
 	draw_line(center + Vector2(-RADAR_RADIUS, 0), center + Vector2(RADAR_RADIUS, 0), Color(accent, 0.1), 1.0)

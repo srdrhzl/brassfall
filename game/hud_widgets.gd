@@ -50,3 +50,37 @@ static func label(parent: Control, font_size: int, color: Color) -> Label:
 	return label
 
 
+## A frameless corner group: the map stays visible behind it. Grows away from its corner.
+static func corner(parent: Control, anchor: Vector2, offsets: Vector4) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 1)
+	parent.add_child(box)
+	box.anchor_left = anchor.x
+	box.anchor_right = anchor.x
+	box.anchor_top = anchor.y
+	box.anchor_bottom = anchor.y
+	box.offset_left = offsets.x
+	box.offset_top = offsets.y
+	box.offset_right = offsets.z
+	box.offset_bottom = offsets.w
+	box.grow_horizontal = Control.GROW_DIRECTION_BEGIN if anchor.x > 0.5 else Control.GROW_DIRECTION_END
+	box.grow_vertical = Control.GROW_DIRECTION_BEGIN if anchor.y > 0.5 else Control.GROW_DIRECTION_END
+	box.alignment = BoxContainer.ALIGNMENT_END if anchor.y > 0.5 else BoxContainer.ALIGNMENT_BEGIN
+	return box
+
+
+## Text drawn straight over the world: a thicker dark outline and a soft drop shadow keep
+## it readable on snow and sand without a panel behind it.
+static func bare_label(parent: Control, font_size: int, color: Color, align := HORIZONTAL_ALIGNMENT_LEFT) -> Label:
+	var label := label(parent, font_size, color)
+	label.horizontal_alignment = align
+	label.add_theme_color_override("font_outline_color", Color(0.03, 0.04, 0.04, 0.9))
+	label.add_theme_constant_override("outline_size", 5)
+	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
+	label.add_theme_constant_override("shadow_offset_x", 1)
+	label.add_theme_constant_override("shadow_offset_y", 2)
+	label.add_theme_constant_override("shadow_outline_size", 6)
+	return label
+
+
