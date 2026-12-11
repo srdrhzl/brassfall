@@ -7,6 +7,7 @@ func expect(condition: bool, title: String):
 func verify():
 	var main=load("res://game/main.tscn").instantiate()
 	add_child(main)
+	main.map_id = "classic"  # regression checks run on the bounded arena
 	main._start()
 	var r=main.run
 	r.set_physics_process(false)

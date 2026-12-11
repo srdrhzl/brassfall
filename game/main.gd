@@ -5,10 +5,20 @@ const Assets = preload("res://game/asset_io.gd")
 const Story = preload("res://game/story.gd")
 const Survival = preload("res://game/survival.gd")
 const Run = preload("res://game/run.gd")
+const WorldMaps = preload("res://game/world_maps.gd")
+const EndlessWorld = preload("res://game/endless_world.gd")
+const Scenery = preload("res://game/scenery.gd")
+const UiTheme = preload("res://game/ui_theme.gd")
 const PROGRESS := "user://brassfall_story.cfg"
+const SETTINGS := "user://brassfall_settings.cfg"
 const CREAM := Color("#f6e8d1")
 const GOLD := Color("#e3aa62")
+const MUTED := Color("#a9b6b2")
+const FPS_CHOICES := [0, 60, 120, 144, 165, 240]
 var interface := CanvasLayer.new()
+var curtain := CanvasLayer.new()
+var fader: ColorRect
+var loading_label: Label
 var page: Control
 var column: VBoxContainer
 var first_button: Button
@@ -22,6 +32,22 @@ var screen := ""
 var start_wave := 1
 var wave_count := 0
 var game_paused := false
+var map_id := WorldMaps.DEFAULT
+var ui_theme: Theme
+var title_font: FontVariation
+var backdrop: Node3D
+var backdrop_id := ""
+var backdrop_camera: Camera3D
+var backdrop_world: EndlessWorld
+var backdrop_clock := 0.0
+var menu_music: AudioStreamPlayer
+var settings := {"fullscreen": false, "vsync": true, "fps": 0, "volume": 0.85}
+var last_stats: Dictionary = {}
+var map_info_name: Label
+var map_info_tag: Label
+var map_info_desc: Label
+var map_info_chips: HBoxContainer
+var map_cards := {}
 
 func _exit_tree() -> void:
 	Input.set_custom_mouse_cursor(null)
@@ -31,14 +57,42 @@ func _ready() -> void:
 	var cursor := Assets.texture("res://game/art/pump_trial/aim_dot.png")
 	if cursor:
 		Input.set_custom_mouse_cursor(cursor, Input.CURSOR_ARROW, Vector2(8, 8))
+	ui_theme = UiTheme.build()
+	title_font = UiTheme.spaced(800, 6)
 	interface.layer = 10
 	add_child(interface)
+	curtain.layer = 30
+	add_child(curtain)
+	fader = ColorRect.new()
+	fader.color = Color(0.01, 0.012, 0.012, 0.0)
+	fader.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	curtain.add_child(fader)
+	fader.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	loading_label = Label.new()
+	loading_label.add_theme_font_override("font", title_font)
+	loading_label.add_theme_font_size_override("font_size", 30)
+	loading_label.add_theme_color_override("font_color", GOLD)
+	loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	loading_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	loading_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	loading_label.modulate.a = 0.0
+	curtain.add_child(loading_label)
+	loading_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	chapters = Story.chapters()
 	var save := ConfigFile.new()
 	if save.load(PROGRESS) == OK:
 		unlocked = clampi(int(save.get_value("campaign", "unlocked", 0)), 0, chapters.size()-1)
 		completed = bool(save.get_value("campaign", "completed", false))
+	_load_settings()
 	_bind_inputs()
+	menu_music = AudioStreamPlayer.new()
+	var theme_song := Assets.sound("res://game/art/music/intro.mp3")
+	if theme_song is AudioStreamMP3:
+		theme_song = theme_song.duplicate()
+		(theme_song as AudioStreamMP3).loop = true
+	menu_music.stream = theme_song
+	menu_music.volume_db = -60.0
+	add_child(menu_music)
 	mode = "survival"
 	_home()
 
@@ -85,9 +139,113 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		if game_paused: _resume()
 		else: _pause()
-	elif event.is_action_pressed("ui_cancel") and screen in ["chapters","scores","brief","credits"]:
+	elif event.is_action_pressed("ui_cancel") and screen in ["chapters","scores","brief","credits","settings"]:
 		get_viewport().set_input_as_handled()
 		_home()
+
+
+func _process(delta: float) -> void:
+	if not is_instance_valid(backdrop) or not is_instance_valid(backdrop_camera):
+		return
+	# The menu drifts slowly over the chosen map.
+	backdrop_clock += delta
+	var focus: Vector3
+	if backdrop_world != null:
+		focus = Vector3(backdrop_clock * 1.5, 0.0, sin(backdrop_clock * 0.05) * 18.0 - backdrop_clock * 0.55)
+		backdrop_world.follow(focus, 46.0)
+	else:
+		focus = Vector3(sin(backdrop_clock * 0.06) * 14.0, 0.0, cos(backdrop_clock * 0.045) * 7.0)
+	backdrop_camera.global_position = focus + Vector3(11, 16, 13) * 1.15
+	backdrop_camera.look_at(focus, Vector3.UP)
+
+
+# ---------------------------------------------------------------- settings
+
+func _load_settings() -> void:
+	var file := ConfigFile.new()
+	if file.load(SETTINGS) != OK:
+		return
+	for key: String in settings:
+		settings[key] = file.get_value("settings", key, settings[key])
+	var chosen := str(file.get_value("survival", "map", map_id))
+	if WorldMaps.ids().has(chosen):
+		map_id = chosen
+	start_wave = clampi(int(file.get_value("survival", "start_wave", start_wave)), 1, Survival.MAX_WAVE)
+	_apply_settings()
+
+
+func _save_settings() -> void:
+	var file := ConfigFile.new()
+	for key: String in settings:
+		file.set_value("settings", key, settings[key])
+	file.set_value("survival", "map", map_id)
+	file.set_value("survival", "start_wave", start_wave)
+	if file.save(SETTINGS) != OK:
+		push_warning("Ayarlar kaydedilemedi")
+
+
+func _apply_settings() -> void:
+	var window_mode := DisplayServer.window_get_mode()
+	var full := window_mode in [DisplayServer.WINDOW_MODE_FULLSCREEN, DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN]
+	if bool(settings.fullscreen) != full:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if settings.fullscreen else DisplayServer.WINDOW_MODE_WINDOWED)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if settings.vsync else DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = int(settings.fps)
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(0.0001, float(settings.volume))))
+
+
+# ---------------------------------------------------------------- menu world
+
+func _show_backdrop(id: String) -> void:
+	if is_instance_valid(backdrop) and backdrop_id == id:
+		return
+	_free_backdrop()
+	backdrop_id = id
+	backdrop = Node3D.new()
+	backdrop.name = "Menu backdrop"
+	add_child(backdrop)
+	backdrop_camera = Camera3D.new()
+	backdrop_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	backdrop_camera.size = 24.0
+	backdrop_camera.far = 320.0
+	backdrop.add_child(backdrop_camera)
+	backdrop_camera.make_current()
+	var info := WorldMaps.find(id)
+	backdrop_world = null
+	if bool(info.get("endless", false)):
+		backdrop_world = EndlessWorld.new()
+		backdrop_world.setup(info, 4242 + id.length() * 977, true)
+		backdrop.add_child(backdrop_world)
+		backdrop_world.prebuild(Vector3(backdrop_clock * 1.5, 0, 0), 46.0)
+	else:
+		Scenery.build(backdrop, 0, Color("#537e7d"), Vector2(52.0, 36.0))
+	_process(0.0)
+
+
+func _free_backdrop() -> void:
+	if is_instance_valid(backdrop):
+		remove_child(backdrop)
+		backdrop.queue_free()
+	backdrop = null
+	backdrop_camera = null
+	backdrop_world = null
+	backdrop_id = ""
+
+
+func _music(on: bool) -> void:
+	if menu_music == null or menu_music.stream == null:
+		return
+	var fade := create_tween()
+	if on:
+		if not menu_music.playing:
+			menu_music.play()
+		fade.tween_property(menu_music, "volume_db", -15.0, 1.2)
+	else:
+		fade.tween_property(menu_music, "volume_db", -60.0, 0.5)
+		fade.tween_callback(menu_music.stop)
+
+
+# ---------------------------------------------------------------- pages
 
 func _clear_page() -> void:
 	if is_instance_valid(page):
@@ -96,86 +254,189 @@ func _clear_page() -> void:
 	page = null
 	first_button = null
 
+
 func _page(id: String, kicker: String, title: String) -> void:
 	_clear_page()
 	screen = id
-	var background := ColorRect.new()
-	page = background
-	background.color = Color("#181b18") if id != "pause" else Color(0.06,0.07,0.07,0.92)
+	var root := Control.new()
+	page = root
+	root.theme = ui_theme
 	interface.add_child(page)
 	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if id != "pause":
+		_show_backdrop(map_id)
+		_music(true)
+	var veil := ColorRect.new()
+	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	veil.color = Color(0.02, 0.025, 0.025, 0.72 if id in ["pause", "brief", "chapters", "scores", "credits", "settings", "result"] else 0.0)
+	page.add_child(veil)
+	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if id == "home":
-		var painting := TextureRect.new()
-		painting.texture = Assets.texture("res://game/art/evacuation_road.jpg")
-		painting.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		painting.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		painting.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		page.add_child(painting)
-		painting.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		var gradient := Gradient.new()
-		gradient.colors = PackedColorArray([Color(0.04,0.06,0.06,0.95), Color(0.04,0.06,0.06,0.78), Color(0.04,0.06,0.06,0.16)])
-		gradient.offsets = PackedFloat32Array([0, 0.45, 1])
+		gradient.colors = PackedColorArray([Color(0.02, 0.03, 0.03, 0.94), Color(0.02, 0.03, 0.03, 0.72), Color(0.02, 0.03, 0.03, 0.0)])
+		gradient.offsets = PackedFloat32Array([0, 0.36, 0.72])
 		var wash := GradientTexture2D.new()
 		wash.gradient = gradient
 		wash.fill_from = Vector2.ZERO
 		wash.fill_to = Vector2.RIGHT
-		var veil := TextureRect.new()
-		veil.texture = wash
-		veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		page.add_child(veil)
-		veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		var shade := TextureRect.new()
+		shade.texture = wash
+		shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		page.add_child(shade)
+		shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var scroll := ScrollContainer.new()
 	page.add_child(scroll)
 	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	scroll.offset_left = 52
-	scroll.offset_right = -52
-	if id == "home": scroll.anchor_right = 0.75
-	scroll.offset_top = 28
-	scroll.offset_bottom = -24
+	scroll.offset_left = 56
+	scroll.offset_right = -56
+	if id == "home":
+		scroll.anchor_right = 0.46
+		scroll.offset_bottom = -160
+	elif id in ["pause", "result", "settings"]:
+		scroll.anchor_left = 0.5
+		scroll.anchor_right = 0.5
+		scroll.offset_left = -300
+		scroll.offset_right = 300
+		scroll.offset_bottom = -24
+	else:
+		scroll.anchor_right = 0.62
+		scroll.offset_bottom = -24
+	scroll.offset_top = 34
+	if id != "home":
+		scroll.offset_bottom = -24
 	scroll.follow_focus = true
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	column = VBoxContainer.new()
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	column.add_theme_constant_override("separation", 7)
+	column.add_theme_constant_override("separation", 8)
 	scroll.add_child(column)
-	_text(kicker, 14, GOLD)
-	_text(title, 40, CREAM)
-	column.add_child(HSeparator.new())
+	if kicker != "":
+		_text(kicker, 14, GOLD)
+	if title != "":
+		var heading := Label.new()
+		heading.text = title
+		heading.add_theme_font_override("font", title_font)
+		heading.add_theme_font_size_override("font_size", 44)
+		heading.add_theme_color_override("font_color", CREAM)
+		column.add_child(heading)
+		column.add_child(HSeparator.new())
+	_reveal.call_deferred()
 
-func _text(value: String, size: int = 18, color: Color = CREAM) -> void:
+
+# Fade the page's rows in one after another.
+func _reveal() -> void:
+	if not is_instance_valid(column):
+		return
+	var delay := 0.0
+	for child in column.get_children():
+		if child is CanvasItem:
+			var item := child as CanvasItem
+			item.modulate.a = 0.0
+			var tween := create_tween()
+			tween.tween_interval(delay)
+			tween.tween_property(item, "modulate:a", 1.0, 0.28)
+			delay += 0.035
+
+
+func _text(value: String, size: int = 18, color: Color = CREAM) -> Label:
 	var label := Label.new()
 	label.text = value
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.add_theme_font_size_override("font_size", size)
 	label.add_theme_color_override("font_color", color)
 	column.add_child(label)
+	return label
 
-func _button(title: String, callback: Callable, disabled := false) -> void:
+
+func _button(title: String, callback: Callable, disabled := false, parent: Control = null) -> Button:
 	var button := Button.new()
 	button.text = title
 	button.disabled = disabled
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	button.custom_minimum_size.y = 38
+	button.custom_minimum_size.y = 40
 	button.pressed.connect(callback)
-	column.add_child(button)
+	(parent if parent != null else column).add_child(button)
 	if not disabled and not is_instance_valid(first_button):
 		first_button = button
+		_focus_later.call_deferred(button)
+	return button
+
+
+func _focus_later(button: Button) -> void:
+	if is_instance_valid(button) and button.is_inside_tree():
 		button.grab_focus()
+
 
 func _home() -> void:
 	mode = "survival"
-	_page("home", "BRASSFALL", "Dalga seçimi")
-	var start := _wave_picker("Başlangıç dalgası", start_wave, 1)
-	var count := _wave_picker("Oynanacak dalga sayısı", wave_count, 0)
+	_page("home", "", "")
+	# The wordmark sits top right over the live map; the left column is the map and the run.
+	var brand := VBoxContainer.new()
+	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	brand.alignment = BoxContainer.ALIGNMENT_END
+	page.add_child(brand)
+	brand.anchor_left = 1.0
+	brand.anchor_right = 1.0
+	brand.offset_left = -520
+	brand.offset_right = -56
+	brand.offset_top = 30
+	brand.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	var title := Label.new()
+	title.text = "BRASSFALL"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	title.add_theme_font_override("font", title_font)
+	title.add_theme_font_size_override("font_size", 60)
+	title.add_theme_color_override("font_color", CREAM)
+	title.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.7))
+	title.add_theme_constant_override("shadow_offset_y", 4)
+	brand.add_child(title)
+	var underline := ColorRect.new()
+	underline.color = GOLD
+	underline.custom_minimum_size = Vector2(0, 3)
+	underline.size_flags_horizontal = Control.SIZE_SHRINK_END
+	brand.add_child(underline)
+	create_tween().tween_property(underline, "custom_minimum_size:x", 300.0, 0.7).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	var tagline := Label.new()
+	tagline.text = "SONSUZ HAYATTA KALMA  ·  3D ZOMBİ ARENASI"
+	tagline.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	tagline.add_theme_font_override("font", UiTheme.spaced(600, 3))
+	tagline.add_theme_font_size_override("font_size", 13)
+	tagline.add_theme_color_override("font_color", GOLD)
+	tagline.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.7))
+	brand.add_child(tagline)
+	brand.modulate.a = 0.0
+	create_tween().tween_property(brand, "modulate:a", 1.0, 0.6)
+	column.add_theme_constant_override("separation", 6)
+
+	map_info_name = _text("", 28, CREAM)
+	map_info_name.add_theme_font_override("font", UiTheme.spaced(700, 2))
+	map_info_tag = _text("", 13, GOLD)
+	map_info_desc = _text("", 15, MUTED)
+	map_info_desc.custom_minimum_size.x = 380
+	map_info_chips = HBoxContainer.new()
+	map_info_chips.add_theme_constant_override("separation", 8)
+	column.add_child(map_info_chips)
+	_describe_map(false)
+	column.add_child(HSeparator.new())
+
+	var pickers := HBoxContainer.new()
+	pickers.add_theme_constant_override("separation", 10)
+	column.add_child(pickers)
+	var start := _wave_picker("Başlangıç dalgası", start_wave, 1, pickers)
+	var count := _wave_picker("Dalga sayısı", wave_count, 0, pickers)
 	var presets := HBoxContainer.new()
+	presets.add_theme_constant_override("separation", 6)
 	column.add_child(presets)
 	for value: int in [5, 10, 0]:
 		var preset := Button.new()
 		preset.text = "30. dalgaya kadar" if value == 0 else "%d dalga" % value
+		preset.add_theme_font_size_override("font_size", 15)
 		preset.pressed.connect(count.set_value.bind(value))
 		presets.add_child(preset)
 	var summary := Label.new()
-	column.add_child(summary)
+	summary.add_theme_font_size_override("font_size", 14)
+	summary.add_theme_color_override("font_color", MUTED)
+	presets.add_child(summary)
 	var update := func(_value: float):
 		start_wave = int(start.value)
 		count.max_value = Survival.MAX_WAVE - start_wave + 1
@@ -184,25 +445,191 @@ func _home() -> void:
 	start.value_changed.connect(update)
 	count.value_changed.connect(update)
 	update.call(0)
-	_button("Başlat", _start)
-	_button("Hikâye bölümleri", _chapter_list)
-	_button("Skor tablosu", _scores)
-	_button("Jenerik", _credits)
-	_button("Çıkış", get_tree().quit)
+
+	var play := _button("OYNA", _launch)
+	play.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	play.custom_minimum_size.y = 50
+	play.add_theme_font_override("font", UiTheme.spaced(800, 5))
+	play.add_theme_font_size_override("font_size", 26)
+	play.add_theme_stylebox_override("normal", UiTheme.box(Color(0.42, 0.24, 0.08, 0.92), GOLD, 1, 6))
+	play.add_theme_stylebox_override("hover", UiTheme.box(Color(0.6, 0.34, 0.1, 0.96), Color("#ffd28a"), 2, 6))
+	play.add_theme_stylebox_override("focus", UiTheme.box(Color(0, 0, 0, 0), Color("#ffd28a"), 2, 6))
+	# Bound to the button, so the endless loop dies with the page.
+	var breathe := play.create_tween().set_loops()
+	breathe.tween_property(play, "self_modulate", Color(1.12, 1.06, 1.0), 0.9).set_trans(Tween.TRANS_SINE)
+	breathe.tween_property(play, "self_modulate", Color.WHITE, 0.9).set_trans(Tween.TRANS_SINE)
+	var nav := HBoxContainer.new()
+	nav.add_theme_constant_override("separation", 6)
+	column.add_child(nav)
+	for entry: Array in [["Hikâye", _chapter_list], ["Skorlar", _scores], ["Ayarlar", _settings], ["Jenerik", _credits], ["Çıkış", get_tree().quit]]:
+		var link := _button(entry[0], entry[1], false, nav)
+		link.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		link.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_map_strip()
 
 
-func _wave_picker(caption: String, initial: int, minimum: int) -> SpinBox:
+func _map_strip() -> void:
+	var strip := ScrollContainer.new()
+	strip.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	page.add_child(strip)
+	strip.anchor_left = 0.0
+	strip.anchor_right = 1.0
+	strip.anchor_top = 1.0
+	strip.anchor_bottom = 1.0
+	strip.offset_left = 56
+	strip.offset_right = -56
+	strip.offset_top = -150
+	strip.offset_bottom = -14
+	strip.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	var row := HBoxContainer.new()
-	column.add_child(row)
+	row.add_theme_constant_override("separation", 12)
+	strip.add_child(row)
+	var group := ButtonGroup.new()
+	map_cards.clear()
+	var index := 0
+	for info: Dictionary in WorldMaps.MAPS:
+		var card := _map_card(info, group)
+		map_cards[str(info.id)] = card
+		if str(info.id) == map_id:
+			strip.ensure_control_visible.call_deferred(card)
+		row.add_child(card)
+		card.position.y = 40
+		card.modulate.a = 0.0
+		var tween := create_tween()
+		tween.tween_interval(0.08 + index * 0.05)
+		tween.tween_property(card, "modulate:a", 1.0, 0.3)
+		index += 1
+
+
+func _map_card(info: Dictionary, group: ButtonGroup) -> Button:
+	var accent: Color = info.get("accent", GOLD)
+	var card := Button.new()
+	card.toggle_mode = true
+	card.button_group = group
+	card.custom_minimum_size = Vector2(178, 124)
+	card.focus_mode = Control.FOCUS_ALL
+	card.add_theme_stylebox_override("normal", UiTheme.box(Color(0.04, 0.05, 0.05, 0.86), Color("#2c3533"), 1, 8))
+	card.add_theme_stylebox_override("hover", UiTheme.box(Color(0.07, 0.08, 0.08, 0.92), accent, 1, 8))
+	card.add_theme_stylebox_override("pressed", UiTheme.box(Color(accent.r * 0.2, accent.g * 0.2, accent.b * 0.2, 0.95), accent, 2, 8))
+	card.add_theme_stylebox_override("hover_pressed", UiTheme.box(Color(accent.r * 0.24, accent.g * 0.24, accent.b * 0.24, 0.95), accent, 2, 8))
+	card.add_theme_stylebox_override("focus", UiTheme.box(Color(0, 0, 0, 0), Color(accent, 0.8), 1, 8))
+	var stack := VBoxContainer.new()
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stack.add_theme_constant_override("separation", 4)
+	card.add_child(stack)
+	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	stack.offset_left = 10
+	stack.offset_right = -10
+	stack.offset_top = 10
+	stack.offset_bottom = -8
+	var swatch := TextureRect.new()
+	swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	swatch.custom_minimum_size.y = 50
+	swatch.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	swatch.texture = _swatch(info)
+	stack.add_child(swatch)
+	var name_label := Label.new()
+	name_label.text = str(info.name)
+	name_label.add_theme_font_override("font", UiTheme.spaced(700, 1))
+	name_label.add_theme_font_size_override("font_size", 19)
+	stack.add_child(name_label)
+	var tag := Label.new()
+	tag.text = str(info.tag)
+	tag.add_theme_font_size_override("font_size", 11)
+	tag.add_theme_color_override("font_color", accent)
+	stack.add_child(tag)
+	card.button_pressed = info.id == map_id
+	card.toggled.connect(func(on: bool):
+		if on:
+			_choose_map(str(info.id)))
+	card.mouse_entered.connect(func():
+		var lift := create_tween()
+		lift.tween_property(swatch, "self_modulate", Color(1.25, 1.25, 1.25), 0.12))
+	card.mouse_exited.connect(func():
+		var drop := create_tween()
+		drop.tween_property(swatch, "self_modulate", Color.WHITE, 0.2))
+	return card
+
+
+# A small painted landscape for a map card: sky band, horizon glow and ground tones.
+func _swatch(info: Dictionary) -> GradientTexture2D:
+	var gradient := Gradient.new()
+	var ground: Array = info.get("ground", [Color("#62533e"), Color("#a1865d"), Color("#e3aa62")])
+	var sky: Color = info.get("sky", Color("#463e39"))
+	var accent: Color = info.get("accent", GOLD)
+	gradient.colors = PackedColorArray([sky.darkened(0.25), sky.lerp(accent, 0.35), Color(ground[1]), Color(ground[0]).darkened(0.2)])
+	gradient.offsets = PackedFloat32Array([0.0, 0.42, 0.5, 1.0])
+	var texture := GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.fill_from = Vector2(0.5, 0.0)
+	texture.fill_to = Vector2(0.5, 1.0)
+	texture.width = 64
+	texture.height = 64
+	return texture
+
+
+func _choose_map(id: String) -> void:
+	if id == map_id and is_instance_valid(backdrop) and backdrop_id == id:
+		return
+	map_id = id
+	_save_settings()
+	_describe_map(true)
+	var card: Button = map_cards.get(id)
+	if is_instance_valid(card) and not card.button_pressed:
+		card.set_pressed_no_signal(true)
+		var strip := card.get_parent().get_parent() as ScrollContainer
+		if strip != null:
+			strip.ensure_control_visible(card)
+		for other: Button in map_cards.values():
+			if other != card and is_instance_valid(other):
+				other.set_pressed_no_signal(false)
+	# A short dip to black hides the world being rebuilt.
+	fader.color.a = 0.0
+	var dip := create_tween()
+	dip.tween_property(fader, "color:a", 1.0, 0.14)
+	dip.tween_callback(_show_backdrop.bind(id))
+	dip.tween_property(fader, "color:a", 0.0, 0.45)
+
+
+func _describe_map(animate: bool) -> void:
+	if not is_instance_valid(map_info_name):
+		return
+	var info := WorldMaps.find(map_id)
+	var accent: Color = info.get("accent", GOLD)
+	map_info_name.text = str(info.name)
+	map_info_tag.text = str(info.tag)
+	map_info_tag.add_theme_color_override("font_color", accent)
+	map_info_desc.text = str(info.desc)
+	for chip in map_info_chips.get_children():
+		chip.queue_free()
+	for pair: Array in [["IŞIK", info.get("light", "")], ["TEHDİT", info.get("threat", "")], ["ALAN", "Sınırsız" if info.get("endless", false) else "Sınırlı"]]:
+		var chip := PanelContainer.new()
+		chip.add_theme_stylebox_override("panel", UiTheme.box(Color(0, 0, 0, 0.35), Color(accent, 0.5), 1, 10))
+		var text := Label.new()
+		text.text = "%s  %s" % pair
+		text.add_theme_font_size_override("font_size", 13)
+		chip.add_child(text)
+		map_info_chips.add_child(chip)
+	if animate:
+		for label: Control in [map_info_name, map_info_tag, map_info_desc, map_info_chips]:
+			label.modulate.a = 0.0
+			create_tween().tween_property(label, "modulate:a", 1.0, 0.35)
+
+
+func _wave_picker(caption: String, initial: int, minimum: int, row: HBoxContainer = null) -> SpinBox:
+	if row == null:
+		row = HBoxContainer.new()
+		column.add_child(row)
 	var label := Label.new()
 	label.text = caption
-	label.custom_minimum_size.x = 205
+	label.add_theme_font_size_override("font_size", 16)
 	row.add_child(label)
 	var picker := SpinBox.new()
 	picker.min_value = minimum
 	picker.max_value = Survival.MAX_WAVE
 	picker.value = initial
 	picker.update_on_text_changed = true
+	picker.custom_minimum_size.x = 92
 	row.add_child(picker)
 	return picker
 
@@ -229,33 +656,62 @@ func _brief(which: String, index: int) -> void:
 		_text(entry.brief)
 		_text("Görev  ·  "+str(entry.objective), 19, GOLD)
 	else:
-		_page("brief","BRASSFALL / SURVIVAL","Son nöbet")
-		_text("Tek arenada dayanabildiğin kadar hayatta kal. Her dalgada yeni düşmanlar gelir. Düşmanları düşürerek ve dalgaları tamamlayarak puan kazanırsın.")
+		var info := WorldMaps.find(map_id)
+		_page("brief","BRASSFALL / HAYATTA KALMA", str(info.name))
+		_text(str(info.desc))
 		_text("En iyi 10 koşu bu cihazın skor tablosuna kaydedilir.", 17, GOLD)
 	_text("F / A silahı al veya hedefle etkileş · R / X doldur · Tab / Y silah değiştir · Esc / Menü duraklat", 15)
-	_text("Shift / LB ile koş. Fareyle nişan al. Tekerlekle 1×–4× yakınlaştır veya uzaklaştır. R ile yeniden doldur. Kumandada sağ çubukla nişan alırken baş için RB, bacak için LT basılı tut.", 15)
-	_button("Başlat", _start)
+	_text("Shift / LB ile koş. Fareyle nişan al. Tekerlek, + ve - tuşlarıyla adım adım yakınlaştır veya uzaklaştır. Kumandada sağ çubukla nişan alırken baş için RB, bacak için LT basılı tut.", 15)
+	_button("Başlat", _launch)
 	_button("Geri", _home)
+
+
+# From a menu: dip to black, name the map, then build the run.
+func _launch() -> void:
+	if screen == "loading":
+		return
+	screen = "loading"
+	var info := WorldMaps.find(map_id)
+	loading_label.text = (str(info.name).to_upper() + "\n") if mode == "survival" else ""
+	loading_label.text += "YÜKLENİYOR"
+	var dip := create_tween()
+	dip.set_parallel(true)
+	dip.tween_property(fader, "color:a", 1.0, 0.22)
+	dip.tween_property(loading_label, "modulate:a", 1.0, 0.22)
+	await dip.finished
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_start()
+
 
 func _start() -> void:
 	_clear_page()
 	screen = "run"
+	_free_backdrop()
+	_music(false)
 	run = Run.new()
 	run.mode = mode
 	if mode == "survival":
 		run.wave = start_wave
 		run.final_wave = mini(Survival.MAX_WAVE, start_wave + wave_count - 1) if wave_count > 0 else Survival.MAX_WAVE
 	run.chapter_index = selected
+	run.map_id = map_id
 	run.process_mode = Node.PROCESS_MODE_PAUSABLE
 	run.finished.connect(_finish, CONNECT_DEFERRED | CONNECT_ONE_SHOT)
 	add_child(run)
+	if fader.color.a > 0.0:
+		var reveal := create_tween()
+		reveal.set_parallel(true)
+		reveal.tween_property(fader, "color:a", 0.0, 0.6).set_delay(0.1)
+		reveal.tween_property(loading_label, "modulate:a", 0.0, 0.3)
+
 
 func _pause() -> void:
 	game_paused = true
 	get_tree().paused = true
 	_page("pause", "BRASSFALL", "Duraklatıldı")
 	_button("Devam et", _resume)
-	_button("Dalga seçimine dön", func():
+	_button("Harita seçimine dön", func():
 		_remove_run()
 		_home())
 	_button("Koşuyu bitir" if mode == "survival" else "Bölümden çık", _leave)
@@ -287,6 +743,10 @@ func _remove_run() -> void:
 
 func _finish(victory: bool, score: int, wave: int) -> void:
 	if not is_instance_valid(run): return
+	last_stats = run.call("stats") if run.has_method("stats") else {}
+	var best := 0
+	for entry: Dictionary in Survival.leaderboard():
+		best = maxi(best, int(entry.score))
 	if mode=="survival":
 		Survival.record(score,wave)
 	elif victory:
@@ -297,22 +757,109 @@ func _finish(victory: bool, score: int, wave: int) -> void:
 		config.set_value("campaign","completed",completed)
 		if config.save(PROGRESS)!=OK: push_warning("Bölüm ilerlemesi kaydedilemedi")
 	_remove_run()
-	_page("result", "BRASSFALL", "Alan temiz" if victory else "Koşu sona erdi")
-	_text("%d puan   ·   Dalga %d" % [score,wave], 26, GOLD)
-	_button("Yeniden oyna", _start)
-	_button("Dalga seçimi", _home)
+	_page("result", "BRASSFALL  ·  " + str(last_stats.get("map", "")), "Alan temiz" if victory else "Koşu sona erdi")
+	var total := _text("0", 46, GOLD)
+	total.add_theme_font_override("font", title_font)
+	var count_up := create_tween()
+	count_up.tween_method(func(value: float): total.text = "%d puan" % roundi(value), 0.0, float(score), 1.2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	if mode == "survival" and score > best and score > 0:
+		var record := _text("YENİ REKOR!", 22, Color("#ff7a52"))
+		record.add_theme_font_override("font", UiTheme.spaced(800, 4))
+		var flash := record.create_tween().set_loops(4)
+		flash.tween_property(record, "modulate:a", 0.35, 0.25)
+		flash.tween_property(record, "modulate:a", 1.0, 0.25)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 36)
+	grid.add_theme_constant_override("v_separation", 6)
+	column.add_child(grid)
+	var shots := int(last_stats.get("shots", 0))
+	var seconds := int(last_stats.get("time", 0.0))
+	var rows := [["DALGA", str(wave)], ["LEŞ", str(last_stats.get("kills", 0))], ["KAFADAN VURUŞ", str(last_stats.get("headshots", 0))],
+		["İSABET", "%d%%" % roundi(100.0 * minf(1.0, float(last_stats.get("hits", 0)) / maxf(1.0, shots))) if shots > 0 else "-"],
+		["EN İYİ KOMBO", "×%d" % int(last_stats.get("best_combo", 0))], ["SÜRE", "%d:%02d" % [seconds / 60, seconds % 60]]]
+	for pair: Array in rows:
+		var key := Label.new()
+		key.text = str(pair[0])
+		key.add_theme_font_size_override("font_size", 14)
+		key.add_theme_color_override("font_color", MUTED)
+		grid.add_child(key)
+		var value := Label.new()
+		value.text = str(pair[1])
+		value.add_theme_font_size_override("font_size", 22)
+		grid.add_child(value)
+	column.add_child(HSeparator.new())
+	_button("Yeniden oyna", _launch)
+	_button("Harita seçimi", _home)
 	_button("Çıkış", get_tree().quit)
 
 
 func _scores() -> void:
-	_page("scores","SURVIVAL / BU CİHAZ","Skor tablosu")
+	_page("scores","HAYATTA KALMA / BU CİHAZ","Skor tablosu")
 	var scores := Survival.leaderboard()
-	if scores.is_empty(): _text("İlk skor için Survival modunda bir koşu tamamla.")
+	if scores.is_empty(): _text("İlk skor için Hayatta Kalma modunda bir koşu tamamla.")
 	for i in scores.size():
 		var entry: Dictionary = scores[i]
-		_text("%02d     %d puan     ·     Dalga %d" % [i+1,entry.score,entry.wave], 18)
-	_button("Survival oyna", _brief.bind("survival",0))
+		var line := _text("%02d     %d puan     ·     Dalga %d" % [i+1,entry.score,entry.wave], 20 if i < 3 else 18, GOLD if i == 0 else CREAM)
+		if i == 0:
+			line.add_theme_font_override("font", UiTheme.spaced(700, 2))
+	_button("Hayatta kal", _home)
 	_button("Ana menü", _home)
+
+
+func _settings() -> void:
+	_page("settings", "BRASSFALL", "Ayarlar")
+	var full := CheckButton.new()
+	full.text = "Tam ekran"
+	full.button_pressed = bool(settings.fullscreen)
+	full.toggled.connect(func(on: bool):
+		settings.fullscreen = on
+		_apply_settings()
+		_save_settings())
+	column.add_child(full)
+	var sync := CheckButton.new()
+	sync.text = "Dikey eşitleme (VSync)"
+	sync.button_pressed = bool(settings.vsync)
+	sync.toggled.connect(func(on: bool):
+		settings.vsync = on
+		_apply_settings()
+		_save_settings())
+	column.add_child(sync)
+	var rate_row := HBoxContainer.new()
+	column.add_child(rate_row)
+	var rate_label := Label.new()
+	rate_label.text = "Kare sınırı"
+	rate_label.custom_minimum_size.x = 230
+	rate_row.add_child(rate_label)
+	var rate := OptionButton.new()
+	for choice: int in FPS_CHOICES:
+		rate.add_item("Sınırsız" if choice == 0 else "%d FPS" % choice)
+	rate.selected = maxi(0, FPS_CHOICES.find(int(settings.fps)))
+	rate.item_selected.connect(func(index: int):
+		settings.fps = FPS_CHOICES[index]
+		_apply_settings()
+		_save_settings())
+	rate_row.add_child(rate)
+	var volume_row := HBoxContainer.new()
+	column.add_child(volume_row)
+	var volume_label := Label.new()
+	volume_label.text = "Ses düzeyi"
+	volume_label.custom_minimum_size.x = 230
+	volume_row.add_child(volume_label)
+	var volume := HSlider.new()
+	volume.min_value = 0.0
+	volume.max_value = 1.0
+	volume.step = 0.05
+	volume.value = float(settings.volume)
+	volume.custom_minimum_size.x = 220
+	volume.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	volume.value_changed.connect(func(value: float):
+		settings.volume = value
+		_apply_settings())
+	volume.drag_ended.connect(func(_changed: bool): _save_settings())
+	volume_row.add_child(volume)
+	_text("120 Hz veya üstü bir ekranda VSync açıkken oyun ekranın hızında akar. Fizik saniyede 60 kez işlenir, aradaki kareler yumuşatılır.", 14, MUTED)
+	_button("Geri", _home)
 
 func _credits() -> void:
 	_page("credits", "BRASSFALL", "Motor ve lisanslar")
@@ -330,4 +877,3 @@ func _credits() -> void:
 	for key: String in licenses:
 		_text(key, 16, GOLD)
 		_text(licenses[key], 13)
-

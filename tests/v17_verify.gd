@@ -15,6 +15,7 @@ func verify():
 	var boxes=main.page.find_children("*","SpinBox",true,false)
 	boxes[0].value=90
 	check(boxes[0].value==30 and boxes[1].max_value==1,"menu limit")
+	main.map_id = "classic"  # regression checks run on the bounded arena
 	main._start()
 	var r=main.run
 	r.set_physics_process(false)
@@ -276,6 +277,7 @@ func verify():
 	story.set_script(preload("res://game/main.gd"))
 	add_child(story)
 	story._brief("story",0)
+	story.map_id = "classic"  # regression checks run on the bounded arena
 	story._start()
 	var campaign=story.run
 	campaign.set_physics_process(false)
@@ -301,6 +303,7 @@ func capture():
 	var main=Node.new()
 	main.set_script(preload("res://game/main.gd"))
 	add_child(main)
+	main.map_id = "classic"  # regression checks run on the bounded arena
 	main._start()
 	var r=main.run
 	r.set_physics_process(false)

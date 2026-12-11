@@ -326,3 +326,178 @@ Diğer kontroller:
 - Silah ve perk verisini `Resource` dosyalarına taşımak (veri odaklı silah/perk listesi).
 - Yerden toplanan güçlendirmeler.
 - Kalabalık animasyonunu GPU'ya (VAT) taşıyıp 300+ düşmana çıkmak.
+
+---
+
+# Tur 3 (2026-12-11): harita seçimi, sınırsız haritalar, menü ve HUD
+
+İstek (Serdar): "harita seçenekleri gelsin, farklı haritalar yap, haritada sınır olmasın; UI/UX tarafında wow etkisi yaratacak geliştirmeler yap; sende ne eklenmeli bu oyuna".
+
+## Ne değişti, neden
+
+### 1. Yedi harita, altısı sınırsız (`world_maps.gd`, `endless_world.gd` yeni)
+
+`world_maps.gd` haritaları tek bir veri listesinde tanımlar. Yeni harita eklemek için bu listeye bir sözlük eklemek yeter.
+
+| id | Ad | Alan | Karakter |
+|---|---|---|---|
+| classic | Liman Kampı | Sınırlı (eski arena) | Değişmedi. Vagon, sahil ve hikâye bölümleri burada. |
+| dust | Toz Ovası | Sınırsız | Gündüz. Kuru ağaç, kaya, hurda araba, kemik, toz. |
+| harbor | Konteyner Limanı | Sınırsız | Kapalı hava. Beton plakalar, yol çizgileri, istifli konteynerler, vinç, sandık. |
+| forest | Kül Ormanı | Sınırsız | Alacakaranlık. Yanık ağaçlar, toprakta közler, savrulan kül, hafif glow. |
+| snow | Buz Geçidi | Sınırsız | Kar fırtınası. Karlı çam, kar yığını, terk edilmiş kamyon, iz. |
+| night | Yağmurlu Banliyö | Sınırsız | Gece. Yollar, evler (ışıklı pencereler), titreyen sokak lambaları, şimşek, yağmur. Oyuncuda el feneri var. |
+| canyon | Kızıl Kanyon | Sınırsız | Kavurucu. Kızıl kumtaşı sütunlar, kaktüs, kemik. |
+
+**Sınırsız dünya nasıl çalışıyor (`endless_world.gd`):**
+- Dünya 24 m'lik parçalara (chunk) bölünür. Her parça `hash([seed, cx, cz])` ile üretilir, yani aynı yere dönüldüğünde aynı şey görülür.
+- Bir parça yalnızca birkaç MultiMesh çizimiyle çizilir (kutu, silindir, koni, top, kaya, çakıl, ot, ışıltı).
+- Parçalar oyuncunun görüş alanına göre yüklenir ve bir kare içinde en fazla 2.6 ms harcanır. Görüş alanı +1 parçanın dışındakiler silinir.
+- Mermiler parçalardaki `StaticBody3D` gövdelerine çarpar (`ProjectileSurfaces.LAYER`, yüzey türü başına bir gövde). Metal, ahşap ve taş sesleri ile kıvılcımlar mevcut sistemden gelir.
+- Yürüme engelleri 4 m'lik bir ızgarada tutulur:
+  - `resolve()` oyuncuyu, zombiyi ve hayvanı engelin dışına iter. Daire ve döndürülmüş kutu engeller desteklenir.
+  - `detour()` zombiyi önündeki ilk engelin yanından dolaştırır.
+  - Başlangıç noktasının 9 m çevresine engel konmaz.
+- Zemin 48 m'lik 5×5 karo halinde oyuncuyla birlikte kayar. Bu, uyumluluk renderer'ındaki "nesne başına en fazla 8 ışık" sınırı yüzünden: tek büyük zemin gece haritasındaki lambaları kaybederdi.
+- Zemin shader'ı dünya koordinatında çalışır, dokular dikiş vermez.
+- Her haritanın kendi ortamı vardır: sis, ton eşleme, renk ayarı, güneş açısı, hava efekti (kar / yağmur ve sıçrama / kül ve kor / toz) ve ortam sesi. Gece haritasında şimşek, sentezlenmiş gök gürültüsü ve titreyen lamba var.
+- Can azaldıkça dünya renk kaybeder (`set_vitality`).
+
+**`run.gd` uyarlamaları:**
+- Sınırsız haritada `ARENA` sınırı uygulanmaz. Oyuncu, zombi ve hayvan hareketi `world.resolve` üzerinden geçer.
+- Zombi yönü `world.detour` ile hesaplanır.
+- `_offscreen_point` doğma noktasını engelin dışına iter.
+- `_tend_endless`:
+  - Oyuncudan max(48 m, görüş+14 m) uzakta kalan düşmanlar ekran dışından yeniden getirilir (0.5 s'de bir).
+  - Oyuncu 40 m yürüdükçe uzakta kalanlar temizlenir: objeler, yerdeki leşler, kovan arşivi, kan izleri, kan gölleri ve hücre tabloları. Bellek koşu boyunca büyümez.
+- Varil ve sandık kümeleri parça yüklendikçe haritanın `props` olasılığıyla eklenir.
+- Gece haritasında oyuncuya gölgeli bir SpotLight el feneri ve hafif bir dolgu ışığı eklenir. Fener nişan yönüne döner.
+- `projectile_fx`: kan izi ve kan gölü karolarına kendi AABB'leri verildi. Eski sabit ±42 m kutu, merkezden uzaklaşınca kanı görünmez yapıyordu. Damla parçacıklarının AABB'si oyuncuyla taşınır.
+- Hikâye modu her zaman klasik arenada çalışır.
+
+### 2. Yeni ana menü (`main.gd` yeniden yazıldı, `ui_theme.gd` yeni)
+
+- **Arka plan:** seçili haritanın canlı 3D görüntüsü. Ortografik kamera harita üzerinde yavaşça süzülür, yağmur, kül ve lambalar menüde de çalışır.
+- **Sol sütun:**
+  - Harita adı, etiketi, açıklaması ve çipler (Işık / Tehdit / Alan).
+  - Dalga seçiciler: iki SpinBox ile hazır ayarlar. Testlerin beklediği yapı korundu.
+  - Nefes alan büyük **OYNA** düğmesi ve gezinme satırı.
+- **Sağ üst:** BRASSFALL logosu ve alt çizgi animasyonu.
+- **Alt şerit:** harita kartları. Her kartta haritanın gökyüzü ve zemin renginden üretilmiş bir küçük resim, ad ve etiket var.
+  - Kart seçilince ekran kısa bir siyaha geçişle yeni haritaya döner.
+  - Seçim `user://brassfall_settings.cfg` dosyasına kaydedilir.
+- **Geçişler:**
+  - Satırlar sırayla belirir.
+  - OYNA'ya basınca ekran kararır, "HARİTA ADI / YÜKLENİYOR" yazısı gelir, koşu kurulunca açılır.
+  - Menü müziği (intro, döngüde) koşu başlayınca kısılır.
+- **Sonuç ekranı:**
+  - Puan sayarak artar.
+  - Rekor kırılırsa "YENİ REKOR!" yanıp söner.
+  - İstatistikler: dalga, leş, kafadan vuruş, isabet, en iyi kombo, süre.
+  - Seçenekler: Yeniden oyna / Harita seçimi / Çıkış.
+- **Duraklatma menüsü:** "Harita seçimine dön" eklendi.
+- **Ayarlar sayfası (yeni):** tam ekran, VSync, kare sınırı (sınırsız/60/120/144/165/240), ses düzeyi. Ayarlar kaydedilir ve açılışta uygulanır.
+- **Tema:** tek bir `Theme` (Bahnschrift ailesi, köşeli koyu paneller, altın vurgu). Düğme, giriş kutusu, kaydırıcı, açılır liste ve kaydırma çubukları aynı stilde.
+
+### 3. HUD efektleri (`hud_fx.gd` yeni, `run.gd`, `hud_widgets.gd`)
+
+- **Puan sayacı** üst ortada; değer akarak artar.
+- **Kombo:** 2.6 s içinde art arda öldürme "×N KOMBO" gösterir, altında azalan bir çubuk vardır.
+- **Seri yazıları:** 5 / 10 / 20 / 35 / 50 öldürmede ekrana oturan seri yazısı çıkar.
+- **Uçan puan yazıları:** "+100", "KAFA +100", "DEV +n". Aynı anda düşen öldürmeler üst üste binmesin diye yazılar sıraya dizilir.
+- **İsabet işareti** nişangâhta görünür: ölümde kırmızı, kafadan vuruşta altın.
+- **Hasar yönü:** hasarın geldiği tarafı gösteren kırmızı kama.
+- **Düşük can:** nabız gibi atan vinyet ve dünyanın renk kaybetmesi. Can çubuğu rengi kırmızı → amber → mint geçer.
+- **Dalga başlığı:** "DALGA n" / "SON DALGA"; alt satırda harita adı ya da dalga bonusu.
+- **Radar:** sağ alt, 34 m menzil, dönen tarama. Zombi, hayvan, dev ve varil ayrı renkte.
+- **Kamera sarsıntısı:** hasar alınca biraz artar.
+- **Panel düzeni:**
+  - Sağ üst sayaç paneli metin uzayınca ekran dışına taşıyordu (eski bir hataydı). Artık sola doğru büyüyor.
+  - Sol üst panel hayatta kalmada harita adını gösterir.
+
+## Bulunan ve düzeltilen hatalar (bu turda yazılan kodda)
+
+- **Ayarlar sayfasına girince oyun donuyordu.** OYNA düğmesinin sonsuz döngülü "nefes" tween'i sahneye bağlıydı ve düğme silinince boşa dönüyordu. Tween artık düğmeye bağlı (`play.create_tween()`), sayfayla birlikte ölüyor.
+- **`grab_focus` "!is_inside_tree" hatası:** sayfa erken kapanınca oluşuyordu. `_focus_later` ile düzeltildi.
+- **Ortam sesi sahneye girmeden çalıyordu:** `play()` yerine `autoplay` kullanılıyor.
+- **İlk haritalar fazla parlak ve soluktu:**
+  - Vertex renkleri sRGB olarak işaretlendi.
+  - Ton eşleme doğrusal yapıldı.
+  - Doku ayrıntısı ortalamasına göre normalize edildi.
+  - Kül ormanındaki közler seyreltildi.
+  - Kar haritası koyulaştırıldı.
+
+## Çalıştırılan testler ve sonuçlar
+
+Testler Jolt ve interpolasyon açık, dışa aktarılmış test exe'siyle çalıştırıldı.
+
+- **v17_verify:** 65/65 PASS.
+- **wounds_check:** 19/19 PASS.
+- **`tests/opus/endless_maps.gd` (yeni), 7 harita, vsync açık 144 Hz pencere, düşman yok:**
+
+| Harita | Açılış | Ortalama kare | En kötü kare | Yüklü parça | Yürünen |
+|---|---|---|---|---|---|
+| classic | 745 ms | 6.90 ms | 20.4 ms | 0 | 51 m |
+| dust | 377 ms | 6.91 ms | 64.2 ms | 34 | 51 m |
+| harbor | 327 ms | 6.73 ms | 14.2 ms | 35 | 51 m |
+| forest | 387 ms | 6.72 ms | 16.0 ms | 35 | 51 m |
+| snow | 386 ms | 6.73 ms | 11.7 ms | 35 | 51 m |
+| night | 446 ms | 6.72 ms | 11.9 ms | 35 | 48 m |
+| canyon | 413 ms | 6.72 ms | 15.1 ms | 35 | 51 m |
+
+  Ortalama kare 6.7–6.9 ms, yani 144 Hz'e kilitli. Parça yükleme yürürken kare atlatmıyor. Toz haritasındaki tek 64 ms kare ilk saniyelerdeki shader derlemesi.
+- **Menü turu (scratch `menu.gd`):** ana sayfa → harita değiştir ×2 → ayarlar → OYNA → 6 zombi, 4 öldürme → hasar → dalga başlığı → sonuç ekranı. Hatasız bitti, ekran görüntüleri incelendi.
+
+**Kalabalık performansı (80 zombi, `perf` senaryosu, 1280x720, vsync kapalı):**
+- Sınırsız haritaların kalabalıkta klasik arenadan belirgin pahalı olmadığı ölçüldü.
+- Aynı ısıl durumda klasik 27 fps, toz 31 fps (bu makinede, 80 zombi, sürekli ateş).
+- İlk ölçüm partilerinde klasik 50–60 fps, ormanlık 20–30 fps çıkmıştı. Bunun laptopun ısınmasından kaynaklandığı görüldü: her partide ilk çalışan senaryo hızlı çıkıyordu.
+- Bileşenler tek tek kapatılarak ayrıştırıldı: hava efekti, glow, parça çarpıştırıcıları, detour, dünyanın gizlenmesi, gölge ve dünyanın durdurulması. Hiçbiri kalabalık kare süresini anlamlı değiştirmedi.
+- Kare süresinin büyük kısmı kalabalığın kendisinde: animasyon, `_move_enemies` (~4.5–7 ms/tik) ve fizik.
+
+**Gece haritası takılması:** 80 zombili perf koşusu ilk denemede 200 s zaman aşımına uğradı. Kare kare kayıtla 4 kez tekrarlandı, hepsi temiz bitti. Yeniden üretilemedi, nedeni bilinmiyor. Elle oynarken gece haritasında donma görülürse lütfen not düşün.
+
+## Testte yapılan değişiklikler
+
+- `v17_verify.gd`, `v16_verify.gd`, `wounds184.gd`, `wrist.gd`, `render_crowd.gd` ve `preview187.gd` dosyalarında `_start()` öncesine `main.map_id = "classic"` eklendi.
+- Neden: menü artık son seçilen haritayı `user://` altına kaydediyor. Testler vagon ve sahil gibi klasik arena öğelerini kontrol ediyor.
+- Bu satır olmadan v17'de "3D wagon in arena" ve "water disperses blood" testleri, kayıtlı harita sınırsız olduğunda başarısız oluyordu (bu turda görüldü).
+
+## Yeni ölçüm aracı
+
+`tests/opus/endless_maps.gd`, `probe.tscn` üzerinde `maps` senaryosu olarak çalışır.
+- Her haritayı açar ve başlangıç süresini ölçer.
+- Oyuncuyu ~50 m yürütür, engelde döner.
+- Ekran görüntüsü alır. `NOSNAP=1` ile görüntü alınmaz, `MAPS=dust,night` ile harita listesi daraltılır.
+- Sınırsız haritada 30 m'den az yürünebilirse `FAIL` yazar.
+
+## Exe'de elle kontrol edilenler
+
+Kontroller otomatik test exe'siyle ve ekran görüntüleriyle yapıldı:
+- **Ana menü:** toz, gece ve orman arka planları; harita kartları; harita değişince siyaha geçiş.
+- **Ayarlar sayfası.**
+- **Koşu:** OYNA → yükleniyor ekranı → koşu açılıyor.
+- **HUD:** dört öldürmede uçan puan yazıları, ×4 kombo, puan sayacı, radar; düşük can vinyeti; dalga başlığı.
+- **Sonuç ekranı.**
+- **Haritalar:** yedi haritanın üçer görüntüsü. Toz, liman, kar ve kanyon renk düzeltmesinden sonra yeniden çekildi.
+
+Oynanabilir exe: `Brassfall_opus_maps.exe` (İndirilenler). `--quit-after` duman testi hatasız (çıkış kodu 0, script hatası yok).
+
+## Doğrulanamayanlar
+
+- Gerçek elle oynanış hissi: harita yoğunluğu, gece haritasında fener ile görüş ve sınırsız haritada zombilerin engellerde takılıp takılmadığı (detour tek engelliktir; iki konteyner arasında sıkışma olabilir).
+- 120/144 Hz ekranda menü 3D arka planının maliyeti.
+- Gamepad ile menüde harita kartları arasında gezinme. Kartlar odaklanabilir yapıldı ama denenmedi.
+
+## "Sende ne eklenmeli bu oyuna?" (öncelik sırasıyla öneriler)
+
+1. **Seviye atlama ve perk seçimi.** Türün kalbi bu: her seviyede 3 karttan biri seçilir (hızlı doldurma, delici mermi, ateş halkası, vampirizm vb.). Veri odaklı bir `Perk` Resource listesiyle yapılabilir.
+2. **Yerden toplanan silahlar ve güçlendirmeler.** Zombiden düşer:
+   - Silahlar: alev makinesi, roketatar, plazma tüfeği.
+   - Kısa güçlendirmeler: nükleer patlama, zamanı yavaşlatma, dondurma, hız, kalkan.
+3. **Boss dalgaları.** Her 5 dalgada bir haritaya özel boss: ormanda yanan dev, gecede siren çığlıklı koşucu, limanda zırhlı dev.
+4. **Günlük meydan okuma.** Tarihten seed, rastgele harita + mutator (yalnızca pompalı, çift hız, karanlık); skor tablosu cihazda.
+5. **Başarımlar ve kozmetik açılımlar.** Kombo ve seri yazıları bunun için hazır sinyal üretiyor.
+6. **Co-op (yerel, 2 oyuncu).** Tur 1'deki "simülasyonu görselden ayırma" önerisi bunun ön koşulu.
+7. **Kumanda titreşimi ve erişilebilirlik:** renk körü modu, HUD ölçeği, sarsıntı kapatma. Ayarlar sayfası bunlar için hazır.
+8. **300+ zombi için GPU animasyonu (VAT).** Kare süresinin çoğu hâlâ kalabalık animasyonunda.

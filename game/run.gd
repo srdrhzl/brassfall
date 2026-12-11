@@ -22,6 +22,9 @@ const WaistSplit := preload("res://game/waist_split.gd")
 const CorpseBake := preload("res://game/corpse_bake.gd")
 const InfectedCreatures := preload("res://game/infected_creatures.gd")
 const PhysicsProps := preload("res://game/physics_props.gd")
+const EndlessWorld := preload("res://game/endless_world.gd")
+const WorldMaps := preload("res://game/world_maps.gd")
+const HudFx := preload("res://game/hud_fx.gd")
 const CORPSE_LIMIT := 16
 enum HitRegion { LEFT_CALF = -1, TORSO = 0, RIGHT_CALF = 1, HEAD = 2, LEFT_FOREARM = 3, RIGHT_FOREARM = 4, LEFT_UPPER_ARM = 5, RIGHT_UPPER_ARM = 6, LEFT_THIGH = 7, RIGHT_THIGH = 8 }
 
@@ -223,6 +226,19 @@ var corpse_bakes := {}
 var creatures := InfectedCreatures.new()
 var props := PhysicsProps.new()
 var camera_shake := 0.0
+# Survival map; endless maps stream their world around the player.
+var map_id := "classic"
+var map_info: Dictionary = {}
+var world: EndlessWorld
+var flashlight: SpotLight3D
+var leash_clock := 0.0
+var prune_anchor := Vector3.ZERO
+var hud_fx: HudFx
+var health_fill: StyleBoxFlat
+var shots_fired := 0
+var hits_landed := 0
+var headshots := 0
+var cleared_note := ""
 var packs_spawned := 0
 var camera_rest := Vector3.INF
 var camera_placed := Vector3.INF
@@ -275,10 +291,17 @@ func _ready() -> void:
 	has_rifle = mode=="survival"
 	_create_camera()
 	var layout := int(chapter.layout) if mode == "story" else 0
+	map_info = WorldMaps.find(map_id if mode == "survival" else "classic")
 	projectile_surfaces = ProjectileSurfaces.new(layout,camera,Vector2.ZERO)
-	projectile_surfaces.shore_z = -Scenery.shore_distance(layout, ARENA.y) if layout / 5 in [0,3] else -INF
-	Scenery.build(self, layout, tint, ARENA)
-	if layout==0: wagon = find_child("Abandoned station wagon",true,false)
+	if bool(map_info.get("endless", false)):
+		world = EndlessWorld.new()
+		world.setup(map_info, random.randi())
+		add_child(world)
+		projectile_surfaces.world = world
+	else:
+		projectile_surfaces.shore_z = -Scenery.shore_distance(layout, ARENA.y) if layout / 5 in [0,3] else -INF
+		Scenery.build(self, layout, tint, ARENA)
+		if layout==0: wagon = find_child("Abandoned station wagon",true,false)
 	projectile_fx = ProjectileFX.new()
 	projectile_fx.camera = camera
 	add_child(projectile_fx)
@@ -302,7 +325,7 @@ func _ready() -> void:
 	creatures.arena_step = _creature_step
 	add_child(props)
 	props.exploded = _barrel_blast
-	if mode == "survival":
+	if mode == "survival" and world == null:
 		_scatter_props()
 	# Effects move between physics ticks, reuse pooled nodes or never move at all.
 	# Physics interpolation would smear their jumps, so they show their latest place.
@@ -311,6 +334,12 @@ func _ready() -> void:
 	_warm_infected()
 	player = _create_fighter(false, true)
 	player.position = Vector3(-1.2,0,4.2)
+	if world != null:
+		world.chunk_loaded = _on_chunk_loaded
+		world.prebuild(player.position, _view_reach())
+		prune_anchor = player.position
+		if bool(map_info.get("night", false)):
+			_create_flashlight()
 	_set_weapon(0)
 	_aim_weapon()
 	if mode == "story":
@@ -495,6 +524,10 @@ func _physics_process(delta: float) -> void:
 	recoil = move_toward(recoil, 0.0, delta * 5.8)
 	feedback_time = maxf(0.0, feedback_time - delta)
 	_move_player(delta)
+	if world != null:
+		world.follow(player.position, _view_reach())
+		_tend_endless(delta)
+	projectile_fx.follow_view(player.position)
 	combat_glow.advance(delta)
 	_process_effects(delta)
 	_process_projectiles(delta)
@@ -520,6 +553,8 @@ func _process(delta: float) -> void:
 		_finish_corpse_bakes()
 	if is_physics_processing():
 		_follow_camera(delta)
+		if flashlight != null:
+			_aim_flashlight()
 
 
 # Follow where the player is drawn, so motion stays smooth at any frame rate.
@@ -729,8 +764,10 @@ func _move_in_arena(fighter: Fighter, amount: Vector3, margin: float) -> void:
 	var next := fighter.position + amount
 	if wagon != null:
 		next = _slide_by_wagon(fighter.position, next, margin)
+	if world != null:
+		next = world.resolve(fighter.position, next, margin * fighter.bulk)
 	if is_finite(projectile_surfaces.shore_z): next.z = maxf(next.z,projectile_surfaces.shore_z + margin)
-	if fighter != player:
+	if fighter != player or world != null:
 		fighter.position = next
 		return
 	var west_edge := -ARENA.x
@@ -821,6 +858,7 @@ func _start_reload() -> void:
 
 func _fire() -> void:
 	ammo[loadout] -= 1
+	shots_fired += 1
 	var rifle := selected_weapon == 1
 	combat_glow.shot_fired(rifle)
 	fire_delay += (0.90 if loadout == Loadout.ROCKET else float(SHOT_INTERVALS[selected_weapon])) / float(RATE_FACTOR[loadout])
@@ -1306,6 +1344,9 @@ func _range_points(distance: float) -> float:
 	return 10.0 if distance <= 8.0 else (7.0 if distance <= 10.0 else 5.0)
 
 func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, hit_region := HitRegion.TORSO, exit_point := Vector3.INF) -> void:
+	hits_landed += 1
+	if hud_fx != null:
+		hud_fx.hit(false, hit_region == HitRegion.HEAD)
 	var offset := projectile.shot_position - enemy.global_position
 	var distance := Vector2(offset.x, offset.z).length()
 	var points := float(DAMAGE_POINTS[projectile.loadout])
@@ -1479,6 +1520,14 @@ func _prepare_wave() -> void:
 	spawn_delay = 0.15
 	wave_delay = 1.4 if wave == 1 else 1.2
 	waiting_relay = false
+	if hud_fx != null:
+		if mode == "survival":
+			var last := final_wave > 0 and wave >= final_wave
+			var subtitle := cleared_note if cleared_note != "" else str(map_info.get("name", ""))
+			hud_fx.wave_banner("SON DALGA" if last else "DALGA %d" % wave, subtitle, Color("#ff6a4a") if last else HudFx.CREAM)
+		else:
+			hud_fx.wave_banner("DALGA %d / %d" % [wave, int(chapter.waves)], str(chapter.title))
+		cleared_note = ""
 
 
 func _story_wave_size(chapters: Array) -> int:
@@ -1521,8 +1570,10 @@ func _process_wave(delta: float) -> void:
 		return
 	if not enemies.is_empty() or creatures.alive_count() > 0:
 		return
-	score += Survival.wave_bonus(wave) if mode == "survival" else 150 * wave
+	var bonus: int = Survival.wave_bonus(wave) if mode == "survival" else 150 * wave
+	score += bonus
 	player.hp = mini(100, player.hp + 18)
+	cleared_note = "DALGA %d TEMİZLENDİ   ·   +%d PUAN   ·   +18 CAN" % [wave, bonus]
 	if mode == "survival":
 		if wave >= Survival.MAX_WAVE or (final_wave > 0 and wave >= final_wave):
 			_finish(true)
@@ -1552,7 +1603,125 @@ func _offscreen_point() -> Vector3:
 	if not point.is_finite() or point.z < projectile_surfaces.shore_z+0.6:
 		point = player.position + camera.global_basis.x * (size.aspect()*camera.size+6.0)
 		point.z = maxf(point.z,projectile_surfaces.shore_z+0.6)
+	if world != null:
+		point = world.resolve(point, point, 0.8)
 	return point
+
+
+# Ground radius the camera can see, with a margin for actors entering the view.
+func _view_reach() -> float:
+	var half_height := camera.size * 0.5
+	var half_width := half_height * get_viewport().get_visible_rect().size.aspect()
+	var elevation := maxf(0.35, absf(camera.global_basis.z.y))
+	return Vector2(half_width, half_height / elevation).length() + 10.0
+
+
+# Barrels, drums and crates appear with the chunks of an endless map.
+func _on_chunk_loaded(area: Rect2, rng: RandomNumberGenerator) -> void:
+	if mode != "survival" or rng.randf() > float(map_info.get("props", 0.0)):
+		return
+	var at := Vector3(area.position.x + rng.randf_range(3.0, area.size.x - 3.0), 0.0, area.position.y + rng.randf_range(3.0, area.size.y - 3.0))
+	if is_instance_valid(player) and at.distance_to(player.position) < 6.0:
+		return
+	if not world.clear_at(at, 1.6) or not props.clear_at(at, 1.6):
+		return
+	var roll := rng.randi() % 3
+	var kind := PhysicsProps.Kind.BARREL if roll == 0 else (PhysicsProps.Kind.CRATE if roll == 1 else PhysicsProps.Kind.DRUM)
+	props.spawn(kind, at)
+	if rng.randf() < 0.6:
+		var beside := at + Vector3(rng.randf_range(0.7, 0.9), 0.0, rng.randf_range(-0.4, 0.4))
+		if world.clear_at(beside, 0.5):
+			props.spawn(PhysicsProps.Kind.DRUM if kind == PhysicsProps.Kind.BARREL else kind, beside)
+
+
+# Endless maps: bring stragglers left far behind back to the edge of the view, and
+# forget remains, stains and props the player has long since left.
+func _tend_endless(delta: float) -> void:
+	leash_clock -= delta
+	if leash_clock <= 0.0:
+		leash_clock = 0.5
+		var leash := maxf(48.0, _view_reach() + 14.0)
+		for enemy in enemies:
+			if enemy.swing_time >= 0.0 or enemy.leap_timer > 0.0 or enemy.leap_prep > 0.0:
+				continue
+			if enemy.position.distance_squared_to(player.position) > leash * leash:
+				enemy.position = _offscreen_point()
+				enemy.reset_physics_interpolation()
+		for creature in creatures.living:
+			if creature.position.distance_squared_to(player.position) > leash * leash:
+				creature.position = _offscreen_point()
+				creature.reset_physics_interpolation()
+	if player.position.distance_squared_to(prune_anchor) > 40.0 * 40.0:
+		prune_anchor = player.position
+		var keep := _view_reach() + 46.0
+		props.prune_far(player.position, keep)
+		remains.forget_far(player.position, keep)
+		casings.archive.forget_far(player.position, keep)
+		projectile_fx.forget_far(player.position, keep)
+		var reach := keep * 8.0
+		var here := Vector2(player.position.x * 8.0, player.position.z * 8.0)
+		for cell: Vector2i in body_cells.keys():
+			if Vector2(cell).distance_squared_to(here) > reach * reach:
+				body_cells.erase(cell)
+
+
+# Night maps: a torch on the player's shoulder lights the way the gun points.
+# Where the last blow most likely came from, for the damage direction marker.
+func _nearest_threat() -> Vector3:
+	var best := 16.0
+	var source := Vector3.INF
+	for enemy in enemies:
+		var distance := enemy.position.distance_squared_to(player.position)
+		if distance < best:
+			best = distance
+			source = enemy.position
+	for creature in creatures.living:
+		var distance := creature.position.distance_squared_to(player.position)
+		if distance < best:
+			best = distance
+			source = creature.position
+	return source
+
+
+## A summary of the run for the results screen.
+func stats() -> Dictionary:
+	return {
+		"score": score, "wave": wave, "kills": kill_count, "shots": shots_fired, "hits": hits_landed,
+		"headshots": headshots, "best_combo": hud_fx.best_combo if hud_fx != null else 0, "time": age,
+		"map": str(map_info.get("name", "")), "map_id": map_id,
+	}
+
+
+func _create_flashlight() -> void:
+	flashlight = SpotLight3D.new()
+	flashlight.name = "Flashlight"
+	flashlight.light_color = Color("#fff1d6")
+	flashlight.light_energy = 4.2
+	flashlight.spot_range = 26.0
+	flashlight.spot_angle = 30.0
+	flashlight.spot_angle_attenuation = 0.85
+	flashlight.spot_attenuation = 0.7
+	flashlight.shadow_enabled = true
+	flashlight.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	add_child(flashlight)
+	var fill := OmniLight3D.new()
+	fill.name = "Close fill"
+	fill.light_color = Color("#b8c8ff")
+	fill.light_energy = 0.55
+	fill.omni_range = 7.0
+	fill.position = Vector3(0, 2.6, 0)
+	player.add_child(fill)
+	_aim_flashlight()
+
+
+func _aim_flashlight() -> void:
+	var body := player.get_global_transform_interpolated().origin
+	var heading := Vector3(aim.x, 0.0, aim.z)
+	if heading.length_squared() < 0.0001:
+		heading = Vector3.FORWARD
+	heading = heading.normalized()
+	flashlight.global_position = body + Vector3.UP * 1.5 + heading * 0.3
+	flashlight.look_at(body + heading * 7.0, Vector3.UP)
 
 
 func _spawn_enemy() -> void:
@@ -1628,6 +1797,8 @@ func _bump_props() -> void:
 
 
 func _creature_step(from: Vector3, to: Vector3) -> Vector3:
+	if world != null:
+		return world.resolve(from, to, 0.35)
 	if wagon != null:
 		to = _slide_by_wagon(from, to, 0.35)
 	if is_finite(projectile_surfaces.shore_z):
@@ -1644,10 +1815,17 @@ func _creature_bite(damage: int) -> void:
 func _creature_killed(_kind: StringName, _at: Vector3, points: float) -> void:
 	kill_count += 1
 	wave_kills += 1
-	score += roundi((Survival.kill_points(wave) if mode == "survival" else 100) * points)
+	var gained := roundi((Survival.kill_points(wave) if mode == "survival" else 100) * points)
+	score += gained
+	if hud_fx != null:
+		hud_fx.hit(true, false)
+		hud_fx.popup(_at + Vector3.UP * 1.0, "+%d" % gained, HudFx.GOLD)
 
 
 func _creature_shot(projectile: Projectile, hit: Dictionary) -> void:
+	hits_landed += 1
+	if hud_fx != null:
+		hud_fx.hit(false, false)
 	var creature: Node3D = hit.creature
 	var offset := projectile.shot_position - creature.global_position
 	var distance := Vector2(offset.x, offset.z).length()
@@ -1720,7 +1898,11 @@ func _move_enemies(delta: float) -> void:
 		var attack_reach := (1.60 if has_crawl_strike else (1.05 if enemy.crawling else 0.96)) * enemy.bulk
 		var stop_distance := (1.38 * enemy.bulk) if has_crawl_strike else attack_reach * 0.81
 		if enemies.size()<45 or distance<4.0 or enemy.separation_heading.is_zero_approx() or (frame+enemy.pose_phase)%4==0:
-			var route := _wagon_waypoint(enemy.position,player.position)-enemy.position if wagon!=null else offset
+			var route := offset
+			if wagon != null:
+				route = _wagon_waypoint(enemy.position,player.position)-enemy.position
+			elif world != null:
+				route = world.detour(enemy.position, player.position, 0.4 * enemy.bulk)
 			enemy.separation_heading = CrowdSteering.separate(enemy,route,enemy_cells)
 		var steering := enemy.separation_heading
 		var target_direction := offset if distance <= attack_reach else steering
@@ -1903,6 +2085,9 @@ func _damage_player(damage: int) -> void:
 	player.hp = maxi(0, player.hp - damage)
 	_play_hit(player)
 	immunity = 0.66
+	camera_shake = maxf(camera_shake, 0.32)
+	if hud_fx != null:
+		hud_fx.hurt_from(_nearest_threat())
 	if player.hp == 0:
 		_finish(false)
 
@@ -1916,7 +2101,14 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 	wave_kills += 1
 	if mode == "survival" and kill_count % 10 == 0:
 		_show_feedback("SÜRÜ YOĞUNLUĞU ×%.1f" % _intensity())
-	score += Survival.kill_points(wave) if mode == "survival" else (180 if enemy.officer else 100)
+	var gained: int = Survival.kill_points(wave) if mode == "survival" else (180 if enemy.officer else 100)
+	score += gained
+	if head:
+		headshots += 1
+	if hud_fx != null:
+		hud_fx.hit(true, head)
+		var tag := "KAFA +%d" if head else ("DEV +%d" if enemy.giant else "+%d")
+		hud_fx.popup(enemy.global_position + Vector3.UP * 1.9 * enemy.bulk, tag % gained, Color("#ff7a52") if head or enemy.giant else HudFx.GOLD, head or enemy.giant or split)
 	if enemy.officer and not has_rifle and not is_instance_valid(rifle_drop):
 		_spawn_rifle(enemy.position, enemy.carried_rifle)
 	var head_center := _head_target(enemy).origin if head else Vector3.INF
@@ -2498,6 +2690,10 @@ func _create_hud() -> void:
 	root.add_child(hit_vignette)
 	hit_vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
+	hud_fx = HudFx.new()
+	root.add_child(hud_fx)
+	hud_fx.setup(self, map_info.get("accent", ACCENT))
+
 	hunt_arrow = Polygon2D.new()
 	hunt_arrow.polygon = PackedVector2Array([Vector2(11,0),Vector2(-7,7),Vector2(-3,0),Vector2(-7,-7)])
 	hunt_arrow.color = ACCENT
@@ -2508,9 +2704,11 @@ func _create_hud() -> void:
 	var left := HudWidgets.panel_content(top_left)
 	stage_hud = HudWidgets.label(left, 14, ACCENT)
 	var title := HudWidgets.label(left, 25, WHITE)
-	title.text = str(chapter.title) if mode == "story" else "Hayatta Kalma"
+	title.text = str(chapter.title) if mode == "story" else str(map_info.get("name", "Hayatta Kalma"))
 
 	var top_right := HudWidgets.panel(root, Vector2(1, 0), Vector4(-232, 18, -22, 89))
+	# The wave counter can be wider than the panel: grow toward the screen, not off it.
+	top_right.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	var right := HudWidgets.panel_content(top_right)
 	counter_hud = HudWidgets.label(right, 14, ACCENT)
 	health_hud = HudWidgets.label(right, 15, WHITE)
@@ -2518,9 +2716,12 @@ func _create_hud() -> void:
 	bar_background.bg_color = Color("#334247")
 	var bar_fill := StyleBoxFlat.new()
 	bar_fill.bg_color = MINT
+	bar_fill.set_corner_radius_all(2)
+	bar_background.set_corner_radius_all(2)
+	health_fill = bar_fill
 	health_bar = ProgressBar.new()
 	health_bar.show_percentage = false
-	health_bar.custom_minimum_size.y = 4
+	health_bar.custom_minimum_size.y = 7
 	health_bar.add_theme_stylebox_override("background", bar_background)
 	health_bar.add_theme_stylebox_override("fill", bar_fill)
 	right.add_child(health_bar)
@@ -2565,7 +2766,9 @@ func _update_hud() -> void:
 	crosshair.visible = using_pad
 	if using_pad:
 		crosshair.position = camera.unproject_position(weapon_target) - crosshair.size * 0.5
-	hit_vignette.color.a = immunity * 0.16
+	hit_vignette.color.a = immunity * 0.07
+	if hud_fx != null:
+		hud_fx.set_score(score)
 	if age<hud_clock: return
 	hud_clock=age+0.08
 	_update_hunt_arrow()
@@ -2577,7 +2780,10 @@ func _update_hud() -> void:
 		counter_hud.text = "DALGA %s   ·   KALAN %d   ·   %d LEŞ   ·   ×%.1f" % [("%d/%d" % [wave, final_wave]) if final_wave > 0 else str(wave), remaining, kill_count, _intensity()]
 	health_hud.text = "CAN %d   ·   PUAN %d" % [player.hp, score]
 	health_bar.value = player.hp
-	hit_vignette.color.a = immunity * 0.16
+	health_fill.bg_color = Color("#e0402c").lerp(Color("#f2b04e"), clampf((player.hp - 15) / 30.0, 0.0, 1.0)).lerp(MINT, clampf((player.hp - 45) / 30.0, 0.0, 1.0))
+	if world != null:
+		world.set_vitality(player.hp / 100.0)
+	hit_vignette.color.a = immunity * 0.07
 	var weapon_name: String = LOADOUT_NAMES[loadout]
 	ammo_hud.text = "%s  %02d / %02d" % [weapon_name, ammo[loadout], CAPACITY[loadout]]
 	if reload_delay > 0.0:

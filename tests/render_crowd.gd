@@ -4,6 +4,7 @@ func bench():
 	var main=Node.new()
 	main.set_script(preload("res://game/main.gd"))
 	add_child(main)
+	main.map_id = "classic"  # regression checks run on the bounded arena
 	main._start()
 	var r=main.run
 	r.set_physics_process(false)

@@ -30,6 +30,28 @@ func stamp(key: String, mesh: Mesh, world: Transform3D, capacity: int, tile_size
 	mm.visible_instance_count = mini(capacity,mm.visible_instance_count+1)
 	tile.next = (int(tile.next)+1)%capacity
 
+# Endless maps: free the tiles of remains far behind the player.
+func forget_far(center: Vector3, radius: float) -> void:
+	for id: String in tiles.keys():
+		var tile: Dictionary = tiles[id]
+		var anchor := Vector3.INF
+		if tile.has("batch"):
+			anchor = (tile.batch as Node3D).global_position
+		else:
+			for node: Variant in tile.slots:
+				if is_instance_valid(node):
+					anchor = (node as Node3D).global_position
+					break
+		if anchor.is_finite() and anchor.distance_squared_to(center) <= radius * radius:
+			continue
+		if tile.has("batch"):
+			(tile.batch as Node).queue_free()
+		else:
+			for node: Variant in tile.slots:
+				if is_instance_valid(node):
+					(node as Node).queue_free()
+		tiles.erase(id)
+
 func scuff(key: String, at: Vector3, heading: Vector3, tile_size: float) -> void:
 	var center := Vector2i(floori(at.x/tile_size),floori(at.z/tile_size))
 	for dx in range(-1,2):

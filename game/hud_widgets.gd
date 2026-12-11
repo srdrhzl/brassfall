@@ -14,8 +14,11 @@ static func panel(parent: Control, anchor: Vector2, offsets: Vector4) -> PanelCo
 	panel.offset_right = offsets.z
 	panel.offset_bottom = offsets.w
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(INK, 0.95)
+	style.bg_color = Color(INK, 0.82)
 	style.border_color = Color("#425255")
+	style.set_corner_radius_all(4)
+	style.shadow_color = Color(0, 0, 0, 0.35)
+	style.shadow_size = 6
 	style.border_width_left = 1
 	style.border_width_top = 1
 	style.border_width_right = 1

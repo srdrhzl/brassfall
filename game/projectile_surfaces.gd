@@ -13,6 +13,8 @@ const COASTAL_ROCKS := [
 ]
 
 var shore_z := -INF
+# An endless map answers floor and footstep questions itself.
+var world: Object = null
 var layout: int
 var camera: Camera3D
 var plate_size: Vector2
@@ -39,6 +41,8 @@ func _init(stage_layout: int, stage_camera: Camera3D, matte_size: Vector2) -> vo
 
 func step_at(point: Vector3) -> StringName:
 	point.y = 0.0
+	if world != null:
+		return world.step_at(point)
 	if layout == 0 and plate_size != Vector2.ZERO:
 		var cover := _plate_rect()
 		var uv := (camera.unproject_position(point) - cover.position) / cover.size
@@ -54,6 +58,8 @@ func step_at(point: Vector3) -> StringName:
 
 func floor_at(point: Vector3) -> StringName:
 	if point.z < shore_z: return &"water"
+	if world != null:
+		return world.floor_at(point)
 	if plate_size != Vector2.ZERO:
 		if hard_floor.is_empty():
 			return EARTH

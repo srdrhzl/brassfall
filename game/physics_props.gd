@@ -72,6 +72,16 @@ func spawn(kind: int, at: Vector3) -> RigidBody3D:
 	return body
 
 
+# Endless maps: drop props the player has left far behind.
+func prune_far(center: Vector3, radius: float) -> void:
+	for body: RigidBody3D in props.duplicate():
+		if not is_instance_valid(body):
+			props.erase(body)
+		elif body.global_position.distance_squared_to(center) > radius * radius:
+			props.erase(body)
+			body.queue_free()
+
+
 func owns(collider: Object) -> bool:
 	return collider is RigidBody3D and (collider as Node).get_parent() == self
 

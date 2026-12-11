@@ -114,3 +114,63 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 - 120/144 Hz ekranda his.
 - Hayvan ve dev sıklığı ile hasar dengesi.
 - Varil patlamasının oyuncuya verdiği hasar.
+
+
+## 2026-12-11, Tur 3
+
+### İstenenler (Serdar)
+> "abi harita secenekleri gelsin. farklı haritalar yap. haritada sınır olmasın. uı UX tarafında wow etkisi yaratacak geliştirmeler yap. sende ne eklenmeli bu oyuna"
+
+### Yapılanlar (ayrıntı ve sayılar `OPUS.md` → "Tur 3")
+
+**1. Harita seçimi: 7 harita.** Eski arena "Liman Kampı" olarak duruyor. Altı yeni harita **sınırsız**:
+- Toz Ovası
+- Konteyner Limanı
+- Kül Ormanı
+- Buz Geçidi
+- Yağmurlu Banliyö (gece, yağmur, şimşek, el feneri)
+- Kızıl Kanyon
+
+**2. Sınırsız dünya:**
+- Dünya, oyuncu yürüdükçe 24 m'lik parçalar halinde üretilir. Aynı yer hep aynı görünür.
+- Mermiler engellere çarpar. Zombiler engellerin yanından dolaşır.
+- Uzakta kalan leş, kan ve objeler silinir, bellek büyümez.
+
+**3. Yeni ana menü:**
+- Arkada seçili haritanın canlı 3D görüntüsü, altta harita kartları.
+- Büyük OYNA düğmesi, yükleniyor geçişi, menü müziği.
+- Yeni ayarlar sayfası: tam ekran, VSync, FPS sınırı, ses.
+- Sonuç ekranında sayarak artan puan, "YENİ REKOR!" ve istatistikler.
+
+**4. HUD:**
+- Puan sayacı, kombo, seri yazıları ve uçan puan yazıları.
+- İsabet işareti, hasar yönü, düşük can efekti.
+- Radar ve dalga başlığı.
+
+**5. Hata düzeltmeleri:**
+- Ayarlar sayfasında oyunun donması (bu turda yazılan kodda bulundu).
+- Sağ üst HUD panelinin ekran dışına taşması (eski hata).
+
+**Testler:**
+- v17: 65/65.
+- wounds: 19/19.
+- Yeni harita testi: 7/7 harita açılıyor, 144 Hz'de akıyor.
+- Altı testte `_start()` öncesine "klasik harita" satırı eklendi. Menü artık son seçilen haritayı hatırlıyor (gerekçe `OPUS.md`'de).
+
+**Exe:** `Brassfall_opus_maps.exe` (İndirilenler).
+
+**Elle denenmesi gerekenler:**
+- Haritalarda zombilerin engellere takılması.
+- Gece haritasında görüş.
+- Gamepad ile menü.
+- Gece haritasında bir kez görülen ve tekrarlanamayan takılma.
+
+**Önerilerim (sende ne eklenmeli), sırayla:**
+1. Seviye atlama ve perk kartları.
+2. Yerden toplanan silahlar ve güçlendirmeler.
+3. Haritaya özel boss dalgaları.
+4. Günlük meydan okuma.
+5. Başarımlar.
+6. Yerel co-op.
+7. Erişilebilirlik ayarları.
+8. 300+ zombi için GPU animasyonu.

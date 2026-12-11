@@ -318,6 +318,8 @@ func _add_stain(at: Vector3, forward: Vector3, width: float, length: float, hard
 	var cell := Vector2i(floori(at.x/4.0),floori(at.z/4.0))
 	if not stain_tiles.has(cell):
 		var batch := stain_batch if stain_tiles.is_empty() else _create_batch(stain_batch.mesh,stain_material,MAX_STAINS,true,"Blood Stains")
+		# Cull each tile by its own ground area, wherever the fight has moved.
+		batch.custom_aabb = AABB(Vector3(cell.x * 4.0 - 6.0, -3.0, cell.y * 4.0 - 6.0), Vector3(16.0, 18.0, 16.0))
 		stain_tiles[cell]={"mesh":batch,"next":0}
 	var tile: Dictionary=stain_tiles[cell]
 	var batch: MultiMesh=tile.mesh
@@ -341,6 +343,7 @@ func _grow_pool(at: Vector3, radius: float) -> void:
 	var tile := Vector2i(floori(cell.x/8.0),floori(cell.y/8.0))
 	if not pool_tiles.has(tile):
 		pool_tiles[tile]=_create_batch(stain_batch.mesh,stain_material,64,true,"Pooling Blood")
+		(pool_tiles[tile] as MultiMesh).custom_aabb = AABB(Vector3(tile.x * 4.0 - 5.0, -3.0, tile.y * 4.0 - 5.0), Vector3(14.0, 18.0, 14.0))
 	var batch: MultiMesh=pool_tiles[tile]
 	if not pools.has(cell):
 		var index := batch.visible_instance_count
@@ -379,6 +382,45 @@ func _draw_blood() -> void:
 		var basis := Basis.looking_at(forward, up).scaled_local(shape)
 		droplet_batch.set_instance_transform(i, to_local_fx * Transform3D(basis, drop.position))
 		droplet_batch.set_instance_color(i, drop.color.srgb_to_linear())
+
+
+# Airborne droplets are culled with the area around the player, not the world origin.
+func follow_view(center: Vector3) -> void:
+	if droplet_batch != null:
+		droplet_batch.custom_aabb = AABB(Vector3(center.x - 70.0, -3.0, center.z - 70.0), Vector3(140.0, 24.0, 140.0))
+
+
+# Endless maps: forget stains, pools and wet ground far behind the player.
+func forget_far(center: Vector3, radius: float) -> void:
+	var limit := radius * radius
+	var views := {}
+	for child in get_children():
+		if child is MultiMeshInstance3D:
+			views[(child as MultiMeshInstance3D).multimesh] = child
+	for cell: Vector2i in stain_tiles.keys():
+		if Vector2(cell.x * 4.0 + 2.0, cell.y * 4.0 + 2.0).distance_squared_to(Vector2(center.x, center.z)) <= limit:
+			continue
+		var batch: MultiMesh = stain_tiles[cell].mesh
+		stain_tiles.erase(cell)
+		if batch == stain_batch:
+			batch.visible_instance_count = 0
+		elif views.has(batch):
+			(views[batch] as Node).queue_free()
+	for tile: Vector2i in pool_tiles.keys():
+		if Vector2(tile.x * 4.0 + 2.0, tile.y * 4.0 + 2.0).distance_squared_to(Vector2(center.x, center.z)) <= limit:
+			continue
+		var batch: MultiMesh = pool_tiles[tile]
+		pool_tiles.erase(tile)
+		if views.has(batch):
+			(views[batch] as Node).queue_free()
+	for cell: Vector2i in pools.keys():
+		if not pool_tiles.has(Vector2i(floori(cell.x / 8.0), floori(cell.y / 8.0))):
+			pools.erase(cell)
+	var wet_reach := radius * 8.0
+	var here := Vector2(center.x * 8.0, center.z * 8.0)
+	for key: Vector2i in wet_cells.keys():
+		if Vector2(key).distance_squared_to(here) > wet_reach * wet_reach:
+			wet_cells.erase(key)
 
 
 func _create_batch(geometry: Mesh, material: Material, capacity: int, custom: bool, label: String) -> MultiMesh:

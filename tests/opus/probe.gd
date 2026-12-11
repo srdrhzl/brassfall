@@ -7,6 +7,8 @@ extends Node
 #   firsts                             first use of each spawn, shot, kill and split against the second
 #   remains 30                         split cost and frame cost of archived halves
 #   crowd 72                           per-tick crowd cost, animation and shadow variants
+#   maps                               every map: start time, streaming, 50 m walk, screenshots
+#                                      (env MAPS=dust,night limits the list, NOSNAP=1 skips images)
 func _ready():
 	var args := OS.get_cmdline_user_args()
 	var which: String = args[1] if args.size() > 1 else "firsts"
@@ -16,6 +18,7 @@ func _ready():
 		"firsts": "res://tests/opus/first_use_hitches.gd",
 		"remains": "res://tests/opus/split_remains.gd",
 		"crowd": "res://tests/opus/crowd_cost.gd",
+		"maps": "res://tests/opus/endless_maps.gd",
 	}
 	var node := Node.new()
 	node.set_script(load(scripts[which]))
