@@ -10,6 +10,10 @@ const COMBO_WINDOW := 2.6
 const RADAR_RANGE := 34.0
 const RADAR_RADIUS := 74.0
 const STREAKS := {5: "SERİ!", 10: "KATLİAM!", 20: "DURDURULAMAZ!", 35: "KIYAMET!", 50: "EFSANE!"}
+const PerkIcons := preload("res://game/perk_icons.gd")
+const Perks := preload("res://game/perks.gd")
+const XP_WIDTH := 260.0
+const XP_Y := 72.0
 
 var run: Node3D
 var font: Font
@@ -48,16 +52,27 @@ var pulse := 0.0
 var sweep := 0.0
 var vignette: ColorRect
 
+var xp_shown := 0.0
+var xp_flash := 0.0
+var level_label: Label
+var prompt: Label
+var prompt_clock := 0.0
+var adrenaline := 0.0
+
 const VIGNETTE := """
 shader_type canvas_item;
 uniform float strength = 0.0;
 uniform float hurt = 0.0;
+uniform float rush = 0.0;
 uniform vec4 tint : source_color = vec4(0.85, 0.08, 0.05, 1.0);
 void fragment() {
 	vec2 p = UV - 0.5;
 	p.x *= 1.6;
 	float edge = smoothstep(0.32, 0.92, length(p));
-	COLOR = vec4(tint.rgb, clamp(edge * strength + hurt * (0.25 + edge * 0.75), 0.0, 0.85));
+	vec4 hurt_color = vec4(tint.rgb, clamp(edge * strength + hurt * (0.25 + edge * 0.75), 0.0, 0.85));
+	// Adrenaline: a warm gold rim that breathes while it lasts.
+	float gold = rush * smoothstep(0.45, 1.0, length(p)) * 0.55;
+	COLOR = vec4(mix(hurt_color.rgb, vec3(1.0, 0.72, 0.25), gold / max(gold + hurt_color.a, 0.001)), max(hurt_color.a, gold));
 }
 """
 
@@ -128,7 +143,7 @@ func setup(owner_run: Node3D, map_accent: Color) -> void:
 	combo_label.anchor_right = 0.5
 	combo_label.offset_left = -160
 	combo_label.offset_right = 160
-	combo_label.offset_top = 78
+	combo_label.offset_top = 104
 	combo_label.pivot_offset = Vector2(160, 20)
 	combo_label.modulate.a = 0.0
 	streak_label = _label(self, 18, accent, font)
@@ -137,8 +152,26 @@ func setup(owner_run: Node3D, map_accent: Color) -> void:
 	streak_label.anchor_right = 0.5
 	streak_label.offset_left = -200
 	streak_label.offset_right = 200
-	streak_label.offset_top = 124
+	streak_label.offset_top = 152
 	streak_label.modulate.a = 0.0
+
+	level_label = _label(self, 22, GOLD, title_font)
+	level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	level_label.anchor_left = 0.5
+	level_label.anchor_right = 0.5
+	level_label.offset_left = -200
+	level_label.offset_right = 200
+	level_label.offset_top = 80
+	level_label.pivot_offset = Vector2(200, 14)
+	level_label.modulate.a = 0.0
+	prompt = _label(self, 14, CREAM, font)
+	prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	prompt.anchor_left = 0.5
+	prompt.anchor_right = 0.5
+	prompt.offset_left = -200
+	prompt.offset_right = 200
+	prompt.offset_top = 80
+	prompt.hide()
 
 
 func _label(parent: Control, size: int, color: Color, face: Font) -> Label:
@@ -227,6 +260,19 @@ func hurt_from(source: Vector3) -> void:
 	wedges.append({"angle": angle, "age": 0.0})
 
 
+## The run gained a level: flash the bar and call it out under the score.
+func level_up(level: int) -> void:
+	xp_flash = 1.0
+	xp_shown = 0.0
+	level_label.text = "SEVİYE %d" % level
+	level_label.scale = Vector2(1.5, 1.5)
+	level_label.modulate.a = 1.0
+	var pop := create_tween()
+	pop.tween_property(level_label, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	pop.tween_interval(1.1)
+	pop.tween_property(level_label, "modulate:a", 0.0, 0.4)
+
+
 func set_score(value: int) -> void:
 	if value > target_score:
 		score_punch = 1.0
@@ -284,7 +330,19 @@ func _process(delta: float) -> void:
 	var material := vignette.material as ShaderMaterial
 	material.set_shader_parameter("strength", low_health * (0.35 + 0.45 * beat))
 	material.set_shader_parameter("hurt", float(run.immunity) * 0.45)
+	material.set_shader_parameter("rush", adrenaline * (0.75 + 0.25 * sin(pulse * 5.0)))
 	sweep = fmod(sweep + delta * 1.7, TAU)
+	var perks: Perks = run.get("perks")
+	if perks != null and run.mode == "survival":
+		xp_shown = move_toward(xp_shown, perks.progress(), delta * 1.6)
+		xp_flash = move_toward(xp_flash, 0.0, delta * 1.8)
+		prompt_clock += delta
+		var waiting := perks.pending > 0 and level_label.modulate.a < 0.05
+		prompt.visible = waiting
+		if waiting:
+			var key := "SELECT" if run.using_pad else "Q"
+			prompt.text = "%s  ·  KART SEÇ%s" % [key, ("  ×%d" % perks.pending) if perks.pending > 1 else ""]
+			prompt.modulate.a = 0.65 + 0.35 * sin(prompt_clock * 5.0)
 	queue_redraw()
 
 
@@ -300,17 +358,56 @@ func _grouped(value: int) -> String:
 func _draw() -> void:
 	if run == null:
 		return
+	_draw_experience()
 	_draw_combo_bar()
 	_draw_marker()
 	_draw_wedges()
 	_draw_radar()
 
 
+func _draw_experience() -> void:
+	var perks: Perks = run.get("perks")
+	if perks == null or run.mode != "survival":
+		return
+	var left := size.x * 0.5 - XP_WIDTH * 0.5
+	var bar := Rect2(left, XP_Y, XP_WIDTH, 5)
+	draw_rect(bar.grow(1), Color(0, 0, 0, 0.55))
+	var fill := Rect2(bar.position, Vector2(XP_WIDTH * xp_shown, bar.size.y))
+	draw_rect(fill, GOLD.lerp(CREAM, xp_flash))
+	if xp_flash > 0.0:
+		draw_rect(bar.grow(2.0 + 6.0 * (1.0 - xp_flash)), Color(GOLD, 0.6 * xp_flash), false, 2.0)
+	var tag := "SV %d" % perks.level
+	draw_string(font, Vector2(left - 46, XP_Y + 7), tag, HORIZONTAL_ALIGNMENT_RIGHT, 40, 13, Color(GOLD, 0.95))
+	if perks.pending > 0:
+		# A glowing tip tells the player a choice is waiting.
+		var glow := 0.5 + 0.5 * sin(prompt_clock * 5.0)
+		draw_circle(Vector2(left + XP_WIDTH + 10, XP_Y + 2.5), 4.0 + glow * 1.5, Color(GOLD, 0.6 + 0.4 * glow))
+	_draw_perk_tray(perks)
+
+
+# Chosen perks as small emblems under the top-left panel, with their rank.
+func _draw_perk_tray(perks: Perks) -> void:
+	var x := 22.0
+	var y := 100.0
+	for perk: Dictionary in Perks.PERKS:
+		var rank := perks.rank(perk.id)
+		if rank == 0:
+			continue
+		var tint := Perks.color(perk.id)
+		var box := Rect2(x, y, 32, 32)
+		draw_rect(box, Color(0.05, 0.07, 0.07, 0.82))
+		draw_rect(box, Color(tint, 0.45), false, 1.0)
+		PerkIcons.draw(self, perk.id, box.get_center(), 11.0, tint)
+		if int(perk.max) > 1:
+			draw_string(font, Vector2(x + 22, y + 30), str(rank), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, CREAM)
+		x += 36.0
+
+
 func _draw_combo_bar() -> void:
 	if combo < 2 or combo_left <= 0.0:
 		return
 	var width := 150.0
-	var center := Vector2(size.x * 0.5, 120.0)
+	var center := Vector2(size.x * 0.5, 146.0)
 	draw_rect(Rect2(center.x - width * 0.5, center.y, width, 4), Color(0, 0, 0, 0.5))
 	draw_rect(Rect2(center.x - width * 0.5, center.y, width * combo_left / COMBO_WINDOW, 4), CREAM.lerp(BLOOD, clampf(combo / 20.0, 0.0, 1.0)))
 

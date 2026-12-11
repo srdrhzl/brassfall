@@ -25,6 +25,9 @@ const PhysicsProps := preload("res://game/physics_props.gd")
 const EndlessWorld := preload("res://game/endless_world.gd")
 const WorldMaps := preload("res://game/world_maps.gd")
 const HudFx := preload("res://game/hud_fx.gd")
+const Perks := preload("res://game/perks.gd")
+const PerkPicker := preload("res://game/perk_picker.gd")
+const Synth := preload("res://game/synth.gd")
 const CORPSE_LIMIT := 16
 enum HitRegion { LEFT_CALF = -1, TORSO = 0, RIGHT_CALF = 1, HEAD = 2, LEFT_FOREARM = 3, RIGHT_FOREARM = 4, LEFT_UPPER_ARM = 5, RIGHT_UPPER_ARM = 6, LEFT_THIGH = 7, RIGHT_THIGH = 8 }
 
@@ -130,6 +133,8 @@ class Fighter extends Node3D:
 	var right_arm_damage := 0
 	var left_leg_damage := 0
 	var right_leg_damage := 0
+	# A shove from a shock wave, spent over a few ticks.
+	var knock := Vector3.ZERO
 
 
 class Projectile:
@@ -149,6 +154,9 @@ class Projectile:
 	var spread_applied := false
 	var hits := 0
 	var trail_clock := 0.0
+	# Share of full damage left after piercing bodies, and the bodies already pierced.
+	var power := 1.0
+	var pierced: Array = []
 
 var mode := "story"
 var chapter_index := 0
@@ -239,6 +247,16 @@ var shots_fired := 0
 var hits_landed := 0
 var headshots := 0
 var cleared_note := ""
+var perks: Perks
+var perk_picker: PerkPicker
+var choosing := false
+var fire_lock := false
+var adrenaline := 0.0
+var second_wind_used := false
+var bursting := false
+var level_voice: AudioStreamPlayer
+var blast_voices: Array[AudioStreamPlayer] = []
+var blast_count := 0
 var packs_spawned := 0
 var camera_rest := Vector3.INF
 var camera_placed := Vector3.INF
@@ -344,6 +362,8 @@ func _ready() -> void:
 	_aim_weapon()
 	if mode == "story":
 		_create_objectives()
+	if mode == "survival":
+		perks = Perks.new()
 	_create_hud()
 	_create_audio()
 	_prepare_wave()
@@ -393,6 +413,9 @@ func _warm_effects() -> void:
 	player.position = spot
 	camera.position = spot + camera_offset
 	var temporary: Array[Node] = []
+	# The level-up glow and shock ring use their own additive material; compile it here.
+	_ring(spot, Color("#f2b04e"), 2.0, 0.3)
+	_light_pillar(spot)
 	for index in [0, 1]:
 		_set_weapon(index)
 		_aim_weapon()
@@ -474,6 +497,7 @@ func _zoom_by(notches: float) -> void:
 
 
 func _exit_tree() -> void:
+	Engine.time_scale = 1.0
 	for job: Dictionary in corpse_bakes.values():
 		WorkerThreadPool.wait_for_task_completion(job.task)
 	corpse_bakes.clear()
@@ -500,6 +524,10 @@ func _input(event: InputEvent) -> void:
 		_zoom_by(-1.0 if event.keycode in [KEY_EQUAL, KEY_PLUS, KEY_KP_ADD] else 1.0)
 		get_viewport().set_input_as_handled()
 		return
+	if not ended and perks != null and InputMap.has_action("perk_menu") and event.is_action_pressed("perk_menu"):
+		_open_perks()
+		get_viewport().set_input_as_handled()
+		return
 	if not ended and has_rifle and event.is_action_pressed("switch_weapon"):
 		_set_weapon(1 - selected_weapon)
 		get_viewport().set_input_as_handled()
@@ -521,6 +549,9 @@ func _physics_process(delta: float) -> void:
 		return
 	age += delta
 	immunity = maxf(0.0, immunity - delta)
+	adrenaline = maxf(0.0, adrenaline - delta)
+	if hud_fx != null:
+		hud_fx.adrenaline = clampf(adrenaline / 1.2, 0.0, 1.0)
 	recoil = move_toward(recoil, 0.0, delta * 5.8)
 	feedback_time = maxf(0.0, feedback_time - delta)
 	_move_player(delta)
@@ -605,6 +636,7 @@ func _move_player(delta: float) -> void:
 		player_velocity = Vector3.ZERO
 	if Input.is_action_pressed("crouch"):
 		max_speed = WALK_SPEED * 0.55
+	max_speed *= _speed_scale()
 	var target_velocity := _screen_direction(movement) * max_speed
 	var rate := PLAYER_ACCELERATION
 	if target_velocity.length_squared() < player_velocity.length_squared() or target_velocity.dot(player_velocity) < 0.0:
@@ -833,13 +865,16 @@ func _process_weapon(delta: float) -> void:
 	if reload_delay > 0.0:
 		reload_delay -= delta
 		if reload_delay <= 0.0:
-			ammo[loadout] = CAPACITY[loadout]
+			ammo[loadout] = _capacity(loadout)
 	if Input.is_action_just_pressed("reload"):
 		_start_reload()
 	if player.mocap != null: player.mocap.reload_left = maxf(0.0,reload_delay)
 	_aim_weapon()
 	_advance_shotgun_cycle(delta)
-	if Input.is_action_pressed("fire") and fire_delay <= 0.000001 and reload_delay <= 0.0:
+	# A click that picked a perk card does not also fire when the run resumes.
+	if fire_lock and not Input.is_action_pressed("fire"):
+		fire_lock = false
+	if Input.is_action_pressed("fire") and not fire_lock and fire_delay <= 0.000001 and reload_delay <= 0.0:
 		if ammo[loadout] == 0:
 			_start_reload()
 		else:
@@ -848,11 +883,16 @@ func _process_weapon(delta: float) -> void:
 
 
 func _start_reload() -> void:
-	if loadout == Loadout.TURRET or reload_delay > 0.0 or ammo[loadout] == CAPACITY[loadout]:
+	if loadout == Loadout.TURRET or reload_delay > 0.0 or ammo[loadout] >= _capacity(loadout):
 		return
-	reload_delay = CombatAudio.RELOAD_TIMES[selected_weapon]
+	var quicker := perks.reload_scale() if perks != null else 1.0
+	reload_delay = CombatAudio.RELOAD_TIMES[selected_weapon] * quicker
 	reload_sound.stream = CombatAudio.reload_clip(selected_weapon == 1)
+	# Quick hands also hurry the sound, but only so far before it turns comic.
+	reload_sound.pitch_scale = minf(1.3, 1.0 / quicker)
 	reload_sound.play()
+	if perks != null and perks.rank("shock") > 0:
+		_shockwave(player.global_position, perks.shock_radius(), perks.rank("shock") >= 2)
 	if player.mocap != null: player.mocap.reload_duration = reload_delay
 
 
@@ -861,7 +901,7 @@ func _fire() -> void:
 	shots_fired += 1
 	var rifle := selected_weapon == 1
 	combat_glow.shot_fired(rifle)
-	fire_delay += (0.90 if loadout == Loadout.ROCKET else float(SHOT_INTERVALS[selected_weapon])) / float(RATE_FACTOR[loadout])
+	fire_delay += (0.90 if loadout == Loadout.ROCKET else float(SHOT_INTERVALS[selected_weapon])) / float(RATE_FACTOR[loadout]) / _rate_scale()
 	recoil = 0.46 if rifle else 1.0
 	shot_voices[selected_weapon].play()
 	var muzzle := _weapon_muzzle()
@@ -908,7 +948,7 @@ func _advance_shotgun_cycle(delta: float) -> void:
 		shotgun_exit = _ejection_port(false)
 		shotgun_carrier_velocity = player_velocity
 	var previous := shotgun_cycle
-	shotgun_cycle = minf(shotgun_cycle + delta, SHOTGUN_CYCLE_TIME)
+	shotgun_cycle = minf(shotgun_cycle + delta * _rate_scale(), SHOTGUN_CYCLE_TIME)
 	var pull := smoothstep(0.46, SHOTGUN_EJECT_TIME, shotgun_cycle)
 	var close := smoothstep(SHOTGUN_EJECT_TIME, SHOTGUN_CYCLE_TIME, shotgun_cycle)
 	moving_grip.position.z = 0.072 * (pull - close)
@@ -1043,6 +1083,8 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 		var at := enemy.global_position
 		if not sweep.has_point(Vector2(at.x, at.z)):
 			continue
+		if not projectile.pierced.is_empty() and projectile.pierced.has(enemy):
+			continue
 		var interval := _shot_interval(start, direction, enemy)
 		if interval.x < step or (contact.is_empty() and interval.x == step):
 			step = interval.x
@@ -1088,6 +1130,15 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 		# A pellet only carries on through a body it killed; a giant that survives stops it.
 		if through and not enemies.has(target):
 			projectile.hits += 1
+			return true
+		# Piercing rounds leave through the far side of the body and fly on, weaker.
+		if perks != null and projectile.hits < perks.pierce() and not projectile.ricocheted:
+			projectile.hits += 1
+			projectile.power *= 0.7
+			projectile.pierced.append(target)
+			var leave := exit_point.distance_to(projectile.position) if exit_point.is_finite() else 0.6
+			projectile.position += direction * (leave + 0.05)
+			projectile.traveled += leave + 0.05
 			return true
 		_finish_tracer(projectile)
 		return false
@@ -1141,6 +1192,7 @@ func _explode(center: Vector3, radius: float) -> void:
 	if distance < radius:
 		_damage_player(maxi(1, roundi(45.0 * (1.0 - distance / radius))))
 	combat_glow.impact(center, Vector3.UP, &"stone")
+	_play_blast(center, 0.0)
 	_add_sparks(to_local(center), Vector3(0.6, 0.8, 0.0), 18)
 	var fireball := _mesh(self, sphere_geometry, to_local(center), Vector3.ONE * radius * 0.42, _material(Color("#ff9c43"), true))
 	effects.append({"node": fireball, "time": 0.22, "kind": "rocket_blast"})
@@ -1355,7 +1407,7 @@ func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, 
 	elif projectile.loadout == Loadout.AR:
 		points *= _range_points(distance) / 10.0
 	var count := projectile.pellet_count
-	var share := _walker_health() * points / (10.0 * count)
+	var share := _walker_health() * points / (10.0 * count) * projectile.power * (perks.damage_scale() if perks != null else 1.0)
 	if projectile.ricocheted:
 		share *= RICOCHET_DAMAGE
 	var head := hit_region == HitRegion.HEAD
@@ -1520,6 +1572,7 @@ func _prepare_wave() -> void:
 	spawn_delay = 0.15
 	wave_delay = 1.4 if wave == 1 else 1.2
 	waiting_relay = false
+	second_wind_used = false
 	if hud_fx != null:
 		if mode == "survival":
 			var last := final_wave > 0 and wave >= final_wave
@@ -1689,6 +1742,7 @@ func stats() -> Dictionary:
 		"score": score, "wave": wave, "kills": kill_count, "shots": shots_fired, "hits": hits_landed,
 		"headshots": headshots, "best_combo": hud_fx.best_combo if hud_fx != null else 0, "time": age,
 		"map": str(map_info.get("name", "")), "map_id": map_id,
+		"level": perks.level if perks != null else 0, "perks": perks.ranks.duplicate() if perks != null else {},
 	}
 
 
@@ -1820,6 +1874,7 @@ func _creature_killed(_kind: StringName, _at: Vector3, points: float) -> void:
 	if hud_fx != null:
 		hud_fx.hit(true, false)
 		hud_fx.popup(_at + Vector3.UP * 1.0, "+%d" % gained, HudFx.GOLD)
+	_reward_kill(2.0 if _kind == &"wolf" else 1.0, _at)
 
 
 func _creature_shot(projectile: Projectile, hit: Dictionary) -> void:
@@ -1834,7 +1889,7 @@ func _creature_shot(projectile: Projectile, hit: Dictionary) -> void:
 		points = 10.0 if distance <= SHOTGUN_FULL_RANGE else (7.0 if distance <= SHOTGUN_FULL_RANGE + 2.0 else 5.0)
 	elif projectile.loadout == Loadout.AR:
 		points *= _range_points(distance) / 10.0
-	var fraction := points / (10.0 * projectile.pellet_count)
+	var fraction := points / (10.0 * projectile.pellet_count) * projectile.power * (perks.damage_scale() if perks != null else 1.0)
 	if projectile.ricocheted:
 		fraction *= RICOCHET_DAMAGE
 	if hit.head:
@@ -1877,6 +1932,9 @@ func _move_enemies(delta: float) -> void:
 		var offset := player.position - enemy.position
 		var distance := offset.length()
 		enemy.stagger = maxf(0.0, enemy.stagger - delta)
+		if enemy.knock.length_squared() > 0.0001:
+			_move_in_arena(enemy, enemy.knock * delta, 0.4)
+			enemy.knock = enemy.knock.move_toward(Vector3.ZERO, delta * 30.0)
 		enemy.attack_cooldown = maxf(0.0, enemy.attack_cooldown - delta)
 		if distance < lerpf(7.0, 10.3, pressure) * intensity:
 			enemy.hunger = move_toward(enemy.hunger, 1.0, delta * lerpf(0.48, 1.24, pressure) * intensity)
@@ -2082,6 +2140,13 @@ func _check_enemy_contact(enemy: Fighter, previous: float, hands_now: PackedVect
 
 func _damage_player(damage: int) -> void:
 	if ended or immunity>0.0 or damage<=0: return
+	if perks != null:
+		damage = maxi(1, roundi(damage * perks.damage_taken_scale()))
+		if perks.rank("adrenaline") > 0:
+			adrenaline = 4.0
+		if perks.rank("secondwind") > 0 and not second_wind_used and player.hp - damage <= 0:
+			_second_wind()
+			return
 	player.hp = maxi(0, player.hp - damage)
 	_play_hit(player)
 	immunity = 0.66
@@ -2105,6 +2170,7 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 	score += gained
 	if head:
 		headshots += 1
+	_reward_kill(8.0 if enemy.giant else (3.0 if enemy.officer else (2.0 if enemy.leaper else 1.0)), enemy.global_position)
 	if hud_fx != null:
 		hud_fx.hit(true, head)
 		var tag := "KAFA +%d" if head else ("DEV +%d" if enemy.giant else "+%d")
@@ -2741,6 +2807,17 @@ func _create_hud() -> void:
 	crosshair.text = "+"
 	crosshair.modulate = Color(1, 1, 1, 0.85)
 
+	if perks != null:
+		var cards := CanvasLayer.new()
+		cards.layer = 4
+		cards.process_mode = Node.PROCESS_MODE_ALWAYS
+		add_child(cards)
+		perk_picker = PerkPicker.new()
+		cards.add_child(perk_picker)
+		perk_picker.setup(perks, random)
+		perk_picker.chosen.connect(_perk_chosen)
+		perk_picker.closed.connect(_perks_closed)
+
 
 func _update_hunt_arrow() -> void:
 	hunt_arrow.hide()
@@ -2785,7 +2862,7 @@ func _update_hud() -> void:
 		world.set_vitality(player.hp / 100.0)
 	hit_vignette.color.a = immunity * 0.07
 	var weapon_name: String = LOADOUT_NAMES[loadout]
-	ammo_hud.text = "%s  %02d / %02d" % [weapon_name, ammo[loadout], CAPACITY[loadout]]
+	ammo_hud.text = "%s  %02d / %02d" % [weapon_name, ammo[loadout], _capacity(loadout)]
 	if reload_delay > 0.0:
 		ammo_hud.text = "%s  ·  Doluyor" % weapon_name
 	var interact_key := "A / Çarpı" if using_pad else "F"
@@ -2816,6 +2893,15 @@ func _show_feedback(message: String) -> void:
 
 
 func _create_audio() -> void:
+	level_voice = AudioStreamPlayer.new()
+	level_voice.volume_db = -7.0
+	level_voice.stream = Synth.level_up()
+	add_child(level_voice)
+	for i in 3:
+		var voice := AudioStreamPlayer.new()
+		voice.volume_db = -3.0
+		add_child(voice)
+		blast_voices.append(voice)
 	add_child(pump_voice)
 	pump_voice.stream = Assets.sound("res://game/art/pump_trial/pump.mp3")
 	pump_voice.volume_db = -7
@@ -2887,3 +2973,234 @@ func _make_sound(duration: float, frequency: float, decay: float, noise_level: f
 	stream.mix_rate = SAMPLE_RATE
 	stream.data = data
 	return stream
+
+
+# ---------------------------------------------------------------- levels and perks
+
+func _rate_scale() -> float:
+	return (perks.rate_scale() if perks != null else 1.0) * (1.25 if adrenaline > 0.0 else 1.0)
+
+
+func _speed_scale() -> float:
+	return (perks.speed_scale() if perks != null else 1.0) * (1.25 if adrenaline > 0.0 else 1.0)
+
+
+func _capacity(slot: int) -> int:
+	return perks.capacity(CAPACITY[slot]) if perks != null else int(CAPACITY[slot])
+
+
+# Experience, healing and burning corpses for one kill.
+func _reward_kill(experience: float, at: Vector3) -> void:
+	if perks == null or ended:
+		return
+	if perks.leech() > 0 and player.hp > 0:
+		player.hp = mini(100, player.hp + perks.leech())
+	if not bursting and perks.ember_chance() > 0.0 and random.randf() < perks.ember_chance():
+		_ember_burst.call_deferred(at)
+	var gained := perks.gain(experience)
+	if gained > 0:
+		_level_flourish()
+
+
+func _level_flourish() -> void:
+	if hud_fx != null:
+		hud_fx.level_up(perks.level)
+	level_voice.play()
+	var at := player.global_position
+	_ring(at, Color("#f2b04e"), 3.2, 0.7)
+	_light_pillar(at)
+
+
+# A short column of light on the player.
+func _light_pillar(at: Vector3) -> void:
+	var pillar := MeshInstance3D.new()
+	var tube := CylinderMesh.new()
+	tube.top_radius = 0.62
+	tube.bottom_radius = 0.62
+	tube.height = 4.2
+	tube.cap_top = false
+	tube.cap_bottom = false
+	pillar.mesh = tube
+	pillar.material_override = _glow_material(Color("#ffc46a"), 0.32)
+	pillar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pillar.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	add_child(pillar)
+	pillar.global_position = at + Vector3.UP * 2.1
+	var light := OmniLight3D.new()
+	light.light_color = Color("#ffcf7a")
+	light.light_energy = 2.6
+	light.omni_range = 6.0
+	light.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	add_child(light)
+	light.global_position = at + Vector3.UP * 1.4
+	var fade := create_tween().set_parallel(true)
+	fade.tween_property(pillar, "scale", Vector3(0.05, 1.3, 0.05), 0.65).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	fade.tween_property(pillar.material_override, "albedo_color:a", 0.0, 0.65)
+	fade.tween_property(light, "light_energy", 0.0, 0.6)
+	fade.chain().tween_callback(func():
+		pillar.queue_free()
+		light.queue_free())
+
+
+func _glow_material(color: Color, alpha: float) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.no_depth_test = false
+	material.albedo_color = Color(color, alpha)
+	return material
+
+
+# A flat ring racing out over the ground.
+func _ring(at: Vector3, color: Color, radius: float, duration: float, alpha := 0.6) -> void:
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.9
+	torus.outer_radius = 1.0
+	torus.rings = 48
+	torus.ring_segments = 6
+	ring.mesh = torus
+	ring.material_override = _glow_material(color, alpha)
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	add_child(ring)
+	ring.global_position = at + Vector3.UP * 0.12
+	ring.scale = Vector3(0.3, 0.05, 0.3)
+	var grow := create_tween().set_parallel(true)
+	grow.tween_property(ring, "scale", Vector3(radius, 0.05, radius), duration).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	grow.tween_property(ring.material_override, "albedo_color:a", 0.0, duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	grow.chain().tween_callback(ring.queue_free)
+
+
+func _play_blast(at: Vector3, extra_db: float) -> void:
+	if blast_voices.is_empty():
+		return
+	var voice := blast_voices[blast_count % blast_voices.size()]
+	voice.stream = Synth.boom(blast_count)
+	blast_count += 1
+	var distance := at.distance_to(player.global_position)
+	voice.volume_db = -2.0 + extra_db - clampf(distance - 4.0, 0.0, 30.0) * 0.45
+	voice.pitch_scale = random.randf_range(0.9, 1.08)
+	voice.play()
+
+
+# A burning corpse bursts: walkers close by go down, giants are scorched.
+func _ember_burst(at: Vector3) -> void:
+	if ended or perks == null:
+		return
+	var radius := perks.ember_radius()
+	var ground := Vector2(at.x, at.z)
+	bursting = true
+	for enemy: Fighter in enemies.duplicate():
+		var spot := enemy.global_position
+		if ground.distance_to(Vector2(spot.x, spot.z)) > radius:
+			continue
+		var push := (spot - at + Vector3.UP * 0.1).normalized()
+		if enemy.giant:
+			enemy.hp -= _walker_health() * 2
+			enemy.stagger = maxf(enemy.stagger, 0.45)
+			if enemy.hp <= 0:
+				_kill(enemy, push, spot)
+		else:
+			_kill(enemy, push, spot)
+	creatures.blast(at, radius)
+	props.blast(at, radius * 0.8)
+	bursting = false
+	combat_glow.impact(at, Vector3.UP, &"stone")
+	_add_sparks(to_local(at) + Vector3.UP * 0.4, Vector3(0.0, 1.0, 0.0), 16)
+	var fireball := _mesh(self, sphere_geometry, to_local(at) + Vector3.UP * 0.5, Vector3.ONE * radius * 0.34, _material(Color("#ff6a1f"), true))
+	effects.append({"node": fireball, "time": 0.2, "kind": "rocket_blast"})
+	_ring(at, Color("#ff7a2a"), radius * 1.1, 0.42)
+	camera_shake = maxf(camera_shake, 0.3)
+	_play_blast(at, -3.0)
+
+
+# A pressure wave from the player: walkers in reach are thrown back and stagger.
+func _shockwave(center: Vector3, radius: float, wound: bool) -> void:
+	for enemy: Fighter in enemies.duplicate():
+		if enemy.leap_timer > 0.0:
+			continue
+		var away := enemy.global_position - center
+		away.y = 0.0
+		var distance := away.length()
+		if distance > radius:
+			continue
+		var direction := away / distance if distance > 0.01 else Vector3.RIGHT.rotated(Vector3.UP, random.randf() * TAU)
+		var shove := (radius - distance) * 0.7 + 0.8
+		enemy.knock = direction * sqrt(60.0 * shove) / maxf(1.0, enemy.bulk)
+		enemy.stagger = maxf(enemy.stagger, 0.7)
+		if enemy.zombie_rig != null and enemy.swing_time < 0.0:
+			enemy.zombie_rig.react_to_hit(direction, 0.35)
+		if wound:
+			enemy.hp -= roundi(_walker_health() * 0.25)
+			if enemy.hp <= 0:
+				_kill(enemy, direction, enemy.global_position)
+	props.blast(center, radius * 0.6)
+	_ring(center, Color("#8fd0ff"), radius, 0.34, 0.45)
+	camera_shake = maxf(camera_shake, 0.24)
+	var voice := blast_voices[blast_count % blast_voices.size()]
+	blast_count += 1
+	voice.stream = Synth.whomp()
+	voice.volume_db = -4.0
+	voice.pitch_scale = 1.0
+	voice.play()
+
+
+func _second_wind() -> void:
+	second_wind_used = true
+	player.hp = 35
+	immunity = 2.0
+	_shockwave(player.global_position, 5.5, true)
+	if hud_fx != null:
+		hud_fx.wave_banner("SON NEFES", "Bir şans daha", Color("#6fd6b0"))
+
+
+func _open_perks() -> void:
+	if perks == null or perk_picker == null or perks.pending <= 0 or choosing or ended:
+		return
+	choosing = true
+	Input.action_release("fire")
+	if hud_fx != null:
+		hud_fx.hide()
+	perk_picker.open(using_pad)
+	get_tree().paused = true
+
+
+## Close the cards at once, leaving the tree paused (the pause menu is taking over).
+func close_perks_now() -> void:
+	if not choosing:
+		return
+	choosing = false
+	fire_lock = true
+	perk_picker.hide()
+	if hud_fx != null:
+		hud_fx.show()
+
+
+func _perk_chosen(id: String) -> void:
+	perks.take(id)
+	match id:
+		"supply":
+			player.hp = mini(100, player.hp + 35)
+			score += 500
+		"mag":
+			# A bigger magazine arrives full.
+			for slot in [Loadout.HEAVY_SHOTGUN, Loadout.AR]:
+				ammo[slot] = _capacity(slot)
+
+
+func _perks_closed() -> void:
+	if not choosing:
+		return
+	choosing = false
+	fire_lock = true
+	if hud_fx != null:
+		hud_fx.show()
+	get_tree().paused = false
+	# Ease back into the fight instead of snapping to full speed.
+	Engine.time_scale = 0.35
+	var ease_in := create_tween()
+	ease_in.set_ignore_time_scale(true)
+	ease_in.tween_property(Engine, "time_scale", 1.0, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)

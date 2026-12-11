@@ -501,3 +501,102 @@ Oynanabilir exe: `Brassfall_opus_maps.exe` (İndirilenler). `--quit-after` duman
 6. **Co-op (yerel, 2 oyuncu).** Tur 1'deki "simülasyonu görselden ayırma" önerisi bunun ön koşulu.
 7. **Kumanda titreşimi ve erişilebilirlik:** renk körü modu, HUD ölçeği, sarsıntı kapatma. Ayarlar sayfası bunlar için hazır.
 8. **300+ zombi için GPU animasyonu (VAT).** Kare süresinin çoğu hâlâ kalabalık animasyonunda.
+
+---
+
+# Tur 4: Seviye atlama ve perk kartları (öneri listesinin 1. maddesi)
+
+İstek: "sıradan basla. ama bak bnları yapmış olmak için yapmıyotrum. ne güzel görüntü en doğru deneyim ile yapıroum."
+Listenin ilk maddesi uygulandı. Kalanlar sırayla sonraki turlarda.
+
+## Tasarım kararları ve gerekçeleri
+
+- **Kartlar kendiliğinden açılmıyor.** Seviye atlayınca oyun durmaz. Üstte "Q · KART SEÇ" yazısı nabız gibi yanıp söner (gamepadde "SELECT"), XP çubuğunun ucundaki altın nokta parlar. Oyuncu kalabalığın ortasında akışı bozulmadan seçimi istediği ana bırakabilir. Kartlar açıkken ağaç duraklatılır. Kapatınca oyun 0,5 saniyede %35 hızdan tam hıza açılır, böylece oyuncu ani bir saldırıyla karşılaşmaz. Kart seçen fare tıklaması bırakılana kadar ateş etmez (`fire_lock`). Kartlar açıldıktan sonraki ilk 0,4 saniyede yapılan seçim yok sayılır. Yanlışlıkla seçim olmaz.
+- **XP yalnızca hayatta kalma modunda.** Hikâye modunun dengesi değişmedi.
+  - XP değerleri: yürüyen ve koşan 1, sıçrayan 2, subay 3, dev 8, kurt 2, diğer yaratıklar 1.
+  - Seviye eğrisi: `need(n) = round(7 · n^1.25)`, yani 7, 17, 28, 40, 52…
+  - İlk dalgalarda yaklaşık her dalgada bir kart, kalabalıklaştıkça daha sık.
+- **Üç grup, üç renk.** SİLAH altın, BEDEN yeşil, KAOS kırmızı. İlk teklifte her gruptan bir kart gelir; seçim her zaman bir yön seçimidir. Her perkin bir sınırı var. Tükenince yerine "Takviye" (+35 can, +500 puan) gelir.
+- **Ses dosyası indirilmedi.** Seviye arpeji, kart sesleri, patlama ve şok dalgası sesleri `game/synth.gd` içinde kodla üretiliyor. Lisans sorunu yok, CREDITS değişmedi. Varil ve roket patlamaları önceden sessizdi; artık 3 farklı patlama sesinden biri çalıyor ve ses uzaklıkla azalıyor.
+
+## Perkler (12 + Takviye)
+
+| Perk | Grup | Sınır | Etki (seviye başına) |
+|---|---|---|---|
+| Hızlı Eller | SİLAH | 3 | Doldurma %18 hızlı. Doldurma sesi de hızlanır, en fazla 1,3 kat. |
+| Tetik Parmağı | SİLAH | 3 | Atış hızı +%15. Pompa sürgüsü de hızlanır. |
+| Geniş Şarjör | SİLAH | 2 | Şarjör +%25. Seçildiği an şarjör dolu gelir. |
+| Delici Mermi | SİLAH | 2 | Mermi hayatta kalan gövdeyi delip geçer, gücünün %70'ini korur. Aynı gövdeye ikinci kez çarpmaz. |
+| Ağır Kalibre | SİLAH | 3 | Hasar +%15 |
+| Kan Hasadı | BEDEN | 3 | Leş başına +1 can, en fazla 100 |
+| Atlet | BEDEN | 2 | Hız +%8 |
+| Kalın Deri | BEDEN | 3 | Alınan hasar −%15 |
+| Son Nefes | BEDEN | 1 | Öldürücü darbede 35 canla ayakta kalırsın. Ardından 2 saniye dokunulmazlık ve bir şok dalgası. Her dalgada yenilenir. |
+| Adrenalin | BEDEN | 1 | Hasar alınca 4 saniye boyunca hız ve atış +%25. Ekran kenarında altın renkli bir nabız. |
+| Kor Patlaması | KAOS | 3 | Leşlerin %8'i patlar (rütbe başına), yakındaki yürüyenleri öldürür ve devleri yakar. Oyuncuya zarar vermez, zincirleme patlamaz. |
+| Şok Dalgası | KAOS | 2 | Doldurmaya başlayınca zombiler itilir ve sendeler. 2. seviyede menzil genişler ve zombiler yaralanır. |
+
+## Görsel ve deneyim
+
+- **Kart ekranı (`game/perk_picker.gd`):**
+  - Karanlık, ortası sıcak bir perde var. Kartlar alttan dönerek sırayla gelir.
+  - Her kartta grup renginde bir bant, dönen ışık hüzmeleri, bir amblem dairesi, bir vektör ikon (`game/perk_icons.gd`, 13 ikon), rütbe noktaları (eklenecek olan parlar) ve tuş rozeti 1/2/3 bulunuyor.
+  - Üzerine gelinen kart büyür, kenarı ve gölgesi grup renginde parlar, açıklama metni aydınlanır.
+  - Seçilen kart parlayıp yükselir, diğerleri düşer. Bekleyen başka seçim varsa yeni kartlar dağıtılır.
+  - Kart ekranı açıkken HUD'nin puan ve kombo katmanı gizlenir, başlık temiz okunur.
+- **Seviye atlama anı:** oyuncunun ayağında genişleyen altın bir halka, kısa bir ışık sütunu ve sıcak bir nokta ışık. Arpej çalar, XP çubuğu parlar ve "SEVİYE n" yazısı çıkar.
+- **HUD (`hud_fx.gd`):**
+  - Puanın altında XP çubuğu ve "SV n" etiketi.
+  - Sol üst panelin altında alınan perklerin ikon şeridi ve rütbeleri.
+  - Kombo ve seri yazıları 26 piksel aşağı kaydı.
+- **Sonuç ekranı:** "SEVİYE" satırı ve koşunun perk ikon şeridi eklendi.
+- **Pause:** Esc kart ekranını kapatır. Seçim hakkı kaybolmaz.
+
+## Testler
+
+| Test | Sonuç |
+|---|---|
+| `tests/opus/perks.gd` (yeni, launcher'da `perks` senaryosu) | **16/16 PASS** |
+| v17 | **65/65 PASS** |
+| Yaralar | **19/19 PASS** |
+| opusmaps (7 harita, `NOSNAP=1`) | **7/7**, ortalama 6,73 ms (144 Hz), en kötü kare 10,2–15,9 ms (tur 3: 11,7–64,2 ms) |
+
+Perk testi şunları kontrol ediyor:
+- 8 leş seviye 2'ye ulaştırıyor.
+- Q kartları açıyor ve ağacı duraklatıyor.
+- Seçim kartları kapatıp oyunu sürdürüyor.
+- Şarjör 12/36, atış hızı ×1,3.
+- Kan Hasadı leş başına +2.
+- Kalın Deri 20 hasarın 14'ünü alıyor.
+- Adrenalin başlıyor.
+- Şok dalgası zombiyi 3 m itiyor.
+- Kor Patlaması 4 kişilik grubu temizliyor.
+- Delici mermi arka arkaya 3 zombiye isabet ediyor.
+- Son Nefes bir kez kurtarıyor, ikinci darbe öldürüyor.
+
+Ekran görüntüleriyle bakılanlar: seviye atlama anı, "KART SEÇ" yazısı, kart ekranı (3 farklı teklif), şok dalgası ve perk şeridi, kor patlaması, sonuç ekranı.
+
+İlk denemede bulunup düzeltilenler:
+- Testteki zombi yerleştirme hatası: `wave_spawned = 0` her zombiyi dalganın ilk zombisi yapıyordu, XP iki katına çıkıyordu.
+- `shock_radius` dizi sınırı.
+- Ağır Kalibre ikonu küçük kalıyordu, yeniden çizildi.
+- Şok halkası kumda bembeyaz parlıyordu, yumuşatıldı.
+
+Seviye atlama anı ayrıca ölçüldü:
+- 8 zombi aynı karede öldürülünce iki kare 30 ms sürüyor. Seviye atlama kapalıyken de aynı ölçüldü, yani takılma toplu ölümden geliyor, seviye efektinden değil. Bu yalnızca testteki yapay bir durum.
+- Önlem olarak seviye halkası ve ışık sütunu materyali koşu açılışındaki `_warm_effects` ön derlemesine eklendi.
+
+## Exe'de kontrol edilenler
+
+Kontroller otomatik test exe'siyle yapıldı:
+- Seviye atlama anı ve "KART SEÇ" yazısı.
+- Kart ekranının açılması, oyunun durması, seçim ve oyunun yeniden açılması.
+- Perk şeridi ve sonuç ekranı.
+
+Oynanabilir exe: `Brassfall_opus_perks.exe` (İndirilenler).
+
+## Doğrulanamayanlar
+
+- Seslerin gerçek hoparlördeki dengesi. Testler `--audio-driver Dummy` ile çalıştı.
+- Gamepadde kart seçimi (Select / yön tuşu yukarı açar, sol çubuk ve A ile seçilir).
+- Seviye temposu ve Kor Patlaması 3. seviyenin gücü. Bunlar elle oynayınca ayarlanmalı. Eğri `perks.gd` içindeki `need()` fonksiyonunda, oranlar ilgili fonksiyonlarda.

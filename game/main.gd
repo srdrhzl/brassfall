@@ -9,6 +9,8 @@ const WorldMaps = preload("res://game/world_maps.gd")
 const EndlessWorld = preload("res://game/endless_world.gd")
 const Scenery = preload("res://game/scenery.gd")
 const UiTheme = preload("res://game/ui_theme.gd")
+const Perks = preload("res://game/perks.gd")
+const PerkIcons = preload("res://game/perk_icons.gd")
 const PROGRESS := "user://brassfall_story.cfg"
 const SETTINGS := "user://brassfall_settings.cfg"
 const CREAM := Color("#f6e8d1")
@@ -103,7 +105,7 @@ func _bind_inputs() -> void:
 		"sprint": [KEY_SHIFT], "crouch": [KEY_CTRL],
 		"aim_low": [], "aim_head": [], "aim_left": [], "aim_right": [], "aim_up": [], "aim_down": [],
 		"fire": [KEY_SPACE], "reload": [KEY_R], "interact": [KEY_F],
-		"switch_weapon": [KEY_TAB], "pause_game": [KEY_ESCAPE]
+		"switch_weapon": [KEY_TAB], "pause_game": [KEY_ESCAPE], "perk_menu": [KEY_Q]
 	}
 	for action: String in bindings:
 		if not InputMap.has_action(action):
@@ -128,11 +130,14 @@ func _bind_inputs() -> void:
 		axis.axis_value = axes[action][1]
 		InputMap.action_add_event(action, axis)
 	var buttons := {"crouch":JOY_BUTTON_B, "interact":JOY_BUTTON_A, "reload":JOY_BUTTON_X, "switch_weapon":JOY_BUTTON_Y, "pause_game":JOY_BUTTON_START,
-		"sprint":JOY_BUTTON_LEFT_SHOULDER, "aim_head":JOY_BUTTON_RIGHT_SHOULDER}
+		"sprint":JOY_BUTTON_LEFT_SHOULDER, "aim_head":JOY_BUTTON_RIGHT_SHOULDER, "perk_menu":JOY_BUTTON_BACK}
 	for action: String in buttons:
 		var button := InputEventJoypadButton.new()
 		button.button_index = buttons[action]
 		InputMap.action_add_event(action, button)
+	var dpad := InputEventJoypadButton.new()
+	dpad.button_index = JOY_BUTTON_DPAD_UP
+	InputMap.action_add_event("perk_menu", dpad)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause_game") and is_instance_valid(run):
@@ -707,6 +712,9 @@ func _start() -> void:
 
 
 func _pause() -> void:
+	# Perk cards give way to the pause menu; the choice stays banked.
+	if is_instance_valid(run) and run.has_method("close_perks_now"):
+		run.call("close_perks_now")
 	game_paused = true
 	get_tree().paused = true
 	_page("pause", "BRASSFALL", "Duraklatıldı")
@@ -778,6 +786,8 @@ func _finish(victory: bool, score: int, wave: int) -> void:
 	var rows := [["DALGA", str(wave)], ["LEŞ", str(last_stats.get("kills", 0))], ["KAFADAN VURUŞ", str(last_stats.get("headshots", 0))],
 		["İSABET", "%d%%" % roundi(100.0 * minf(1.0, float(last_stats.get("hits", 0)) / maxf(1.0, shots))) if shots > 0 else "-"],
 		["EN İYİ KOMBO", "×%d" % int(last_stats.get("best_combo", 0))], ["SÜRE", "%d:%02d" % [seconds / 60, seconds % 60]]]
+	if int(last_stats.get("level", 0)) > 0:
+		rows.append(["SEVİYE", str(last_stats.level)])
 	for pair: Array in rows:
 		var key := Label.new()
 		key.text = str(pair[0])
@@ -788,6 +798,26 @@ func _finish(victory: bool, score: int, wave: int) -> void:
 		value.text = str(pair[1])
 		value.add_theme_font_size_override("font_size", 22)
 		grid.add_child(value)
+	var chosen: Dictionary = last_stats.get("perks", {})
+	if not chosen.is_empty():
+		# The perks this run ended with, as a strip of emblems with ranks.
+		var strip := Control.new()
+		strip.custom_minimum_size = Vector2(0, 48)
+		column.add_child(strip)
+		strip.draw.connect(func():
+			var x := 0.0
+			for perk: Dictionary in Perks.PERKS:
+				var rank := int(chosen.get(perk.id, 0))
+				if rank == 0:
+					continue
+				var tint := Perks.color(perk.id)
+				var box := Rect2(x, 4, 40, 40)
+				strip.draw_rect(box, Color(0.05, 0.07, 0.07, 0.85))
+				strip.draw_rect(box, Color(tint, 0.5), false, 1.0)
+				PerkIcons.draw(strip, perk.id, box.get_center(), 14.0, tint)
+				if int(perk.max) > 1:
+					strip.draw_string(strip.get_theme_default_font(), Vector2(x + 29, 41), str(rank), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, CREAM)
+				x += 46.0)
 	column.add_child(HSeparator.new())
 	_button("Yeniden oyna", _launch)
 	_button("Harita seçimi", _home)

@@ -174,3 +174,30 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 6. Yerel co-op.
 7. Erişilebilirlik ayarları.
 8. 300+ zombi için GPU animasyonu.
+
+---
+
+## Tur 4: Seviye atlama ve perk kartları
+
+**İstek:** Öneri listesine sırayla başla. "Yapmış olmak için değil; en güzel görüntü ve en doğru deneyimle."
+
+**Yapılan (listenin 1. maddesi):**
+- Hayatta kalma modunda leşler XP veriyor. Seviye atlayınca oyuncunun ayağında altın bir halka ve ışık sütunu çıkıyor, arpej çalıyor.
+- Oyun kendiliğinden durmuyor. "Q · KART SEÇ" yazısı çıkıyor (gamepadde SELECT). Q'ya basınca 3 kart açılıyor ve oyun duruyor. Seçim fare, 1/2/3 tuşları ya da ok tuşlarıyla yapılıyor. Esc ile sonraya bırakılabiliyor.
+- 12 perk 3 grupta: SİLAH, BEDEN, KAOS. Ayrıca "Takviye". Tam liste ve etkileri `OPUS.md`'de.
+- HUD'ye XP çubuğu ve alınan perklerin ikon şeridi eklendi. Sonuç ekranında seviye ve perkler görünüyor.
+- Varil ve roket patlamalarına ses geldi. Tüm yeni sesler kodla üretiliyor, dosya indirilmedi.
+
+**Testler:**
+- Yeni perk testi 16/16.
+- v17 65/65.
+- Yaralar 19/19.
+- 7 harita testi.
+
+**Elle denenmesi gerekenler:**
+- Seviye temposu: kartlar çok mu sık, çok mu seyrek geliyor?
+- Kor Patlaması 3. seviyede fazla güçlü mü?
+- Gamepadde kart seçimi.
+- Seslerin gerçek hoparlördeki dengesi. Testler sessiz sürücüyle çalıştı.
+
+**Sıradaki:** 2. madde, yerden toplanan silahlar ve kısa güçlendirmeler.
