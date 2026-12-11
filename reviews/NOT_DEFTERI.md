@@ -263,3 +263,28 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 **Exe:** `Brassfall_opus_ground.exe` (İndirilenler).
 
 **Sıradaki adım, önerilen planın 2. maddesi:** Poly Haven modelleri. Varil, lastik, sandık gibi hafifler doğrudan; kaya, bariyer ve kuru ağaç sadeleştirilerek.
+
+---
+
+## Tur 7: Gerçek taranmış modeller (Poly Haven)
+
+**İstek:** "Evet, başla". Varil, lastik, sandık; sonra kaya, bariyer, kuru ağaç.
+
+**Yapılanlar:**
+- Poly Haven'dan 16 CC0 model alındı ve oyun için hafifletildi: model başına 720–2600 üçgen, toplam 3,4 MB. Kaynaklar `game/models/CREDITS.md` içinde.
+- **Varil, fıçı, sandık** (vurulup itilen fiziksel nesneler): kırmızı patlayıcı varil, mavi çelik varil, tahta sandık. Patlama ve fitil eskisi gibi çalışıyor.
+- **Kayalar:** gerçek taranmış kayalar, haritanın taş rengine boyanıyor, yanında küçük taşlar.
+- **Beton bariyerler:** çizgili ve düz.
+- **Yeni ayrıntılar:**
+  - Lastik yığınları (çöl, liman, kanyon).
+  - Ağaç kütükleri (orman ve kar; kül ormanında kömürleşmiş).
+  - Çöp torbaları.
+  - Elektrik dolapları (liman).
+  - Yangın muslukları (banliyö).
+  - Gaz tüpleri.
+- **Hız:** modeller harita açılışında bütün işlemci çekirdeklerinde aynı anda yükleniyor; ek süre ≈0,1 saniye. Oyun sırasındaki kare süresi değişmedi.
+- **Yapılmayan:** kuru ağaçlar eski çizimiyle kaldı. Uygun hafif bir tarama yok; yerine kütükler eklendi.
+
+**Testler:** v17 65/65, yaralar 19/19, perkler, yangın (gündüz ve gece), fiziksel nesneler, 7 harita turu. Hepsi geçti.
+
+**Exe:** `Brassfall_opus_models.exe` (İndirilenler).

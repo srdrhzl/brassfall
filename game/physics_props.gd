@@ -6,6 +6,11 @@ const ProjectileSurfaces := preload("res://game/projectile_surfaces.gd")
 const FLOOR_Y := preload("res://game/ground_plane.gd").SURFACE
 const FLOOR_LAYER := 1 << 5
 const BARREL_FUSE := 0.55
+const ModelKit := preload("res://game/model_kit.gd")
+# Scanned models (game/models): the red drum with the explosive mark, a blue steel drum and a
+# wooden crate, scaled so they match their collision shapes.
+const MODELS := ["barrel_red", "drum", "crate"]
+const MODEL_SCALE := [1.02, 0.965, 0.85]
 
 enum Kind { BARREL, DRUM, CRATE }
 
@@ -51,10 +56,17 @@ func spawn(kind: int, at: Vector3) -> RigidBody3D:
 	shape.shape = _shape(kind)
 	body.add_child(shape)
 	var mesh := MeshInstance3D.new()
-	mesh.mesh = _mesh(kind)
-	mesh.material_override = _material(kind)
+	var model := ModelKit.mesh(MODELS[kind])
+	if model != null:
+		mesh.mesh = model
+		mesh.material_override = ModelKit.material(MODELS[kind])
+		mesh.scale = Vector3.ONE * MODEL_SCALE[kind]
+		mesh.position.y = -_half_height(kind)
+	else:
+		mesh.mesh = _mesh(kind)
+		mesh.material_override = _material(kind)
 	body.add_child(mesh)
-	if kind == Kind.BARREL:
+	if kind == Kind.BARREL and model == null:
 		# A pale hazard band around the red barrel.
 		var band := MeshInstance3D.new()
 		var ring := CylinderMesh.new()
@@ -203,7 +215,16 @@ func _surface() -> PhysicsMaterial:
 
 
 func _half_height(kind: int) -> float:
-	return 0.45 if kind != Kind.CRATE else 0.38
+	if kind == Kind.CRATE:
+		return _crate_size().y * 0.5
+	return 0.45
+
+
+# The scanned crate is a long wooden chest; the box primitive is its fallback.
+func _crate_size() -> Vector3:
+	if ModelKit.mesh(MODELS[Kind.CRATE]) != null:
+		return ModelKit.size(MODELS[Kind.CRATE]) * MODEL_SCALE[Kind.CRATE]
+	return Vector3(0.76, 0.76, 0.76)
 
 
 func _radius(kind: int) -> float:
@@ -216,7 +237,7 @@ func _shape(kind: int) -> Shape3D:
 	var shape: Shape3D
 	if kind == Kind.CRATE:
 		var box := BoxShape3D.new()
-		box.size = Vector3(0.76, 0.76, 0.76)
+		box.size = _crate_size()
 		shape = box
 	else:
 		var cylinder := CylinderShape3D.new()

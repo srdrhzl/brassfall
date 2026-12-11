@@ -9,6 +9,14 @@ extends Node3D
 
 const ProjectileSurfaces := preload("res://game/projectile_surfaces.gd")
 const GroundPhotos := preload("res://game/ground_photos.gd")
+const ModelKit := preload("res://game/model_kit.gd")
+# Scanned models used as landmarks and litter, with how far each recolours to the
+# instance colour (rocks take the map's stone colours; the rest keep their photographed look).
+const MODEL_TINTS := {
+	"rock_a": 0.8, "rock_b": 0.8, "rock_c": 0.8, "stump_a": 0.0, "stump_b": 0.0,
+	"barrier_striped": 0.0, "barrier_plain": 0.0, "crate": 0.0, "drum": 0.0, "lpg": 0.0,
+	"tyre": 0.0, "trashbag": 0.0, "utility_a": 0.0, "utility_b": 0.0, "hydrant": 0.0,
+}
 
 const CHUNK := 24.0
 const TILE := 48.0
@@ -886,11 +894,23 @@ func _build_shared() -> void:
 	grass.vertex_color_is_srgb = true
 	grass.cull_mode = BaseMaterial3D.CULL_DISABLED
 	grass.roughness = 1.0
+	var wet := 1.0 if map.get("weather", "") == "rain" else 0.0
+	var scanned := {}
+	ModelKit.warm(MODEL_TINTS.keys() + ["barrel_red"])
+	for model: String in MODEL_TINTS:
+		var mesh := ModelKit.mesh(model)
+		if mesh == null:
+			continue
+		scanned[StringName("m_" + model)] = [mesh, ModelKit.material(model, MODEL_TINTS[model], wet), true]
+		# Charred copies for the ash forest.
+		if model.begins_with("stump"):
+			scanned[StringName("m_" + model + "_burnt")] = [mesh, ModelKit.material(model, 0.85, wet), true]
 	_shared = {
 		&"box": [box, wet_paint, true], &"cyl": [cylinder, wet_paint, true], &"cone": [cone, paint, true],
 		&"ball": [ball, paint, true], &"rock": [rock, paint, true], &"pebble": [rock, paint, false],
 		&"tuft": [tuft.commit(), grass, false], &"glow": [ball, glow, false], &"glowbox": [box, glow, false],
 	}
+	_shared.merge(scanned)
 
 
 func _commit(batch: Batch, parent: Node3D) -> void:
@@ -944,6 +964,22 @@ func _scatter(chunk: Chunk, batch: Batch, rng: RandomNumberGenerator, origin: Ve
 			continue
 		var size := rng.randf_range(0.05, 0.2)
 		batch.add(&"pebble", Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(size * 1.45, size * 0.4, size)), at), stones[rng.randi() % stones.size()])
+	# Odd bits of litter: expected count per chunk for each scanned model.
+	var litter: Dictionary = map.get("litter", {})
+	for model: String in litter:
+		if not _has_model(model):
+			continue
+		var amount: float = litter[model]
+		var count := floori(amount) + (1 if rng.randf() < amount - floorf(amount) else 0)
+		for i in count:
+			var at := origin + Vector3(rng.randf() * CHUNK, 0.0, rng.randf() * CHUNK)
+			if style == 4 and _road_distance(at) < ROAD_HALF:
+				continue
+			if model == "tyre" and rng.randf() < 0.7:
+				# Most tyres lie flat.
+				_model(batch, "tyre", at, rng.randf() * TAU, 1.0, Color.WHITE, Vector2(PI * 0.5, 0.0), Vector3(0, -0.3, 0))
+			else:
+				_model(batch, model, at, rng.randf() * TAU, rng.randf_range(0.85, 1.1))
 	var dry: Array = map.get("tuft_colors", [Color("#aa8a50")])
 	for i in int(map.get("tufts", 40)):
 		var at := origin + Vector3(rng.randf() * CHUNK, 0.0, rng.randf() * CHUNK)
@@ -1012,6 +1048,8 @@ func _feature_size(kind: String) -> float:
 		"tank": return 1.8
 		"barrier": return 2.5
 		"log": return 2.4
+		"stump": return 1.4
+		"tyres": return 1.3
 	return 1.2
 
 
@@ -1067,6 +1105,14 @@ func _feature(kind: String, chunk: Chunk, batch: Batch, rng: RandomNumberGenerat
 			_mesa(chunk, batch, at, rng, stones)
 		"cactus":
 			_cactus(chunk, batch, at, rng.randf_range(0.8, 1.3), rng)
+		"stump":
+			_stump(chunk, batch, at, rng)
+		"tyres":
+			_tyres(chunk, batch, at, rng)
+		"junk":
+			_junk(batch, at, rng)
+		"utility":
+			_utility(chunk, batch, at, yaw, rng)
 
 
 func _populate_city(chunk: Chunk, batch: Batch, rng: RandomNumberGenerator, origin: Vector3) -> void:
@@ -1105,6 +1151,18 @@ func _populate_city(chunk: Chunk, batch: Batch, rng: RandomNumberGenerator, orig
 	var lamp_at := Vector3(corner.x - signf(corner.x - yard_center.x) * (WALK_HALF - 0.9), 0.0, corner.y - signf(corner.y - yard_center.y) * (WALK_HALF - 0.9))
 	if rng.randf() < 0.85:
 		_lamp(chunk, batch, lamp_at, atan2(corner.x - lamp_at.x, corner.y - lamp_at.z))
+	# A hydrant at the kerb and rubbish bags by the yard, as a street really has.
+	if _has_model("hydrant") and rng.randf() < 0.45:
+		var along := rng.randf_range(6.0, CHUNK - 6.0)
+		var kerb := WALK_HALF - 1.6
+		var hydrant := Vector3(corner.x - signf(corner.x - yard_center.x) * kerb, 0.0, low.y + along) if rng.randf() < 0.5 else Vector3(low.x + along, 0.0, corner.y - signf(corner.y - yard_center.y) * kerb)
+		if Vector2(hydrant.x, hydrant.z).length() > CLEAR_START:
+			_model(batch, "hydrant", hydrant, rng.randf() * TAU, 1.0)
+			_block_circle(chunk, hydrant, 0.25)
+			_post_collider(chunk, ProjectileSurfaces.METAL, hydrant, 0.14, 0.8)
+	if _has_model("trashbag") and rng.randf() < 0.5 and start_clear:
+		var pile := Vector3(yard_center.x + facing.x * (yard_size.x * 0.5 - 0.4), 0.0, yard_center.y + facing.y * (yard_size.y * 0.5 - 0.4))
+		_junk(batch, pile, rng)
 	# Parked or crashed cars along the two half roads.
 	var paints := [Color("#6a2a22"), Color("#2c3d4c"), Color("#4e5a3e"), Color("#7a6b4e"), Color("#232628"), Color("#8a8680"), Color("#1f3a5a")]
 	for side in 2:
@@ -1126,6 +1184,73 @@ func _populate_city(chunk: Chunk, batch: Batch, rng: RandomNumberGenerator, orig
 		_car(chunk, batch, spot, yaw, paints[rng.randi() % paints.size()], rng, rng.randf() < 0.3)
 	if rng.randf() < 0.12 and start_clear:
 		_barrier(chunk, batch, Vector3(corner.x, 0, low.y + CHUNK * 0.5) if rng.randf() < 0.5 else Vector3(low.x + CHUNK * 0.5, 0, corner.y), rng.randf() * PI, rng)
+
+
+# ---------------------------------------------------------------- scanned models
+
+func _has_model(name: String) -> bool:
+	return _shared.has(StringName("m_" + name))
+
+
+func _model(batch: Batch, name: String, at: Vector3, yaw: float, scale: float, color := Color.WHITE, tilt := Vector2.ZERO, offset := Vector3.ZERO) -> void:
+	var kind := StringName("m_" + name)
+	if not _shared.has(kind):
+		return
+	var basis := Basis.from_euler(Vector3(tilt.x, yaw, tilt.y)).scaled_local(Vector3.ONE * scale)
+	# A model laid on its side would sink by half its depth: lift it, and the offset (in the
+	# model's own axes) moves its centre back over the spot.
+	var lift := Vector3.ZERO
+	if absf(tilt.x) > 1.0:
+		lift = Vector3.UP * ModelKit.size(name).z * scale * 0.5
+	batch.add(kind, Transform3D(basis, at + lift + basis * offset), color)
+
+
+func _stump(chunk: Chunk, batch: Batch, at: Vector3, rng: RandomNumberGenerator) -> void:
+	var name := "stump_a" if rng.randf() < 0.5 else "stump_b"
+	if not _has_model(name):
+		return
+	var scale := rng.randf_range(0.8, 1.25)
+	if style == 2:
+		_model(batch, name + "_burnt", at, rng.randf() * TAU, scale, Color("#1c1814"))
+	else:
+		_model(batch, name, at, rng.randf() * TAU, scale)
+	_block_circle(chunk, at, 0.6 * scale)
+	_post_collider(chunk, ProjectileSurfaces.EARTH, at, 0.45 * scale, 0.5 * scale)
+
+
+# A dumped pile of tyres: some stacked flat, one or two standing on their tread.
+func _tyres(chunk: Chunk, batch: Batch, at: Vector3, rng: RandomNumberGenerator) -> void:
+	if not _has_model("tyre"):
+		return
+	var thick := ModelKit.size("tyre").z
+	var stack := rng.randi_range(1, 4)
+	for i in stack:
+		var wobble := Vector3(rng.randf_range(-0.06, 0.06), 0.0, rng.randf_range(-0.06, 0.06))
+		_model(batch, "tyre", at + wobble + Vector3.UP * thick * i, rng.randf() * TAU, 1.0, Color.WHITE, Vector2(PI * 0.5, 0.0), Vector3(0, -0.3, 0))
+	for i in rng.randi_range(0, 2):
+		var spot := at + Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0))
+		_model(batch, "tyre", spot, rng.randf() * TAU, 1.0, Color.WHITE, Vector2(rng.randf_range(-0.25, 0.25), 0.0))
+	_block_circle(chunk, at, 0.55)
+
+
+func _junk(batch: Batch, at: Vector3, rng: RandomNumberGenerator) -> void:
+	if not _has_model("trashbag"):
+		return
+	for i in rng.randi_range(2, 4):
+		var spot := at + Vector3(rng.randf_range(-0.6, 0.6), 0.0, rng.randf_range(-0.6, 0.6))
+		_model(batch, "trashbag", spot, rng.randf() * TAU, rng.randf_range(0.85, 1.15))
+	if rng.randf() < 0.35:
+		_model(batch, "tyre", at + Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)), rng.randf() * TAU, 1.0, Color.WHITE, Vector2(PI * 0.5, 0.0), Vector3(0, -0.3, 0))
+
+
+func _utility(chunk: Chunk, batch: Batch, at: Vector3, yaw: float, rng: RandomNumberGenerator) -> void:
+	var name := "utility_a" if rng.randf() < 0.5 else "utility_b"
+	if not _has_model(name):
+		return
+	var extent := ModelKit.size(name)
+	_model(batch, name, at, yaw, 1.0)
+	_block_box(chunk, at, Vector2(extent.x * 0.5, extent.z * 0.5), yaw)
+	_box_collider(chunk, ProjectileSurfaces.METAL, at + Vector3.UP * extent.y * 0.5, extent, yaw)
 
 
 # ---------------------------------------------------------------- primitives
@@ -1207,6 +1332,22 @@ func _post_collider(chunk: Chunk, surface: StringName, at: Vector3, radius: floa
 # ---------------------------------------------------------------- landmarks
 
 func _rock(chunk: Chunk, batch: Batch, at: Vector3, size: float, color: Color, rng: RandomNumberGenerator) -> void:
+	if _has_model("rock_b"):
+		# A scanned boulder or slab, sunk a little so no edge floats, with loose stones around.
+		var boulder := "rock_b" if rng.randf() < 0.55 else "rock_c"
+		var extent := ModelKit.size(boulder)
+		var scale := size * 1.35 / maxf(extent.x, extent.z)
+		var tilt := Vector2(rng.randf_range(-0.08, 0.08), rng.randf_range(-0.08, 0.08))
+		_model(batch, boulder, at - Vector3.UP * extent.y * scale * 0.06, rng.randf() * TAU, scale, color, tilt)
+		var stone := ModelKit.size("rock_a")
+		for i in rng.randi_range(1, 3):
+			var chip := rng.randf_range(0.2, 0.45) * size
+			var near := at + Vector3(rng.randf_range(-1.2, 1.2), 0, rng.randf_range(-1.2, 1.2)) * size
+			_model(batch, "rock_a", near - Vector3.UP * chip * 0.05, rng.randf() * TAU, chip * 1.3 / stone.z, color.darkened(0.1))
+		_block_circle(chunk, at, size * 0.6)
+		if size > 0.9:
+			_post_collider(chunk, ProjectileSurfaces.STONE, at, size * 0.58, size * 0.75)
+		return
 	batch.add(&"rock", _pose(at + Vector3.UP * size * 0.18, Vector3(size * 1.3, size * 0.78, size), rng.randf() * TAU, Vector2(rng.randf_range(-0.2, 0.2), rng.randf_range(-0.2, 0.2))), color)
 	for i in rng.randi_range(1, 3):
 		var chip := rng.randf_range(0.2, 0.45) * size
@@ -1320,6 +1461,25 @@ func _crane(chunk: Chunk, batch: Batch, at: Vector3, yaw: float) -> void:
 func _crates(chunk: Chunk, batch: Batch, at: Vector3, rng: RandomNumberGenerator) -> void:
 	var wood := [Color("#8a6a42"), Color("#7a5a36"), Color("#96784c")]
 	var count := rng.randi_range(2, 4)
+	if _has_model("crate"):
+		# A dump of chests, drums and gas bottles; the first chest may carry another.
+		var chest := ModelKit.size("crate")
+		for i in count:
+			var spot := at + Vector3(rng.randf_range(-0.9, 0.9), 0, rng.randf_range(-0.9, 0.9))
+			var spin := rng.randf() * TAU
+			var pick := rng.randf()
+			if i == 0 or pick < 0.5:
+				var scale := rng.randf_range(1.0, 1.25)
+				_model(batch, "crate", spot, spin, scale)
+				if i == 0 and rng.randf() < 0.5:
+					_model(batch, "crate", spot + Vector3.UP * chest.y * scale, spin + rng.randf_range(-0.3, 0.3), scale * 0.95)
+			elif pick < 0.8:
+				_model(batch, "drum", spot, spin, 0.96)
+			else:
+				_model(batch, "lpg", spot, spin, 1.0)
+		_block_circle(chunk, at, 1.45)
+		_post_collider(chunk, ProjectileSurfaces.EARTH, at, 1.2, 1.3)
+		return
 	for i in count:
 		var size := rng.randf_range(0.9, 1.25)
 		var spot := at + Vector3(rng.randf_range(-0.9, 0.9), 0, rng.randf_range(-0.9, 0.9))
@@ -1377,6 +1537,18 @@ func _fence(chunk: Chunk, batch: Batch, at: Vector3, yaw: float, length: float, 
 func _barrier(chunk: Chunk, batch: Batch, at: Vector3, yaw: float, rng: RandomNumberGenerator) -> void:
 	var basis := Basis(Vector3.UP, yaw)
 	var count := rng.randi_range(2, 4)
+	if _has_model("barrier_striped"):
+		# Precast concrete blocks: a row of one kind, each set down slightly off line.
+		var block := "barrier_striped" if rng.randf() < 0.6 else "barrier_plain"
+		var extent := ModelKit.size(block)
+		for i in count:
+			var x := (i - (count - 1) * 0.5) * (extent.x + 0.06)
+			var spin := yaw + rng.randf_range(-0.08, 0.08)
+			var spot := at + basis * Vector3(x, 0, rng.randf_range(-0.15, 0.15))
+			_model(batch, block, spot, spin, 1.0)
+			_block_box(chunk, spot, Vector2(extent.x * 0.5, extent.z * 0.5), spin)
+			_box_collider(chunk, ProjectileSurfaces.CONCRETE, spot + Vector3.UP * extent.y * 0.5, extent, spin)
+		return
 	for i in count:
 		var x := (i - (count - 1) * 0.5) * 2.25
 		var spin := yaw + rng.randf_range(-0.12, 0.12)

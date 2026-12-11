@@ -853,3 +853,77 @@ Mantıklı olabileceği yer: ileride elle tasarlanmış, tepeli bir harita (ör.
 ## Exe
 
 `Brassfall_opus_ground.exe` (İndirilenler), `--quit-after 900` ile açılıp kapandı; betik hatası yok.
+
+---
+
+# Tur 7: Poly Haven taranmış modeller
+
+**İstek:** "Evet, başla". Önerilen planın 2. maddesi: Poly Haven CC0 modelleri. Önce varil, lastik ve sandık gibi hafif olanlar, sonra kaya, bariyer ve kuru ağaç sadeleştirilerek.
+
+## Ne değişti, neden
+
+**16 taranmış model (`game/models/`, 3,4 MB).** Kaynaklar ve üçgen sayıları `game/models/CREDITS.md` içinde; hepsi CC0.
+- Fiziksel prop'lar: kırmızı patlayıcı varil (Barrel 01), mavi çelik varil (Barrel 03), tahta sandık (Wooden Crate 02).
+- Yer işaretleri: 3 kaya, 2 beton bariyer, 2 ağaç kütüğü.
+- Çevre ayrıntıları: lastik, çöp torbası, 2 elektrik dolabı, yangın musluğu, küçük LPG tüpü.
+
+**Dönüştürme (`tests/opus/model_convert.gd`).** Poly Haven'ın 1k glTF'i oyunun içindeki motorla, çalışırken yükleniyor.
+- Ana parçalar tek meshte birleşiyor. Yaşlandırılmış kopyalar ve süs parçaları atılıyor; musluğun zinciri gibi.
+- Mesh meshoptimizer ile sadeleşiyor (`ImporterMesh.generate_lods`). Hedef üçgen sayısının üstündeki en kaba seviye seçiliyor: modeller 720–2600 üçgen. Örneğin kaya 64 826 → 2 024, bariyer 60 928 → 952.
+- Taban y = 0'a oturtuluyor, model ortalanıyor ve `.res` olarak kaydediliyor.
+- Dokular iki WebP'ye paketleniyor:
+  - `_albedo`: renk × ortam gölgesi; alfa kanalında metaliklik.
+  - `_surface`: OpenGL normali ve pürüzlülük.
+  - Boyut: büyük modellerde 512 px, küçüklerde 256 px.
+- Kullanılan işler (MC_JOBS):
+  ```
+  barrel_red|Barrel_01|Barrel_01|1300|512;drum|barrel_03|barrel_03|1500|512;crate|wooden_crate_02|wooden_crate_02_crate+wooden_crate_02_lid|1600|512;tyre|old_tyre|old_tyre|900|256;rock_a|rock_07|rock_07|800|512;rock_b|namaqualand_boulder_03|boulder_03_LOD0|1200|512;rock_c|namaqualand_boulder_05|namaqualand_boulder_05|1000|512;barrier_striped|concrete_road_barrier|concrete_road_barrier|900|512;barrier_plain|concrete_road_barrier_02|concrete_road_barrier_02|900|512;stump_a|tree_stump_01|tree_stump_01|1000|512;stump_b|tree_stump_02|tree_stump_02|1000|512;trashbag|trashbag|trashbag|700|256;utility_a|utility_box_01|utility_box_01_box|600|256;utility_b|utility_box_02|utility_box_02|600|256;hydrant|fire_hydrant|fire_hydrant_aged|900|256;lpg|small_lpg_tank|small_lpg_tank|900|256
+  ```
+
+**`game/model_kit.gd` (yeni).** Mesh, doku ve malzemeleri tek kez yükleyip paylaşıyor.
+- Gölgelendirici dokuları ham okuyup `pow(2.2)` ile çözüyor (tur 6'daki uyumluluk modu tuzağı). Normal haritası, pürüzlülük ve metaliklik kullanılıyor.
+- `tint`: kayalar haritanın taş rengini alıyor ama taramanın ayrıntısı kalıyor (`foto / ortalama × renk`). Kül ormanında kütükler kömürleşmiş kopyayla çiziliyor.
+- Yağmurlu haritalarda `wet`: daha koyu ve daha parlak yüzey.
+- **`warm()`:** 16 modelin dokuları sırayla çözülünce harita açılışına 494 ms ekliyordu; WebP çözme model başına ≈16 ms. Çözme artık `WorkerThreadPool` ile bütün çekirdeklere dağılıyor: ≈100 ms. Ortalama renk de en küçük mip seviyesinden okunuyor.
+
+**`game/physics_props.gd`.**
+- Varil, fıçı ve sandık taranmış modelleri kullanıyor; boyutları çarpışma şekillerine göre ayarlı. Varilin eski "tehlike bandı" kaldırıldı, çünkü taramada uyarı işareti zaten var.
+- Sandık uzun bir tahta sandık; çarpışma kutusu modelin gerçek boyutundan hesaplanıyor (0,45 × 0,39 × 0,99 m).
+- Model dosyası yoksa eski primitif çizim yedek olarak kalıyor.
+
+**`game/endless_world.gd` ve `world_maps.gd`.**
+- Taranmış modeller MultiMesh yoluna yeni türler (`m_<ad>`) olarak eklendi; bir harita parçası yine tür başına tek çizim çağrısı.
+- `_rock`: taranmış iri kaya veya yassı kaya, dibi hafifçe gömülü, çevresinde 1–3 küçük taş.
+- `_barrier`: çizgili ya da düz beton bloklar sıra halinde, her biri hafif kaymış.
+- `_crates`: sandık, varil ve tüp yığını; ilk sandığın üstünde bazen ikinci sandık.
+- Yeni yer işaretleri:
+  - `stump` (orman ve kar)
+  - `tyres` (toz, liman, kanyon; üst üste ve dik duran lastikler)
+  - `junk` (çöp torbaları)
+  - `utility` (limanda elektrik dolabı)
+- Yeni `litter` haritası: yere dağınık tek parçalar; lastik, torba, tüp.
+- Banliyö: kaldırım kenarında yangın musluğu, avlu kenarında çöp torbaları.
+- Çarpışmalar mevcut sistemle: yürüme engeli (`_block_circle` / `_block_box`) ve mermi yüzeyi (taş, beton, metal, toprak).
+
+**Yapılmayan:** kuru ağaçlar hâlâ eski çizim. Poly Haven'da hafif, yapraksız tam bir ağaç yok; adaylar 100 bin üçgenin üstünde ve dal yapısı sadeleşince dağılıyor. Bu yüzden ağaçların yanına taranmış kütükler eklendi. Klasik arena da bu turda değişmedi.
+
+## Testler
+
+| Test | Sonuç |
+|---|---|
+| v17 | **65/65 PASS** |
+| Yaralar | **19/19 PASS**, 2 çalıştırma |
+| Perkler (scratch ve `tests/opus/perks.gd`) | **PERKS_DONE fails=0** ×2 |
+| Yangın, toz ve gece | **FIRE_DONE fails=0** ×2. Yeni varil fitili alıyor ve patlıyor. |
+| `physics_props` | PROPS_DONE. Patlama sandığı 1,23 m itti. En kötü kare 1157 ms; tur 6 derlemesinde 1230 ms, ikisi de açılış karesi. |
+| `split_remains` | RETAINED |
+| Harita turu (7 harita) | Hepsi bitti. Ekran görüntüleri incelendi: kaya, bariyer, lastik, sandık ve varil doğru boyut ve renkte, havada duran ya da gömülen yok. |
+| Derleme kontrolü | Yeni ve değişen dosyalar hatasız |
+
+**Kare süresi:** görüntüsüz harita turu, tur 6 derlemesiyle (efe884a) dönüşümlü 2'şer kez çalıştırıldı.
+- Ortalama kare iki derlemede de 6,8–7,8 ms, fark yok. Bu makinede kareler 148 Hz'e kilitli.
+- Gecenin ilk çalıştırmasında bir kez 396 ms'lik kare görüldü (yeni modellerin ilk çizimi). Tur 6 derlemesi de aynı haritada bir kez 120 ms gösterdi. İkinci çalıştırmalarda ikisi de 18 ms.
+
+## Exe
+
+`Brassfall_opus_models.exe` (İndirilenler), `--quit-after 900` ile açılıp kapatıldı; betik hatası yok.

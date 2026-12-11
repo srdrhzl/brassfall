@@ -7,6 +7,7 @@ extends RefCounted
 ## sun: [color, energy, pitch, yaw]. fog: [color, density]. adjust: [brightness, contrast, saturation].
 ## features: relative weights of landmark kinds; density: landmarks per 24 m chunk.
 ## props: chance that a chunk holds a barrel/drum/crate cluster.
+## litter: scanned models (game/models) dropped loose on the ground, expected count per chunk.
 ## surface: photographed ground materials (game/ground), each followed by the metres one
 ##   repeat covers; style decides where the second (and third) shows. grade: 0 keeps the
 ##   photos' own colour, 1 recolours them fully to the ground palette.
@@ -31,7 +32,8 @@ const MAPS := [
 		"step": &"earth", "density": 3.0, "props": 0.20, "pebbles": 80, "tufts": 90,
 		"tuft_colors": [Color("#a88a52"), Color("#7c7147"), Color("#b39f69"), Color("#6a603f")],
 		"rock_colors": [Color("#7a6c57"), Color("#988f78"), Color("#5e594b"), Color("#927b62")],
-		"features": {"rock": 3.0, "deadtree": 2.2, "car": 1.3, "fence": 0.9, "pole": 0.9, "crates": 0.5, "bones": 0.7, "tank": 0.25, "sandbags": 0.4},
+		"features": {"rock": 3.0, "deadtree": 2.2, "car": 1.3, "fence": 0.9, "pole": 0.9, "crates": 0.5, "bones": 0.7, "tank": 0.25, "sandbags": 0.4, "tyres": 0.5, "junk": 0.2},
+		"litter": {"tyre": 0.25, "trashbag": 0.12},
 		"threat": "Açık alan", "light": "Gündüz",
 	},
 	{
@@ -45,7 +47,8 @@ const MAPS := [
 		"step": &"stone", "density": 2.0, "props": 0.42, "pebbles": 25, "tufts": 12,
 		"tuft_colors": [Color("#6d7046"), Color("#585b3a")],
 		"rock_colors": [Color("#6f6f6a"), Color("#85857e"), Color("#595a56")],
-		"features": {"container": 3.4, "crates": 1.4, "crane": 0.35, "lamp": 1.0, "barrier": 1.2, "tank": 0.4, "car": 0.4},
+		"features": {"container": 3.4, "crates": 1.4, "crane": 0.35, "lamp": 1.0, "barrier": 1.2, "tank": 0.4, "car": 0.4, "utility": 0.6, "junk": 0.6, "tyres": 0.4},
+		"litter": {"trashbag": 0.35, "tyre": 0.2, "lpg": 0.1},
 		"threat": "Koridorlar", "light": "Bulutlu",
 	},
 	{
@@ -59,7 +62,7 @@ const MAPS := [
 		"step": &"gravel", "density": 4.2, "props": 0.12, "pebbles": 60, "tufts": 20,
 		"tuft_colors": [Color("#3d3328"), Color("#55463a")],
 		"rock_colors": [Color("#3e3935"), Color("#57504a"), Color("#2e2a27")],
-		"features": {"burnt": 6.0, "rock": 1.4, "log": 1.4, "car": 0.3, "bones": 0.4},
+		"features": {"burnt": 6.0, "rock": 1.4, "log": 1.4, "car": 0.3, "bones": 0.4, "stump": 1.2},
 		"threat": "Düşük görüş", "light": "Gün batımı",
 	},
 	{
@@ -73,7 +76,7 @@ const MAPS := [
 		"step": &"gravel", "density": 3.0, "props": 0.15, "pebbles": 18, "tufts": 0,
 		"tuft_colors": [Color("#ffffff")],
 		"rock_colors": [Color("#6f6a66"), Color("#85807a"), Color("#57534f")],
-		"features": {"pine": 5.0, "rock": 1.6, "truck": 0.6, "snowbank": 1.6, "fence": 0.5, "log": 0.6},
+		"features": {"pine": 5.0, "rock": 1.6, "truck": 0.6, "snowbank": 1.6, "fence": 0.5, "log": 0.6, "stump": 0.7},
 		"threat": "Yavaş görüş", "light": "Soğuk",
 	},
 	{
@@ -88,6 +91,7 @@ const MAPS := [
 		"tuft_colors": [Color("#334a2c"), Color("#2b3d26")],
 		"rock_colors": [Color("#4a4c4e"), Color("#3a3c3e")],
 		"features": {},
+		"litter": {"trashbag": 0.25},
 		"threat": "Karanlık", "light": "Gece · Yağmur",
 	},
 	{
@@ -101,7 +105,8 @@ const MAPS := [
 		"step": &"earth", "density": 2.0, "props": 0.16, "pebbles": 50, "tufts": 14,
 		"tuft_colors": [Color("#8d7d44"), Color("#6f6a3a")],
 		"rock_colors": [Color("#8a4630"), Color("#a65a3c"), Color("#6e3826")],
-		"features": {"mesa": 1.2, "rock": 2.6, "cactus": 2.6, "bones": 1.2, "car": 0.5, "pole": 0.5},
+		"features": {"mesa": 1.2, "rock": 2.6, "cactus": 2.6, "bones": 1.2, "car": 0.5, "pole": 0.5, "tyres": 0.3},
+		"litter": {"tyre": 0.12},
 		"threat": "Açık alan", "light": "Kavurucu",
 	},
 ]
