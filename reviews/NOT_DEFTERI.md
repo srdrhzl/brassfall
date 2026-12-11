@@ -288,3 +288,21 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 **Testler:** v17 65/65, yaralar 19/19, perkler, yangın (gündüz ve gece), fiziksel nesneler, 7 harita turu. Hepsi geçti.
 
 **Exe:** `Brassfall_opus_models.exe` (İndirilenler).
+
+---
+
+## Fable 5.2 incelemesi
+
+**İstek:** "fable 5.2 hakkımız var, neyde kullanmak daha uygun olur?". Önerim main'e almadan önce dalın bağımsız incelemesiydi. "Evet, başlat" dedin.
+
+**Yapılan:**
+- Fable dalı main ile karşılaştırdı; sadece okudu.
+- Rapor `reviews/FABLE_REVIEW.md` içinde.
+- Çökme ya da veri kaybı bulmadı.
+- 4 önemli bulgu var, Opus kodda doğruladı:
+  1. Editörle export edilince yeni dokular test edilmemiş ayarlarla gidebilir.
+  2. Ateşte duran oyuncu zombi ısırıklarına neredeyse bağışık oluyor.
+  3. Sonuç ekranındaki isabet yüzdesi yanlış.
+  4. Menüde harita seçip hemen OYNA'ya basınca nadir bir geçiş hatası çıkıyor.
+- 15 küçük bulgu daha var.
+- Düzeltmeler henüz yapılmadı.
