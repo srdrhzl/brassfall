@@ -728,3 +728,128 @@ Sonuç:
 - Dikey senkronizasyonlu kare sunumunda oluşuyor (OpenGL swap). Bu dizüstündeki NVIDIA sürücüsü ve arka planda açık, odaksız test penceresi en olası etken.
 
 Oyuncunun önündeki, odaklı pencerede de olup olmadığı doğrulanamadı. Oyunda bir donma görürsen önce Ayarlar'dan V-Sync'i kapatıp dene. Kod değişikliği yapılmadı.
+
+---
+
+# Tur 6: Gerçek fotoğraf zeminler (ambientCG, CC0)
+
+İstek: "3d çevre alanı var mı oyun için araştırsana", ardından önerilen planın ilk adımı için "Evet, başla" (zemin dokuları).
+
+## Araştırma özeti
+
+- **Poly Haven** (CC0, taranmış gerçek modeller): oyunun gerçekçi PBR karakterleriyle uyumlu tek kaynak. 522 modelin listesi API'den çekildi.
+  - Varil, lastik, sandık ve kutular 1.500–13.000 üçgen; hazır kullanılabilir.
+  - Kaya, bariyer ve kuru ağaç 40–180 bin üçgen; sadeleştirilmeleri gerekir.
+  - Ağaç ve çimen modelleri milyonlarca üçgen; kullanılamaz.
+- **Kenney, Quaternius, KayKit**: CC0 ama düşük poligonlu çizgi film tarzı; gerçekçi karakterlerin yanında uyumsuz kalır.
+- **ambientCG** (CC0 PBR dokular): bu turda zemin için kullanıldı.
+- **Terrain3D** (kullanıcının sorduğu Godot eklentisi): ayrıntı aşağıda.
+
+## Ne yapıldı
+
+`game/ground/`: 12 malzeme ve 4 MB. Her biri ambientCG'nin 1K setinden iki 512 px WebP:
+- `<ad>_albedo.webp`: renk × ortam gölgesi; alfa kanalı yükseklik.
+- `<ad>_normal.webp`: normal x/y; mavi kanal pürüzlülük.
+
+Lisans ve kaynak bağlantıları `game/ground/CREDITS.md` dosyasında.
+
+| Harita | Ana zemin | İkinci zemin ve nerede çıktığı |
+|---|---|---|
+| Toz Ovası | Ground088, sıkışmış toprak | Ground085, taşlı yamalar (araç izinin dışında) |
+| Konteyner Limanı | Concrete047A, beton plaka | Asphalt031: bazı 6 m'lik plakalar sökülüp asfaltla yamanmış |
+| Kül Ormanı | Ground048, kara toprak | Ground042, yaprak döküntüsü |
+| Buz Geçidi | Snow006 | Snow012, eriyip toprağı açılmış yamalar |
+| Yağmurlu Banliyö | Grass004, bahçeler | Asphalt031 yollar ve Concrete047A kaldırımlar |
+| Kızıl Kanyon | Ground049A, kum | Rock061, kaya kabuğu |
+
+Gölgelendirici (`endless_world.gd`, `GROUND_SHADER`):
+
+- **Gerçek ölçek:** her fotoğraf gerçek boyutunda döşeniyor (1,4–2,5 m). Çakıl ve çatlaklar karakterin boyuna göre doğru büyüklükte.
+- **Tekrarı gizleme:** her doku iki kez okunuyor. İkinci kopya 90° döndürülüp 0,73 ölçekleniyor; iki kopya yavaş bir gürültüyle karışıyor. Sınırı yükseklik haritası belirliyor, yani bir kopyanın taşı ötekinin toprağının üstünde kalıyor. Döndürülen kopyanın normali geri döndürülüyor ki ışık yönü doğru kalsın.
+- **Malzeme geçişi de yükseklikle:** ikinci malzemenin yamasında hangi malzemenin "üstte" kaldığına yükseklik karar veriyor. Çakıl yamasının kenarı yumuşak bir leke değil, taş taş bitiyor.
+- **Renk:** fotoğrafın ayrıntısı korunuyor, haritanın renk paleti korunuyor (`grade` ayarı, haritaya göre 0,45–0,6). Böylece her haritanın ışık ve sis ayarı bozulmadı.
+- **Var olan desenler fotoğrafın üstünde:** liman çizgileri ve plaka derzleri, araç izleri, közler, kar izi, banliyö kaldırım derzleri, bordür ve yol çizgileri.
+  - Boya çizgileri artık dokunun kumlu kısımlarında aşınmış görünüyor.
+  - Yağmurda su önce dokunun çukurlarında birikiyor; birikintide normal düzleşiyor.
+- **Yükleme:** dokular oturum başına bir kez çözülüyor (`ground_photos.gd`). Malzeme başına ~45 ms, harita başına ~150 ms. Doku yoksa eski gölgelendirici yolu çalışıyor.
+
+### Bulunan motor tuzağı
+
+Uyumluluk (OpenGL) modunda, çalışırken `Image` ile yüklenen dokular `source_color` ile işaretlense bile sRGB'den doğrusala çevrilmiyor. İlk denemede zemin ~4,5 kat parlak, neredeyse beyaz çıktı.
+
+Çözüm: dokular ham okunuyor ve gölgelendiricide `pow(2.2)` ile çözülüyor. Ortalama renk de CPU'da aynı formülle hesaplanıyor. Bu yöntem her işleyicide aynı sonucu verir.
+
+Not: 5. turun alev dokuları (`fire_fx.gd`) da `source_color` kullanıyor. Görüntüleri gözle ayarlandığı için sorun görünmüyor, ama aynı durum orada da geçerli.
+
+### İlk seçimden dönülen doku
+
+Toz Ovası için önce Ground103 seçilmişti. Yakından bakınca sürülmüş tarla gibi düzenli çapraz izler gördüm. Normal haritayı tamamen kapatınca da izler kaldı, yani desen fotoğrafın kendisinde. Bu yüzden düz ve yönsüz Ground088 ile değiştirildi.
+
+## Düzeltme: 5. turdaki "aralıklı donma" teşhisi yanlıştı
+
+5. turda harita testinin bazen hiç bitmediğini yazmış, V-Sync ve ekran kartı sürücüsünden şüphelenmiş, "V-Sync'i kapat" önermiştim. Bu yanlıştı.
+
+**Gerçek sebep:**
+- Oyun, penceresi odağı kaybedince kendini duraklatıyor (`main.gd`, `NOTIFICATION_APPLICATION_FOCUS_OUT` olunca `_pause()`). Bu doğru bir oyun davranışı.
+- Test penceresi başka bir pencerenin arkasında açılınca oyun duraklıyor, test betiği de durmuş oyunla birlikte bekliyordu. Hiçbir şey kilitlenmiyordu.
+
+**Nasıl bulundu:** "Donmuş" işlem yanıt veriyordu ve CPU kullanıyordu (menü çizilmeye devam ediyordu), ama kareler ilerlemiyordu. Oyunda odak kaybını dinleyen kod aranınca bulundu.
+
+**Düzeltme (yalnız testlerde, oyun kodu değişmedi):**
+- `tests/opus/endless_maps.gd` ve `tests/opus/fire.gd` duraklama sırasında da çalışıyor (`PROCESS_MODE_ALWAYS`).
+- Oyun duraklarsa test onu sürdürüyor ve `FOCUS_PAUSE resumed` yazıyor.
+
+Sonrasındaki çalıştırmaların hepsi bitti; loglarda bu satırın birkaç kez geçtiği görüldü.
+
+`--disable-vsync` bayrağı da bu makinede etkisiz: kareler yine ~148 Hz'e kilitli. Yani V-Sync'in kapalı olduğu sanılan ölçümler aslında kapalı değildi.
+
+## Terrain3D (kullanıcının sorduğu eklenti)
+
+[Asset 3134](https://godotengine.org/asset-library/asset/3134) Terrain3D 1.0.0 sayfası. Güncel sürüm 1.1.0 (Godot 4.5–4.8). MIT lisanslı, C++ ile yazılmış bir GDExtension.
+
+Sunduğu özellikler:
+- Tepe ve çukur şekillendirme.
+- 32 dokuya kadar boyama ve doku tekrarını gizleme.
+- Ağaç ve çimen yerleştirme.
+- 65 km'ye kadar arazi.
+
+Belgelerine göre uyumluluk işleyicisini (bizim kullandığımız) Godot 4.4'ten beri tam destekliyor.
+
+Brassfall için şu an önermiyorum:
+1. **Oyun düz zemin üstüne kurulu.** Zemin her yerde y=0: sınırsız zemin çarpışması (`WorldBoundaryShape3D`), kan izleri ve su birikintileri (`FLOOR_Y`), ceset damgaları, gölge düzlemleri, ayak sesi hücreleri. Tepe eklemek bunların hepsinin değişmesi demek.
+2. **Haritalar elle boyanmış değil.** Sınırsız haritalar tohumla, yerinde üretiliyor. Terrain3D'nin asıl gücü elle şekillendirilen bölgeler.
+3. **Tek dosyalık exe bozulur.** Eklenti exe'nin yanında ayrı DLL dosyaları ister; bizim tek exe paketimiz bozulur.
+4. **Zemin dokusu tarafını bu tur zaten yaptık:** fotoğraf doku, tekrar gizleme ve yükseklikli geçiş.
+
+Mantıklı olabileceği yer: ileride elle tasarlanmış, tepeli bir harita (ör. boss arenası) istenirse.
+
+## Testler
+
+| Test | Sonuç |
+|---|---|
+| v17 | **65/65 PASS** |
+| Yaralar (wounds) | **19/19 PASS**, 4 çalıştırmanın 2'sinde odak duraklaması yaşandı ve test devam etti. Korumasız ilk çalıştırmada 3 hata vardı: bölünen bedenin düşüşü sırasında oyun duraklamıştı. |
+| Perkler (`tests/opus/perks.gd`) | **PERKS_DONE fails=0**, bir odak duraklamasına rağmen |
+| Yangın, toz ve gece | **10/10 + 10/10** |
+| Harita turu (7 harita) | Hepsi bitti. Ekran görüntüleri her haritada incelendi. |
+| `physics_props`, `split_remains` | Hatasız bitti |
+| Derleme kontrolü | `tests/opus/*.gd` (13 dosya) ve yeni oyun dosyaları hatasız yükleniyor |
+
+**Kare süresi:** görüntüsüz harita turu, alevli önceki derlemeyle (af965d6) dönüşümlü 2'şer kez çalıştırıldı.
+- Ortalama kare her iki derlemede 7–8 ms; fark ölçüm gürültüsünün içinde.
+- Bu makinede kareler ~148 Hz'e kilitli olduğu için ölçüm, ekran kartının fazladan işini doğrudan göstermiyor.
+- Gölgelendirici piksel başına 8 doku okuması yapıyor (banliyöde kaldırım ve yolda 12). RTX 3070'te fark ölçülemedi.
+
+**İlk harita açılışı:** her iki derlemede de 1,4–2,3 saniye. Bu bu turda gelmedi; çoğu alev ve zemin dokularının ilk çözülmesi. Oturumdaki sonraki haritalar 0,2–1 saniye. İyileştirme olarak dokular menüdeyken arka planda çözülebilir; bu turda yapılmadı.
+
+**Odak koruması:**
+- `tests/opus/focus_guard.gd` eklendi.
+- Oyunu başlatan 9 Opus testine tek satırla bağlandı.
+- `endless_maps.gd` ve `fire.gd` aynı işi kendi içinde yapıyor.
+- `v16_verify` ve `v17_verify` senin ve Codex'in testleri; dokunulmadı. v17 zaten odak duraklamasını kendisi test ediyor.
+
+**Klasik arena** (`scenery.gd`) bu turda değişmedi; zemini eski gölgelendiriciyle çiziliyor. Ayrıca orada aranan `res://game/art/dry_earth.jpg` dosyası repoda yok; kod onu bulamayınca dokusuz çiziyor.
+
+## Exe
+
+`Brassfall_opus_ground.exe` (İndirilenler), `--quit-after 900` ile açılıp kapandı; betik hatası yok.

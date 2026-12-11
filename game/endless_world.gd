@@ -8,6 +8,7 @@ extends Node3D
 ## The world also owns the map's light, fog, weather, street lamps and ambience.
 
 const ProjectileSurfaces := preload("res://game/projectile_surfaces.gd")
+const GroundPhotos := preload("res://game/ground_photos.gd")
 
 const CHUNK := 24.0
 const TILE := 48.0
@@ -29,8 +30,24 @@ uniform vec4 accent : source_color;
 uniform int style = 0;
 uniform float wet = 0.0;
 uniform float detail = 0.6;
-uniform sampler2D earth_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform bool use_earth = false;
+// Photographed ground (ambientCG): albedo rgb = colour * occlusion, a = height;
+// surface rg = tangent normal, b = roughness. Up to three materials per map.
+uniform bool textured = false;
+uniform sampler2D albedo_a : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D surface_a : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D albedo_b : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D surface_b : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D albedo_c : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D surface_c : filter_linear_mipmap_anisotropic, repeat_enable;
+// Metres one repeat of each photo covers, so pebbles and cracks keep their real size.
+uniform vec3 span = vec3(2.0, 2.0, 2.0);
+// Each photo's own mean colour: the photo keeps its detail and the map keeps its palette.
+uniform vec3 mean_a = vec3(0.4);
+uniform vec3 mean_b = vec3(0.4);
+uniform vec3 mean_c = vec3(0.4);
+// 0 shows the photos as shot, 1 recolours them fully to the map palette.
+uniform float grade = 0.5;
+uniform float relief = 1.0;
 varying vec2 world;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
@@ -45,6 +62,24 @@ float fbm(vec2 p) {
 	for (int i = 0; i < 4; i++) { v += a * noise(p); p = p * 2.03 + vec2(17.0, 9.0); a *= 0.5; }
 	return v;
 }
+// One material read twice, the second copy turned a quarter and scaled, crossfaded by a slow
+// noise: the eye stops finding the repeat. The turned normal is turned back.
+void layer(sampler2D albedo, sampler2D surface, vec2 p, float metres, float swap, out vec4 colour, out vec3 bump) {
+	vec2 uv = p / metres;
+	vec2 turned = vec2(uv.y, -uv.x) * 0.73 + vec2(0.37, 0.61);
+	vec4 c1 = texture(albedo, uv);
+	vec4 c2 = texture(albedo, turned);
+	vec3 s1 = texture(surface, uv).rgb;
+	vec3 s2 = texture(surface, turned).rgb;
+	s2.xy = vec2(1.0 - s2.y, s2.x);
+	// Height decides the seam, so pebbles of one copy sit on top of the other's dirt.
+	float w = clamp((swap - 0.5) * 3.0 + (c2.a - c1.a) * 1.5 + 0.5, 0.0, 1.0);
+	colour = mix(c1, c2, w);
+	// The maps are read raw: the compatibility renderer does not linearise run-time loaded
+	// textures, so the photo is decoded here the same way on every renderer.
+	colour.rgb = pow(colour.rgb, vec3(2.2));
+	bump = mix(s1, s2, w);
+}
 void vertex() {
 	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 }
@@ -53,37 +88,89 @@ void fragment() {
 	float broad = fbm(p * 0.045);
 	float mid = noise(p * 0.37);
 	float grain = noise(p * 13.0);
-	vec3 color = mix(base_a.rgb, base_b.rgb, smoothstep(0.22, 0.78, broad * 0.8 + mid * 0.3));
-	if (use_earth) {
-		vec3 e = texture(earth_texture, p * 0.19).rgb;
-		vec3 e2 = texture(earth_texture, vec2(p.x + p.y, p.y - p.x) * 0.083).rgb;
-		// Normalize by the texture's own average so only its grain, not its tone, shows.
-		float average = max(dot(textureLod(earth_texture, vec2(0.5), 12.0).rgb, vec3(0.3333)), 0.05);
-		float tex = dot(mix(e, e2, 0.35), vec3(0.3333)) / average;
-		color *= mix(1.0, clamp(tex, 0.5, 1.45), detail);
-	}
-	color *= 0.93 + grain * 0.12;
+	vec3 palette = mix(base_a.rgb, base_b.rgb, smoothstep(0.22, 0.78, broad * 0.8 + mid * 0.3));
+	vec3 color = palette * (0.93 + grain * 0.12);
 	float rough = 0.95;
 	float spec = 0.3;
 	vec3 emit = vec3(0.0);
+	vec3 bump = vec3(0.5, 0.5, 0.95);
+	// Where the second (and for the suburb the third) material shows.
+	float mask_b = 0.0;
+	float mask_c = 0.0;
+	float road = 0.0;
+	float packed = 0.0;
+	float bare = 0.0;
+	float crust = 0.0;
+	float walk = 0.0;
+	vec2 d = abs(mod(p + 24.0, 48.0) - 24.0);
+	float near_road = min(d.x, d.y);
 	if (style == 0) {
-		float road = p.y - (0.22 * p.x + 9.0 * sin(p.x * 0.035));
-		float packed = 1.0 - smoothstep(2.6, 4.2, abs(road) + 1.3 * (mid - 0.5));
-		color = mix(color, base_b.rgb * 1.08, packed * 0.55);
+		road = p.y - (0.22 * p.x + 9.0 * sin(p.x * 0.035));
+		packed = 1.0 - smoothstep(2.6, 4.2, abs(road) + 1.3 * (mid - 0.5));
+		mask_b = smoothstep(0.42, 0.68, fbm(p * 0.07 + 7.0)) * (1.0 - packed);
+	} else if (style == 1) {
+		// Some 6 m slabs were dug up and patched with asphalt.
+		mask_b = step(0.83, hash(floor(p / 6.0) + 5.0));
+	} else if (style == 2) {
+		mask_b = smoothstep(0.38, 0.66, fbm(p * 0.08 + 4.0));
+	} else if (style == 3) {
+		bare = smoothstep(0.66, 0.80, fbm(p * 0.07 + 11.0));
+		mask_b = bare;
+	} else if (style == 4) {
+		mask_b = 1.0 - smoothstep(4.95, 5.05, near_road);
+		walk = (1.0 - smoothstep(6.95, 7.05, near_road)) * (1.0 - mask_b);
+		mask_c = walk;
+	} else if (style == 5) {
+		crust = smoothstep(0.62, 0.86, fbm(p * 0.09 + 13.0));
+		mask_b = crust;
+	}
+	if (textured) {
+		float swap = smoothstep(0.3, 0.7, noise(p * 0.13 + 31.0));
+		vec4 ca;
+		vec3 sa;
+		layer(albedo_a, surface_a, p, span.x, swap, ca, sa);
+		vec4 cb = ca;
+		vec3 sb = sa;
+		if (mask_b > 0.001) layer(albedo_b, surface_b, p, span.y, swap, cb, sb);
+		// A soft mask is sharpened by height: the higher material wins the border.
+		float mb = mask_b;
+		if (mb > 0.001 && mb < 0.999) mb = clamp((mb - 0.5) * 2.5 + (cb.a - ca.a) * 1.2 + 0.5, 0.0, 1.0);
+		vec3 photo = mix(ca.rgb, cb.rgb, mb);
+		vec3 mean = mix(mean_a, mean_b, mb);
+		bump = mix(sa, sb, mb);
+		if (mask_c > 0.001) {
+			vec4 cc;
+			vec3 sc;
+			layer(albedo_c, surface_c, p, span.z, swap, cc, sc);
+			photo = mix(photo, cc.rgb, mask_c);
+			mean = mix(mean, mean_c, mask_c);
+			bump = mix(bump, sc, mask_c);
+		}
+		// Keep the photo's detail around the map's palette, with a slow tone drift.
+		vec3 graded = photo / max(mean, vec3(0.03)) * palette;
+		color = mix(photo, graded, grade) * (0.9 + broad * 0.2);
+		rough = bump.z;
+	} else {
+		color = mix(color, base_b.rgb, mask_b * 0.4);
+	}
+	if (style == 0) {
+		color = mix(color, color * vec3(1.08, 1.04, 1.0), packed * 0.4);
 		float rut = 1.0 - smoothstep(0.10, 0.32, abs(abs(road) - 0.95) + (grain - 0.5) * 0.16);
-		color *= 1.0 - rut * packed * 0.22;
+		color *= 1.0 - rut * packed * 0.25;
 	} else if (style == 1) {
 		vec2 cell = p / 6.0;
 		vec2 f = fract(cell);
 		float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)) * 6.0;
-		color *= 0.88 + hash(floor(cell)) * 0.18;
-		color *= mix(0.6, 1.0, smoothstep(0.03, 0.10, edge));
+		color *= 0.9 + hash(floor(cell)) * 0.14;
+		color *= mix(0.55, 1.0, smoothstep(0.02, 0.07, edge));
 		float oil = smoothstep(0.70, 0.80, noise(p * 0.21 + 3.0));
 		color = mix(color, color * 0.42, oil * 0.75);
+		rough = mix(rough, 0.45, oil * 0.6);
 		float lane = abs(fract(p.x / 30.0 + 0.5) - 0.5) * 30.0;
 		float paint = (1.0 - smoothstep(0.10, 0.16, lane)) * step(0.45, fract(p.y / 5.0));
-		color = mix(color, accent.rgb, paint * 0.8 * (0.7 + grain * 0.3));
-		rough = 0.85;
+		// Worn paint: the photo's own grain eats into it.
+		paint *= smoothstep(0.25, 0.55, grain + bump.z * 0.4);
+		color = mix(color, accent.rgb, paint * 0.8);
 	} else if (style == 2) {
 		float soot = smoothstep(0.35, 0.8, fbm(p * 0.09 + 4.0));
 		color = mix(color, color * 0.55, soot);
@@ -98,51 +185,51 @@ void fragment() {
 		color *= 1.0 - char_ring * 0.35;
 	} else if (style == 3) {
 		float drift = smoothstep(0.35, 0.68, fbm(p * 0.11 + vec2(3.0)));
-		color = mix(color, base_b.rgb, drift);
-		float sparkle = step(0.985, hash(floor(p * 18.0))) * 0.35;
+		color *= mix(0.96, 1.05, drift);
+		float sparkle = step(0.985, hash(floor(p * 18.0))) * 0.35 * (1.0 - bare);
 		color += sparkle;
-		float bare = smoothstep(0.74, 0.80, fbm(p * 0.07 + 11.0));
-		color = mix(color, accent.rgb * (0.7 + grain * 0.3), bare);
+		if (!textured) color = mix(color, accent.rgb * (0.7 + grain * 0.3), bare);
 		float track = p.y - (0.18 * p.x + 11.0 * sin(p.x * 0.03));
 		float rut = 1.0 - smoothstep(0.12, 0.34, abs(abs(track) - 1.0));
 		color *= 1.0 - rut * 0.16;
 		spec = 0.5;
-		rough = 0.62;
+		rough = min(rough, 0.7);
 	} else if (style == 4) {
-		vec2 d = abs(mod(p + 24.0, 48.0) - 24.0);
-		float near_road = min(d.x, d.y);
-		float road = 1.0 - smoothstep(4.95, 5.05, near_road);
-		float walk = (1.0 - smoothstep(6.95, 7.05, near_road)) * (1.0 - road);
+		float road_mask = mask_b;
 		float curb = (1.0 - smoothstep(0.0, 0.18, abs(near_road - 5.0)));
-		vec3 asphalt = vec3(0.085, 0.09, 0.095) * (0.8 + grain * 0.3 + mid * 0.15);
-		vec3 slab = vec3(0.30, 0.30, 0.29) * (0.82 + grain * 0.2);
-		slab *= mix(0.7, 1.0, smoothstep(0.02, 0.08, abs(fract(max(d.x, d.y) / 2.0) - 0.5)));
-		color = mix(color, slab, walk);
+		if (!textured) {
+			vec3 asphalt = vec3(0.085, 0.09, 0.095) * (0.8 + grain * 0.3 + mid * 0.15);
+			vec3 slab = vec3(0.30, 0.30, 0.29) * (0.82 + grain * 0.2);
+			color = mix(color, slab, walk);
+			color = mix(color, asphalt, road_mask);
+		}
+		// Pavement slabs 2 m long, kerb stone, then the road.
+		color *= 1.0 - walk * (1.0 - smoothstep(0.02, 0.07, abs(fract(max(d.x, d.y) / 2.0) - 0.5))) * 0.35;
 		color = mix(color, vec3(0.42, 0.41, 0.39), curb * 0.8);
-		color = mix(color, asphalt, road);
 		float along_x = (1.0 - step(5.0, d.y)) * step(5.0, d.x);
 		float along_z = (1.0 - step(5.0, d.x)) * step(5.0, d.y);
 		float dash = along_x * (1.0 - smoothstep(0.08, 0.13, d.y)) * step(0.5, fract(p.x / 4.0));
 		dash += along_z * (1.0 - smoothstep(0.08, 0.13, d.x)) * step(0.5, fract(p.y / 4.0));
+		dash *= smoothstep(0.2, 0.5, grain + bump.z * 0.4);
 		color = mix(color, accent.rgb * 0.75, clamp(dash, 0.0, 1.0) * 0.85);
-		float stop_line = (1.0 - step(5.0, max(d.x, d.y))) * 0.0;
-		color += stop_line;
-		rough = mix(0.95, 0.55, road + walk * 0.5);
+		if (!textured) rough = mix(0.95, 0.55, road_mask + walk * 0.5);
 	} else if (style == 5) {
 		float ripple = sin(p.x * 1.6 + p.y * 0.55 + fbm(p * 0.25) * 7.0);
-		color *= 0.9 + 0.1 * ripple;
+		color *= 0.94 + 0.06 * ripple * (1.0 - crust);
 		float dune = smoothstep(0.55, 0.9, fbm(p * 0.035 + 5.0));
-		color = mix(color, base_b.rgb * 1.08, dune * 0.5);
-		float crust = smoothstep(0.7, 0.9, fbm(p * 0.09 + 13.0));
-		color = mix(color, accent.rgb, crust * 0.55);
+		color = mix(color, color * 1.08, dune * 0.5);
+		if (!textured) color = mix(color, accent.rgb, crust * 0.55);
 	}
 	if (wet > 0.0) {
-		float puddle = smoothstep(0.60, 0.66, fbm(p * 0.13 + 21.0));
+		// Rain fills the low spots of the photo first.
+		float low = textured ? (1.0 - bump.z) * 0.08 : 0.0;
+		float puddle = smoothstep(0.60, 0.66, fbm(p * 0.13 + 21.0) + low);
 		color *= mix(1.0, 0.6, wet);
 		color = mix(color, color * 0.45, puddle * wet);
 		rough = mix(rough, 0.32, wet * 0.6);
 		rough = mix(rough, 0.03, puddle * wet);
 		spec = mix(spec, 0.75, wet);
+		bump = mix(bump, vec3(0.5, 0.5, 0.0), puddle * wet);
 		float ring = fract(length(fract(p * 1.7) - 0.5) * 3.0 - TIME * 1.3 + hash(floor(p * 1.7)) * 5.0);
 		color += puddle * wet * smoothstep(0.92, 1.0, ring) * 0.05;
 	}
@@ -150,6 +237,10 @@ void fragment() {
 	ROUGHNESS = rough;
 	SPECULAR = spec;
 	EMISSION = emit;
+	if (textured) {
+		NORMAL_MAP = vec3(bump.xy, 1.0);
+		NORMAL_MAP_DEPTH = relief;
+	}
 }
 """
 
@@ -469,10 +560,23 @@ func _ground() -> void:
 	ground_material.set_shader_parameter("style", style)
 	ground_material.set_shader_parameter("detail", float(map.get("detail", 0.6)))
 	ground_material.set_shader_parameter("wet", 1.0 if map.get("weather", "") == "rain" else 0.0)
-	const EARTH_PATH := "res://game/art/dry_earth.jpg"
-	if ResourceLoader.exists(EARTH_PATH):
-		ground_material.set_shader_parameter("earth_texture", load(EARTH_PATH))
-		ground_material.set_shader_parameter("use_earth", true)
+	var surface: Array = map.get("surface", [])
+	if not surface.is_empty():
+		var spans := Vector3.ONE * 2.0
+		for slot in range(0, mini(surface.size(), 6), 2):
+			var key: String = ["a", "b", "c"][slot / 2]
+			var maps := GroundPhotos.material(str(surface[slot]))
+			if maps.is_empty():
+				continue
+			ground_material.set_shader_parameter("albedo_" + key, maps[0])
+			ground_material.set_shader_parameter("surface_" + key, maps[1])
+			ground_material.set_shader_parameter("mean_" + key, maps[2])
+			spans[slot / 2] = float(surface[slot + 1])
+			if slot == 0:
+				ground_material.set_shader_parameter("textured", true)
+		ground_material.set_shader_parameter("span", spans)
+		ground_material.set_shader_parameter("grade", float(map.get("grade", 0.5)))
+		ground_material.set_shader_parameter("relief", float(map.get("relief", 1.0)))
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(TILE, TILE)
 	# Separate tiles keep each one under the per-object light limit of the compatibility renderer.

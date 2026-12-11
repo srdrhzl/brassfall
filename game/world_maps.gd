@@ -7,6 +7,9 @@ extends RefCounted
 ## sun: [color, energy, pitch, yaw]. fog: [color, density]. adjust: [brightness, contrast, saturation].
 ## features: relative weights of landmark kinds; density: landmarks per 24 m chunk.
 ## props: chance that a chunk holds a barrel/drum/crate cluster.
+## surface: photographed ground materials (game/ground), each followed by the metres one
+##   repeat covers; style decides where the second (and third) shows. grade: 0 keeps the
+##   photos' own colour, 1 recolours them fully to the ground palette.
 
 const DEFAULT := "dust"
 
@@ -22,6 +25,7 @@ const MAPS := [
 		"desc": "Uçsuz bucaksız kurak ova. Paslı araba enkazları, ölü ağaçlar, çit kalıntıları ve rüzgârın savurduğu toz.",
 		"endless": true, "accent": Color("#e0a95c"),
 		"ground": [Color("#5a4630"), Color("#93744b"), Color("#8b7a5a")], "style": 0, "detail": 0.85,
+		"surface": ["ground088", 2.4, "ground085", 2.0], "grade": 0.55,
 		"sky": Color("#8a7258"), "ambient": [Color("#d8ccb8"), 0.62], "sun": [Color("#ffe1b3"), 1.05, -40.0, -52.0],
 		"fog": [Color("#a88a64"), 0.004], "adjust": [1.0, 1.06, 1.0], "glow": false, "weather": "dust", "night": false,
 		"step": &"earth", "density": 3.0, "props": 0.20, "pebbles": 80, "tufts": 90,
@@ -35,6 +39,7 @@ const MAPS := [
 		"desc": "Beton rıhtımlar, konteyner koridorları ve vinç ayakları. Dar geçitler, bol patlayıcı varil.",
 		"endless": true, "accent": Color("#6fb3c9"),
 		"ground": [Color("#46494a"), Color("#606360"), Color("#c9a43a")], "style": 1, "detail": 0.55,
+		"surface": ["concrete047a", 2.5, "asphalt031", 2.0], "grade": 0.5,
 		"sky": Color("#4a555a"), "ambient": [Color("#c2ccd4"), 0.6], "sun": [Color("#e8eef2"), 0.9, -52.0, -35.0],
 		"fog": [Color("#7d8a90"), 0.006], "adjust": [1.0, 1.06, 0.88], "glow": false, "weather": "", "night": false,
 		"step": &"stone", "density": 2.0, "props": 0.42, "pebbles": 25, "tufts": 12,
@@ -48,6 +53,7 @@ const MAPS := [
 		"desc": "Yangından geriye kalan kara gövdeler. Toprakta hâlâ için için yanan közler, havada savrulan kül.",
 		"endless": true, "accent": Color("#ff7a2e"),
 		"ground": [Color("#26211e"), Color("#433930"), Color("#ff6a1a")], "style": 2, "detail": 0.7,
+		"surface": ["ground048", 1.4, "ground042", 2.0], "grade": 0.6,
 		"sky": Color("#2e221c"), "ambient": [Color("#c8a48a"), 0.5], "sun": [Color("#ffae70"), 0.95, -22.0, -70.0],
 		"fog": [Color("#5a3a2a"), 0.010], "adjust": [1.0, 1.12, 0.92], "glow": true, "weather": "ash", "night": false,
 		"step": &"gravel", "density": 4.2, "props": 0.12, "pebbles": 60, "tufts": 20,
@@ -61,6 +67,7 @@ const MAPS := [
 		"desc": "Karla kaplı çam ormanı ve yolda kalmış kamyonlar. Lapa lapa kar yağıyor, ayak sesleri gıcırdıyor.",
 		"endless": true, "accent": Color("#a9d8ff"),
 		"ground": [Color("#8693a3"), Color("#b3bdca"), Color("#5f5a56")], "style": 3, "detail": 0.3,
+		"surface": ["snow006", 2.5, "snow012", 2.5], "grade": 0.45,
 		"sky": Color("#8e9aa8"), "ambient": [Color("#b4c6dc"), 0.42], "sun": [Color("#f4f8ff"), 0.62, -34.0, -40.0],
 		"fog": [Color("#aebccb"), 0.009], "adjust": [0.9, 1.08, 0.9], "glow": false, "weather": "snow", "night": false,
 		"step": &"gravel", "density": 3.0, "props": 0.15, "pebbles": 18, "tufts": 0,
@@ -74,6 +81,7 @@ const MAPS := [
 		"desc": "Elektrikleri kesik bir banliyö. Islak asfalt, titreyen sokak lambaları, şimşekler. Yolunu el fenerin aydınlatıyor.",
 		"endless": true, "accent": Color("#ffd27a"),
 		"ground": [Color("#26302a"), Color("#35402f"), Color("#ffd27a")], "style": 4, "detail": 0.45,
+		"surface": ["grass004", 1.4, "asphalt031", 2.0, "concrete047a", 2.5], "grade": 0.5,
 		"sky": Color("#0c1016"), "ambient": [Color("#5d7090"), 0.34], "sun": [Color("#8fa6d6"), 0.32, -58.0, -30.0],
 		"fog": [Color("#121822"), 0.010], "adjust": [1.0, 1.1, 0.92], "glow": true, "weather": "rain", "night": true,
 		"step": &"stone", "density": 0.0, "props": 0.18, "pebbles": 10, "tufts": 20,
@@ -87,6 +95,7 @@ const MAPS := [
 		"desc": "Kızıl kum tepeleri, rüzgârın oyduğu kaya sütunları, kaktüsler ve güneşte ağarmış kemikler.",
 		"endless": true, "accent": Color("#ff8a4c"),
 		"ground": [Color("#7e3f2a"), Color("#a9673f"), Color("#5e2e20")], "style": 5, "detail": 0.55,
+		"surface": ["ground049a", 2.0, "rock061", 2.5], "grade": 0.6,
 		"sky": Color("#9a5e40"), "ambient": [Color("#f2cdb2"), 0.58], "sun": [Color("#fff0d8"), 1.05, -48.0, -60.0],
 		"fog": [Color("#b47a54"), 0.0045], "adjust": [1.0, 1.08, 1.02], "glow": false, "weather": "dust", "night": false,
 		"step": &"earth", "density": 2.0, "props": 0.16, "pebbles": 50, "tufts": 14,

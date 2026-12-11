@@ -14,6 +14,9 @@ var walked := 0.0
 var heading := Vector3(0.09, 0, -0.035)
 
 func _ready():
+	# The game pauses itself when its window loses focus (main.gd, FOCUS_OUT). A test window
+	# opened behind another one would stop there, so the harness keeps running and resumes.
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	process_priority = 1000
 	out = OS.get_cmdline_user_args()[0]
 	DirAccess.make_dir_recursive_absolute(out)
@@ -33,6 +36,7 @@ func next_map():
 		return
 	main = Node.new()
 	main.set_script(preload("res://game/main.gd"))
+	main.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(main)
 	main.map_id = ids[index]
 	var t0 := Time.get_ticks_usec()
@@ -49,6 +53,9 @@ func next_map():
 	last = Time.get_ticks_usec()
 
 func _process(_d):
+	if main != null and main.game_paused:
+		main._resume()
+		print("FOCUS_PAUSE resumed")
 	if r == null: return
 	var now := Time.get_ticks_usec()
 	var ms := (now - last) / 1000.0

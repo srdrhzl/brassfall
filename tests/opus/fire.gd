@@ -17,12 +17,15 @@ var worst := 0.0
 var snapping := OS.get_environment("NOSNAP") != "1"
 
 func _ready():
+	# The game pauses itself when its window loses focus (main.gd, FOCUS_OUT). A test window
+	# opened behind another one would stop there, so the harness keeps running and resumes.
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	process_priority = 1000
 	out = OS.get_cmdline_user_args()[0]
 	DirAccess.make_dir_recursive_absolute(out)
 	main = Node.new()
 	main.set_script(preload("res://game/main.gd"))
+	main.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(main)
 	main.map_id = OS.get_environment("FIRE_MAP") if OS.get_environment("FIRE_MAP") != "" else "dust"
 	main._start()
@@ -51,6 +54,9 @@ func at_time(t: float, tag: String, base: float) -> bool:
 	return base >= 0.0 and clock - base >= t and not shots.has(tag)
 
 func _process(delta):
+	if main != null and main.game_paused:
+		main._resume()
+		print("FOCUS_PAUSE resumed")
 	clock += delta
 	if not is_instance_valid(r): return
 	r.wave_delay = 999.0

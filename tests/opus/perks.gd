@@ -14,6 +14,7 @@ func _ready():
 	main = Node.new()
 	main.set_script(preload("res://game/main.gd"))
 	add_child(main)
+	preload("res://tests/opus/focus_guard.gd").attach(main)
 	main.map_id = "dust"
 	main._start()
 	r = main.run

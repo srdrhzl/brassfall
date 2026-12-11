@@ -231,3 +231,35 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 - Patlama sesinin görüntüyle uyumu.
 - Gerçek oyunda varil zincirleme patlamaları (bir varil diğerini tutuşturuyor).
 - Alev hasarının dengesi.
+
+---
+
+## Tur 6: 3D çevre araştırması ve gerçek zemin dokuları
+
+**İstek:** Oyun için ücretsiz 3D çevre paketlerini araştır. Ardından "Evet, başla" (zemin dokuları). Araya Terrain3D eklentisine bakma isteği girdi.
+
+**Yapılan:**
+- **Araştırma:**
+  - Oyunun gerçekçi karakterlerine uyan kaynak Poly Haven (taranmış modeller) ve ambientCG (fotoğraf dokular). İkisi de CC0.
+  - Düşük poligonlu paketler (Kenney, Quaternius, KayKit) tarz olarak uymuyor.
+- **Zeminler:** altı sınırsız haritanın zemini artık gerçek fotoğraf dokusu. Her haritada iki, banliyöde üç malzeme var:
+  - Toz Ovası: kuru toprak ve taşlı yamalar.
+  - Liman: beton plaka ve asfaltla yamanmış plakalar.
+  - Kül Ormanı: kara toprak ve yaprak.
+  - Kar: kar ve erimiş yamalar.
+  - Banliyö: çim, asfalt ve kaldırım.
+  - Kanyon: kum ve kaya.
+- **Gerçekçilik ayrıntıları:**
+  - Dokular gerçek ölçekte.
+  - Tekrar deseni gizleniyor.
+  - Malzemeler yüksekliğe göre birbirine geçiyor.
+  - Yağmur suyu çukurlarda birikiyor.
+  - Boya çizgileri aşınmış.
+- **Terrain3D:** MIT lisanslı, güçlü bir arazi eklentisi. Ama oyun düz zemine kurulu ve tek exe olarak paketleniyor; şu an önermiyorum (gerekçesi `OPUS.md`'de).
+- **Düzeltme:** 5. turda "oyun ara sıra donuyor, V-Sync'i kapat" demiştim; yanlıştı. Oyun, penceresi odak kaybedince kendini duraklatıyor. Arkada açılan test pencereleri bu yüzden duruyordu. Oyunda sorun yok. Testler artık bu duraklamaya takılmıyor.
+
+**Testler:** v17 65/65, yaralar 19/19, perkler, yangın (gündüz ve gece), 7 harita turu. Kare süresi önceki derlemeyle aynı.
+
+**Exe:** `Brassfall_opus_ground.exe` (İndirilenler).
+
+**Sıradaki adım, önerilen planın 2. maddesi:** Poly Haven modelleri. Varil, lastik, sandık gibi hafifler doğrudan; kaya, bariyer ve kuru ağaç sadeleştirilerek.

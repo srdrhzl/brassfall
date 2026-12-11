@@ -189,6 +189,7 @@ func run():
 	var main = Node.new()
 	main.set_script(preload("res://game/main.gd"))
 	add_child(main)
+	preload("res://tests/opus/focus_guard.gd").attach(main)
 	main._start()
 	var r = main.run
 	r.set_physics_process(false)
