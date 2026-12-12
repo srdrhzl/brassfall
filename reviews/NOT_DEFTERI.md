@@ -345,3 +345,17 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 **Testler:** hepsi geçti; dört haritada ekran görüntüsüyle kontrol edildi.
 
 **Exe:** `Brassfall_opus_hud.exe` (İndirilenler).
+
+---
+
+## Tur 10: Kasmanın sebebi (sadece teşhis)
+
+**İstek:** "oyun şu anda kasıyor, önce kasmaları tespit edelim ve sebebini öğrenelim" (liman, dalga 17).
+
+**Bulunan sebepler** (ayrıntı ve sayılar `OPUS.md`, tur 10):
+1. **Fizik kısır döngüsü:** bir kare geç kalınca sonraki kare iki, sonra sekiz fizik adımı birden işliyor. 72 zombide oyun 10–20 FPS'e düşüyor.
+2. **Pompalıyla belden ikiye ayırma:** tek ayırma 16–26 ms; normal ölüm 2 ms. En pahalı kısım yırtık kesik yüzeyinin her seferinde baştan kurulması.
+3. **Zombi animasyonu:** zombi başına 0,08 ms, 72 zombide fizik adımının büyük kısmı.
+4. **Fizik motoru ve çizim:** daha küçük ama toplama ekleniyor.
+
+**Kodda değişiklik yok.** Ölçüm aracı eklendi: `tests/opus/stutter_probe.gd`.
