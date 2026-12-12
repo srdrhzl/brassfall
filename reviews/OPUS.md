@@ -1041,3 +1041,74 @@ Dört köşedeki koyu paneller (≈290 × 70 px, sağ üstteki daha geniş) ekra
 ## Exe
 
 `Brassfall_opus_hud.exe` (İndirilenler), `--quit-after 900` ile açılıp kapatıldı; betik hatası yok.
+
+---
+
+# Tur 10: Geç dalgada kasma, teşhis
+
+**İstek:** "oyun şu anda kasıyor mesela... önce kasmaları tespit edelim ve sebebi öğrenelim". Ekran görüntüsü: liman, dalga 17/30, kalan 109, ≈70 zombi ekranda.
+
+Bu turda sadece ölçüm yapıldı; oyun kodu değişmedi.
+
+## Ölçüm aracı: `tests/opus/stutter_probe.gd` (yeni)
+
+- Senaryo: liman, dalga 17, gerçek doğma takvimi, 1920×1080 pencere. Oyuncu ölümsüz ve en yakın zombiye pompalıyla sürekli ateş ediyor.
+- Koşunun `_physics_process`'i testte aynı sırayla yeniden çalıştırılıyor; her adımın etrafında zamanlayıcı var.
+- En önde ve en sonda çalışan iki düğüm, karenin yapısını ölçüyor:
+  - fizik adımı başına tüm betiklerin süresi;
+  - adımdan sonraki boşluk (Jolt adımı ve senkron);
+  - işlem döngüsü;
+  - render CPU ve GPU süreleri.
+- Sonunda mikro ölçümler: kalabalığın tamamı için poz, yol, ayrışma ve çarpışma maliyeti; sahnedeki gövde, ışık ve iskelet sayımı; tek tek öldürmelerin maliyeti.
+- Çevre değişkenleri: `STUTTER_MAP`, `STUTTER_WAVE`, `STUTTER_SECONDS`.
+- Not: `Performance.TIME_PROCESS` ve `TIME_PHYSICS_PROCESS` son bir saniyenin en büyük değerini veriyor, kare başı değeri değil. Bu yüzden karar için kendi zamanlayıcılarım kullanıldı.
+
+## Bulgular (RTX 3070 Laptop, uyumluluk renderer'ı, fizik 60 Hz)
+
+**1. Fizik adımı kendini besleyen bir döngüye giriyor.**
+- Oyun fiziği saniyede 60 sabit adımla işliyor (`max_physics_steps_per_frame` = 8).
+- Bir kare 16,7 ms'yi aşınca bir sonraki kare 2 fizik adımı işliyor ve daha da uzuyor. Sonunda her karede 8 adım işleniyor.
+- Ölçüm (3 çalıştırmanın tipik değerleri):
+
+| Zaman | Zombi | FPS | Kare p50 / p95 | 2+ fizik adımlı kare |
+|---|---|---|---|---|
+| 2–15 s | 16–18 | 54–83 | 11–16 / 22–36 ms | 41–158 |
+| 15–30 s | 47–50 | 28–55 | 16–27 / 32–93 ms | 108–235 |
+| 30–45 s | 72 (canlı sınırı) | **10–20** | 35–96 / 131–166 ms | kareler 8 adım |
+
+- 72 zombide bir fizik adımı ≈ 8,1 ms betik + ≈ 2,0 ms Jolt = **≈ 10 ms**. Üstüne kare başına ≈ 6–8 ms render CPU geliyor. Toplam 16,7 ms bütçesinin sınırında; her ani sıçrama döngüyü başlatıyor.
+
+**2. En büyük sıçrama: pompalıyla belden ikiye ayırma** (`game/waist_split.gd`).
+- Tek bir ayırma **16–26 ms**. Normal ölüm (`DeathVisual`) 1,4–2,7 ms.
+- Ayırmanın parçaları:
+  - Yırtık kesik yüzeyleri, `_torn_surface`: yarım başına **5–8 ms**, iki yarım için 10–16 ms. Kesik çizgisinin her parçası için 18 köşe GDScript döngüsünde, `sin` ve `normalize` ile kuruluyor.
+  - Kesik çizgisi, `_cut_points`: 2–3 ms. Kesilen her üçgen için iki köşe GDScript'te deriliyor.
+  - 20 kapsül gövde ve 19 eklem: sadece ≈ 1,9 ms. Ayrı ölçümde 0,7 ms.
+- Bir pompalı atışı aynı adımda birden fazla zombi ayırabiliyor. En kötü fizik adımı 41–56 ms; içinde mermi adımı (`projectiles`) 26–32 ms.
+
+**3. Zombi animasyonu (poz) adım başına sürekli yük.**
+- `_move_enemies` ortalaması 2,6–4,9 ms/adım. Büyük kısmı `MocapZombie.locomote`: zombi başına **≈ 0,08 ms**; 72 zombinin tamamı pozlanırsa 5,4–6,3 ms.
+- Kalabalık seviyelendirmesi bir kısmını atlatıyor ama 60 Hz'de bu tek başına bütçenin üçte biri.
+- Yol, ayrışma ve çarpışma ucuz (toplam ≈ 0,6–1 ms).
+
+**4. Jolt adımı ≈ 1,2–2,1 ms/adım.**
+- Sahnede 104 RigidBody3D vardı, 38'i uyanık: kovanlar, ayrılmış yarımlar, prop'lar.
+- Kalabalık büyüdükçe artıyor; tek başına sorun değil, sıçramalarda toplama ekleniyor.
+
+**5. Render.**
+- 72 zombide 860–1120 çizim çağrısı. Render CPU 6–8 ms, GPU 4–13 ms (1080p).
+- 110 Skeleton3D ve 554 MeshInstance3D var. Geçen turun taranmış modelleri MultiMesh ile çiziliyor, payları küçük.
+
+**Diğer küçük kalemler:** `projectile_fx.advance` 0,5–1,4 ms/adım, oyuncu adımı 0,3–1,3 ms/adım.
+
+## Önerilen düzeltme sırası (henüz yapılmadı)
+
+1. **Fizik döngüsünü kır:**
+   - `max_physics_steps_per_frame` düşürülmeli (ör. 2–3): yetişemeyen kare oyunu biraz yavaşlatır ama donmaz.
+   - Ayrıca ağır kare işlerinin fizik adımı dışına taşınması.
+2. **Bel ayırmayı ucuzlat:**
+   - Yırtık yüzey her zombi tipi ve poz anahtarı için bir kez kurulup önbelleğe alınabilir; yarımlar zaten paylaşılan mesh kullanıyor.
+   - Ya da yüzey vertex shader'da kurulabilir.
+   - Kesik çizgisi C++ tarafına (ArrayMesh/SurfaceTool toplu işlemleri) taşınabilir.
+3. **Poz maliyeti:** uzaktaki ve ekran dışındaki zombilerde poz sıklığı azaltılmalı, ya da GPU animasyonuna geçilmeli (eski listenin 8. maddesi).
+4. **Kovanlar:** uyanık rigid body sayısına üst sınır.
