@@ -2068,9 +2068,14 @@ func _move_enemies(delta: float) -> void:
 			enemy.pose_elapsed += delta
 			var in_view := view * (enemy.global_position + Vector3.UP)
 			var visible_pose := absf(in_view.x) <= half_width + 2.0 and absf(in_view.y) <= half_height + 2.0
-			# Large crowds pose visible infected beyond 9 m on alternate ticks.
+			# Large crowds pose visible infected beyond 6 m on alternate ticks and beyond 14 m on
+			# every third; near ones below are posed on every rendered frame. Posing is the
+			# largest per-tick cost of a late wave (about 0.08 ms per infected).
 			var crowded := enemies.size() >= 40
-			var full_rate := not crowded or distance < 4.0 or (visible_pose and (distance < 9.0 or (frame + enemy.pose_phase) % 2 == 0))
+			var pose_stride := 1
+			if crowded and distance >= 4.0:
+				pose_stride = 18 if not visible_pose else (3 if distance >= 14.0 else (2 if distance >= 6.0 else 1))
+			var full_rate := pose_stride == 1 or (pose_stride < 18 and (frame + enemy.pose_phase) % pose_stride == 0)
 			# Near, visible infected are posed on every rendered frame for smooth limbs above 60 fps.
 			var per_frame := visible_pose and distance < (6.0 if crowded else 10.0) and is_physics_processing()
 			if per_frame or full_rate or (frame + enemy.pose_phase) % 18 == 0 or enemy.pose_elapsed >= 0.30:

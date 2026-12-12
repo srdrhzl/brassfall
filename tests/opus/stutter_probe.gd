@@ -74,12 +74,23 @@ func go() -> void:
 	r.wave = wave
 	r._prepare_wave()
 	r.wave_delay = 0.0
+	if OS.get_environment("STUTTER_WEAPON") != "":
+		r._set_weapon(int(OS.get_environment("STUTTER_WEAPON")))
 	for step in STEPS:
 		tick_sums[step] = 0.0
 	print("STUTTER map %s wave %d quota %d physics_hz %d max_steps %d vsync %d window %s" % [main.map_id, r.wave, r.wave_quota, Engine.physics_ticks_per_second, Engine.max_physics_steps_per_frame, DisplayServer.window_get_vsync_mode(), str(get_window().size)])
 	started = Time.get_ticks_usec()
 	last = started
 	last_physics = Engine.get_physics_frames()
+
+
+var count_ticks := 0
+var count_posed := 0
+var count_rigs := 0
+var count_casings := 0
+var count_casings_max := 0
+var count_bodies := 0
+var count_body_samples := 0
 
 
 func tick_ended() -> void:
@@ -129,6 +140,26 @@ func _physics_process(delta: float) -> void:
 	t = _lap(steps, "wave", t)
 	r._move_enemies(delta)
 	t = _lap(steps, "move_enemies", t)
+	if (Time.get_ticks_usec() - started) / 1000000.0 > 15.0:
+		var posed := 0
+		var rigs := 0
+		for enemy in r.enemies:
+			if enemy.zombie_rig != null:
+				rigs += 1
+				if enemy.pose_elapsed == 0.0:
+					posed += 1
+		count_ticks += 1
+		count_posed += posed
+		count_rigs += rigs
+		count_casings += r.casings.active.size()
+		count_casings_max = maxi(count_casings_max, r.casings.active.size())
+		if count_ticks % 30 == 0:
+			var moving := 0
+			for node in r.find_children("*", "RigidBody3D", true, false):
+				if not node.sleeping and not node.freeze:
+					moving += 1
+			count_bodies += moving
+			count_body_samples += 1
 	r._process_burning(delta)
 	t = _lap(steps, "burning", t)
 	r.creatures.advance(delta, r.player.global_position)
@@ -294,6 +325,7 @@ func finish() -> void:
 	spikes.sort_custom(func(a, b): return a.ms > b.ms)
 	for f in spikes.slice(0, 15):
 		print("SPIKE t=%.2f ms=%.1f ticks=%d run=%.1f (worst %s %.1f) all physics scripts=%.1f after-tick gaps (Jolt)=%.1f process=%.1f bake=%.1f render cpu=%.1f gpu=%.1f enemies=%d corpses=%d pending=%d" % [f.t, f.ms, f.ticks, f.script, f.worst_step, f.worst_step_ms, f.pscript, f.gap, f.nproc, f.bake, f.rcpu, f.gpu, f.enemies, f.corpses, f.pending])
+	print("COUNTS after 15 s, per tick: posed infected %.1f of %.1f | simulated casings %.1f (max %d) | moving rigid bodies %.1f" % [count_posed / maxf(1, count_ticks), count_rigs / maxf(1, count_ticks), count_casings / maxf(1, count_ticks), count_casings_max, count_bodies / maxf(1, count_body_samples)])
 	microbench()
 	print("STUTTER_DONE kills %d" % r.kill_count)
 	get_tree().quit()
@@ -314,6 +346,47 @@ func microbench() -> void:
 		for enemy in rigs:
 			enemy.zombie_rig.locomote(&"chase", 1.0, 1.0 / 60.0, false)
 	var pose := (Time.get_ticks_usec() - t) / 1000.0 / rounds
+	var parts := []
+	for stage in 3:
+		t = Time.get_ticks_usec()
+		for k in rounds:
+			for enemy in rigs:
+				var rig = enemy.zombie_rig
+				if stage == 0:
+					rig.animation.advance(1.0 / 60.0)
+				else:
+					rig._advance_pose(1.0 / 60.0)
+					rig._shape_gait(&"chase", 1.0, 1.0 / 60.0)
+					if stage == 2:
+						rig._step_contacts(true)
+		parts.append((Time.get_ticks_usec() - t) / 1000.0 / rounds)
+	var mixer: AnimationPlayer = rigs[0].zombie_rig.animation
+	var sk0: Skeleton3D = rigs[0].zombie_rig.skeleton
+	print("TRACKS deterministic %s bones %d blend_shapes? playback_default_blend %.2f" % [mixer.deterministic, sk0.get_bone_count(), mixer.playback_default_blend_time])
+	for clip_name in mixer.get_animation_list():
+		var anim := mixer.get_animation(clip_name)
+		var kinds := {}
+		var constant := 0
+		var keys := 0
+		for ti in anim.get_track_count():
+			var kind := anim.track_get_type(ti)
+			kinds[kind] = kinds.get(kind, 0) + 1
+			var count := anim.track_get_key_count(ti)
+			keys += count
+			if count > 0:
+				var first = anim.track_get_key_value(ti, 0)
+				var same := true
+				for ki in range(1, count):
+					var value = anim.track_get_key_value(ti, ki)
+					if kind == Animation.TYPE_ROTATION_3D:
+						if not (value as Quaternion).is_equal_approx(first): same = false; break
+					elif kind == Animation.TYPE_POSITION_3D or kind == Animation.TYPE_SCALE_3D:
+						if not (value as Vector3).is_equal_approx(first): same = false; break
+					else:
+						same = false; break
+				if same: constant += 1
+		print("TRACKS %s len %.2f tracks %d kinds %s constant %d keys %d" % [clip_name, anim.length, anim.get_track_count(), str(kinds), constant, keys])
+	print("POSEPARTS ms per crowd: advance %.2f | +gait %.2f | +contacts %.2f" % parts)
 	t = Time.get_ticks_usec()
 	for k in rounds:
 		for enemy in rigs:
@@ -342,7 +415,7 @@ func microbench() -> void:
 	var awake := 0
 	for node in get_tree().root.find_children("*", "", true, false):
 		var kind := node.get_class()
-		if node is RigidBody3D and not (node as RigidBody3D).sleeping:
+		if node is RigidBody3D and not (node as RigidBody3D).sleeping and not (node as RigidBody3D).freeze:
 			awake += 1
 		if kind in ["RigidBody3D", "StaticBody3D", "CollisionShape3D", "Skeleton3D", "MeshInstance3D", "MultiMeshInstance3D", "OmniLight3D", "SpotLight3D", "GPUParticles3D", "CPUParticles3D", "AnimationPlayer", "BoneAttachment3D", "Area3D", "Decal"]:
 			census[kind] = census.get(kind, 0) + 1

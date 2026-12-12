@@ -9,6 +9,10 @@ const SHOTGUN_LIMIT := 24
 const TILE_SIZE := 2.0
 var archive := preload("res://game/static_remains.gd").new()
 const MAX_AWAKE_TIME := 3.4
+# Above this many simulated casings, the oldest ones already on the floor roll out quickly
+# and freeze, so sustained fire keeps the physics step bounded.
+const AWAKE_LIMIT := 20
+const HURRIED_AWAKE_TIME := 1.1
 const SIDES := 12
 
 class Casing:
@@ -17,6 +21,8 @@ class Casing:
 	var age := 0.0
 	var contact_age := -1.0
 	var downward_speed := 0.0
+	var hurried := false
+	var rifle := true
 
 var settled := {}
 var active: Array[Casing] = []
@@ -73,6 +79,8 @@ func eject(port: Transform3D, rifle: bool, carrier_velocity: Vector3) -> void:
 	slot.age = 0.0
 	slot.contact_age = -1.0
 	slot.downward_speed = 0.0
+	_restore_motion(slot)
+	body.continuous_cd = true
 	_update_shadow(slot)
 	slot.shadow.show()
 
@@ -93,6 +101,7 @@ func _acquire(rifle: bool) -> Casing:
 		if not active.has(recycled): active.append(recycled)
 		return recycled
 	var slot := Casing.new()
+	slot.rifle = rifle
 	var body := RigidBody3D.new()
 	body.name = "Brass Casing" if rifle else "Shotgun Hull"
 	body.collision_layer = 0
@@ -127,13 +136,24 @@ func _acquire(rifle: bool) -> Casing:
 
 
 func _physics_process(delta: float) -> void:
+	var excess := active.size() - AWAKE_LIMIT
+	for slot in active:
+		if excess <= 0:
+			break
+		if slot.hurried or slot.contact_age < 0.0 or slot.age < 0.6:
+			continue
+		slot.hurried = true
+		slot.body.linear_damp = 3.5
+		slot.body.angular_damp = 5.0
+		excess -= 1
 	for i in range(active.size()-1, -1, -1):
 		var slot := active[i]
 		slot.age += delta
 		_update_shadow(slot)
 		var body := slot.body
 		slot.downward_speed = maxf(slot.downward_speed, -body.linear_velocity.y)
-		if body.sleeping or (slot.age >= MAX_AWAKE_TIME and body.get_contact_count() > 0 and body.linear_velocity.length_squared() < 0.12):
+		var awake_time := HURRIED_AWAKE_TIME if slot.hurried else MAX_AWAKE_TIME
+		if body.sleeping or (slot.age >= awake_time and body.get_contact_count() > 0 and body.linear_velocity.length_squared() < 0.12):
 			body.freeze = true
 			active.remove_at(i)
 			var cell := Vector2i(floori(body.global_position.x), floori(body.global_position.z))
@@ -160,6 +180,7 @@ func step_on(at: Vector3, heading: Vector3) -> void:
 				pile.remove_at(i)
 				slot.age = 0.0
 				slot.contact_age = -1.0
+				_restore_motion(slot)
 				slot.body.freeze = false
 				slot.body.sleeping = false
 				slot.body.linear_velocity = heading * 0.65 + offset * 3.0 + Vector3.UP * 0.52
@@ -168,9 +189,18 @@ func step_on(at: Vector3, heading: Vector3) -> void:
 			if pile.is_empty():
 				settled.erase(key)
 
+func _restore_motion(slot: Casing) -> void:
+	slot.hurried = false
+	slot.body.linear_damp = 0.2
+	slot.body.angular_damp = 1.3 if slot.rifle else 1.8
+
+
 func _on_floor_contact(_floor: Node, slot: Casing, rifle: bool) -> void:
 	if slot.body.freeze:
 		return
+	# Swept collision only matters for the fast fall from the port; a casing rolling on the
+	# floor plane cannot pass through it.
+	slot.body.continuous_cd = false
 	var downward_speed := slot.downward_speed
 	slot.downward_speed = 0.0
 	if slot.contact_age >= 0.0 and (slot.age - slot.contact_age < 0.12 or downward_speed < 1.25):

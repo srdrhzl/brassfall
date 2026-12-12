@@ -11,5 +11,9 @@ window/stretch/mode="canvas_items"
 renderer/rendering_method="gl_compatibility"
 environment/defaults/default_clear_color=Color(0.15,0.17,0.14,1)
 [physics]
+
+# Catch-up is bounded: a frame that falls behind runs at most three 60 Hz steps, so one heavy
+# moment slows the game briefly instead of feeding ever longer frames (the late-wave spiral).
+common/max_physics_steps_per_frame=3
 3d/physics_engine="Jolt Physics"
 common/physics_interpolation=true

@@ -359,3 +359,22 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 4. **Fizik motoru ve çizim:** daha küçük ama toplama ekleniyor.
 
 **Kodda değişiklik yok.** Ölçüm aracı eklendi: `tests/opus/stutter_probe.gd`.
+
+---
+
+## Tur 11: Kasma düzeltmeleri
+
+**İstek:** "Evet" (tur 10'daki dört düzeltme).
+
+**Yapılanlar:**
+1. **Fizik adımı:** bir karede en fazla 3 fizik adımı. Oyun 10 FPS'e çakılmak yerine bir an yavaşlıyor.
+2. **Belden ayırma:** kesik yüzeyi her zombi tipi için bir kez kuruluyor ve ekran kartında şekilleniyor. Ayırma başına 11–16 ms'den 2,6–4,4 ms'ye indi.
+3. **Animasyon:** kalabalıkta 6 m'den uzak görünen zombiler 30 Hz, 14 m ötesi 20 Hz pozlanıyor. Yakındakiler değişmedi.
+4. **Kovanlar:** aynı anda en fazla ≈20 kovan simüle ediliyor, yere düşenler daha çabuk duruyor.
+
+**Sonuç:** liman, dalga 17, ≈70 zombi; eski ve yeni sürüm dönüşümlü koşuldu.
+- FPS 8–11'den 18–28'e çıktı.
+- En kötü kare 170–190 ms'den 60–116 ms'ye indi.
+- Hâlâ 60 FPS değil. Kalan yük animasyon ve çizimde; sıradaki öneriler `OPUS.md` tur 11 sonunda.
+
+**Testler:** v17 65/65, wounds 19/19, default_map, perks, fire, split, firsts temiz. Ayrıntılar `OPUS.md`'de.

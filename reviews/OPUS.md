@@ -1112,3 +1112,106 @@ Bu turda sadece ölçüm yapıldı; oyun kodu değişmedi.
    - Kesik çizgisi C++ tarafına (ArrayMesh/SurfaceTool toplu işlemleri) taşınabilir.
 3. **Poz maliyeti:** uzaktaki ve ekran dışındaki zombilerde poz sıklığı azaltılmalı, ya da GPU animasyonuna geçilmeli (eski listenin 8. maddesi).
 4. **Kovanlar:** uyanık rigid body sayısına üst sınır.
+
+---
+
+# Tur 11: Kasma düzeltmeleri
+
+**İstek:** Tur 10'daki dört düzeltme önerisine "Evet".
+
+## Değişiklikler
+
+**1. Fizik adımı sınırı** (`project.godot`)
+- `physics/common/max_physics_steps_per_frame=3`. Varsayılan 8'di.
+- Geç kalan bir kare artık en fazla 3 fizik adımı işliyor. Ağır bir an oyunu kısa süre yavaşlatıyor ama 8 adımlık karelerle kendini besleyen döngü oluşmuyor.
+- Fizik enterpolasyonu açık, yani görüntü yine akıcı.
+- Not: test ve oyun exe'leri eski bir derlemenin `project.binary` dosyasından paketleniyor. Bu yüzden `build_pack.py` çağrısına `steps=3` eklendi; editör dışa aktarması ayarı doğrudan `project.godot`'tan alır.
+
+**2. Bel ayırma** (`game/waist_split.gd`, yeni `game/split_cap.gdshader`)
+- Yırtık kesik yüzeyi artık her ayırmada GDScript'te köşe köşe kurulmuyor.
+  - Her kıyafet için bir kez, `prepare()` içinde bir şablon mesh kuruluyor: kesilen her üçgen için üç halka.
+  - Şablonun her köşesi hangi kesik noktasını izlediğini, iç halka seviyesini ve halka numarasını taşıyor.
+  - Yeni `split_cap.gdshader` pozlanmış kesik noktalarını küçük bir RGBF dokudan okuyor; içe kıvrılma, renk ve normal hesabı eskisinin aynısı.
+  - Ayırma başına yapılan iş: kesik noktalarını bir dokuya yazmak ve iki ShaderMaterial.
+- Kesik noktaları (`_cut_points`):
+  - Komşu iki yırtık üçgen aynı kenarı kesiyor. Kenarlar ve uç köşeleri `prepare()` içinde tekilleştirildi.
+  - Bir köşe artık üçgen başına dört kez değil, ayırma başına bir kez deriliyor.
+- `_inset` ve eski `_cap_material` kaldırıldı. `first_use_hitches.gd` yeni API'ye uyarlandı.
+
+**3. Poz sıklığı** (`game/run.gd`, `_move_enemies`)
+- Kalabalıkta (≥40 zombi) ekranda görünen zombilerin poz sıklığı:
+
+| Mesafe | Önce | Şimdi |
+|---|---|---|
+| 4–6 m | her karede | her karede (değişmedi) |
+| 6–9 m | her adımda | iki adımda bir (30 Hz) |
+| 14 m ötesi | iki adımda bir | üç adımda bir (20 Hz) |
+
+- Ekran dışındakiler eskisi gibi 18 adımda bir pozlanıyor. Animasyon zamanı `pose_elapsed` ile biriktiği için hız değişmiyor, sadece güncelleme sıklığı düşüyor.
+
+**4. Kovanlar** (`game/casings.gd`)
+- Simüle edilen kovan sayısı 20'yi aşarsa, en eski yere düşmüş kovanlar (yaşı ≥0,6 s) yüksek sönümle çabuk durup 1,1 s'de donuyor. Normal süre 3,4 s.
+- İlk yere temastan sonra o kovanın sürekli çarpışma algılaması (CCD) kapanıyor. Hızlı düşüş CCD ile kalıyor; zemin düzleminde yuvarlanan kovan düzlemden geçemez.
+- Kovan yeniden atıldığında ya da tekmelendiğinde sönüm ve CCD varsayılana dönüyor.
+
+## Ölçüm (`tests/opus/stutter_probe.gd`)
+
+**Ortam:** RTX 3070 Laptop, 1920×1080, liman, dalga 17.
+- Makinede aynı anda başka işler de çalıştığı için tek koşunun FPS'i çok oynak. Bu yüzden eski sürüm (692d375) ve yeni sürüm sırayla, dönüşümlü koşuldu.
+- Probe'a eklenenler:
+  - 15. saniyeden sonra tick başına pozlanan zombi sayısı, simüle edilen kovan sayısı ve hareketli rigid body sayısı (`COUNTS`);
+  - silah seçimi (`STUTTER_WEAPON`);
+  - poz alt maliyetleri (`POSEPARTS`), klip iz sayıları (`TRACKS`).
+
+**Pompalı, 30–40 s (≈70 zombi), dönüşümlü dört koşu:**
+
+| Ölçüm | Eski | Yeni |
+|---|---|---|
+| FPS | 11 / 8 | 28 / 18 |
+| Kare p50 | 81 / 117 ms | 34 / 56 ms |
+| En kötü kare | 168 / 194 ms | 60 / 116 ms |
+| Bel ayırma | 10,5–15,9 ms | 2,6–4,4 ms |
+| Tick başına pozlanan zombi | 29,2 / 28,2 | 23,9 / 20,5 (≈ −%20) |
+
+- `first_use_hitches`:
+  - Kesik noktaları 1,6 → 0,4 ms; yüzey 4,4 → 0,3 ms.
+  - İlk ayırmanın gölgelendirici ilk kullanım takılması (≈90–120 ms) iki sürümde de aynı; değişmedi.
+
+**Tüfek, 15–30 s (≈35–48 zombi), dönüşümlü dört koşu:**
+- Simüle edilen kovan 29,7–30,2 → 19,6–19,8.
+- FPS iki sürümde aynı aralıkta (22 / 22 ve 22 / 16).
+- Jolt adımı belirgin düşmedi (2,24'e karşı 2,25 ms/adım): kovanlar sanıldığı kadar pahalı değilmiş. Uyanık gövdelerin çoğu bel ayırma yarımları (ayırma başına 20 kapsül).
+
+## Regresyon (yeni test exe'si, `steps=3`)
+
+| Test | Sonuç |
+|---|---|
+| v17 | 65/65 PASS |
+| wounds | 19/19 PASS (bel ayırma, iki yarım, arşivlenen kesik yüzeyleri dahil) |
+| default_map | fails=0 |
+| opus_perks | fails=0 |
+| fire | fails=0 |
+| opus_split | RETAINED (n=30, kalan ceset 0) |
+| firsts | temiz çıkış (deneme betiğindeki sahipsiz düğüm düzeltildi) |
+| opus_props | 3 koşudan 1'inde patlama; eski sürümde de 0 ve 2,5 s takılma, önceki turlardaki ortam sorunu |
+| opus_beasts | BEASTS_DONE; en kötü kare eski ve yeni sürümde aynı aralıkta (0,9–1,0 s, ilk yükleme) |
+
+**Görsel kontrol:** `split_demo` (sabit tohum) eski ve yeni sürümle çalıştırıldı.
+- 1,4 s ve 3,5 s karelerinde iki yarımın son pozu birebir aynı. Kesik yüzeyleri (koyu kırmızı halkalı disk) iki yarımda da görünüyor.
+- Erken karelerdeki fark, demo'nun kare yakalama zamanlamasından: eski sürüm bir karede 8 adıma kadar işliyor.
+
+## Exe
+
+- `Brassfall_opus_kasma.exe` (oyun, `jolt interp steps=3`).
+- `--quit-after 900` duman testi temiz, hata yok.
+- Oyunu açıp elle oynanış kontrolü yapılmadı; kontroller yukarıdaki otomatik senaryolarla yapıldı.
+
+## Kalan iş (ölçüme göre sıradaki en büyük kalemler)
+
+- 70 zombide tick başına hâlâ ≈5–7 ms betik:
+  - poz ≈0,07–0,1 ms/zombi; bunun yarısı `AnimationPlayer.advance` (58 iz);
+  - oyuncu adımı ve `projectile_fx`.
+- Render CPU 7–10 ms, GPU 6–9 ms (≈1000 çizim çağrısı, 1080p).
+- Gerçek akıcılık için sıradaki adım:
+  - GPU animasyonu ya da poz paylaşımı (aynı klip ve faza giren zombiler tek iskelet pozu);
+  - render tarafında zombi gölgelerinin uzakta kapatılması.

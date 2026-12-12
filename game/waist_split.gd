@@ -64,11 +64,39 @@ static func prepare(mesh: ArrayMesh) -> Dictionary:
 		if lerps.size()!=2: continue
 		crossings.append_array(ends)
 		factors.append_array(lerps)
+	# Neighbouring torn triangles cross the same edge: pose each crossed edge and each of its
+	# vertices once per split, not once per triangle.
+	var edge_of := {}
+	var slot_of := {}
+	var cut_vertices := PackedInt32Array()
+	var edge_ends := PackedInt32Array()
+	var edge_factors := PackedFloat32Array()
+	var segments := PackedInt32Array()
+	for k in factors.size():
+		var a := crossings[2*k]
+		var b := crossings[2*k+1]
+		var f := factors[k]
+		if a > b:
+			var swap := a
+			a = b
+			b = swap
+			f = 1.0-f
+		var key := a*rest.size()+b
+		if not edge_of.has(key):
+			edge_of[key] = edge_factors.size()
+			for v in [a,b]:
+				if not slot_of.has(v):
+					slot_of[v] = cut_vertices.size()
+					cut_vertices.append(v)
+			edge_ends.append_array([slot_of[a],slot_of[b]])
+			edge_factors.append(f)
+		segments.append(edge_of[key])
 	# Both halves share one skinned mesh in bind space; each split only supplies new binds.
 	arrays[Mesh.ARRAY_TEX_UV2] = coords
 	var live := ArrayMesh.new()
 	live.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],mesh.get_meta("lods",{}))
-	var data := {"rest": rest, "bones": bones, "weights": weights, "crossings": crossings, "factors": factors, "live": live, "arrays": source_arrays}
+	var data := {"rest": rest, "bones": bones, "weights": weights, "crossings": crossings, "factors": factors, "live": live, "arrays": source_arrays,
+		"cut_vertices": cut_vertices, "edge_ends": edge_ends, "edge_factors": edge_factors, "cap": _cap_template(segments)}
 	_prepared[mesh] = data
 	return data
 
@@ -101,7 +129,7 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 		skin_matrices.append(sk.get_bone_global_pose(outfit.skin.get_bind_bone(i))*outfit.skin.get_bind_pose(i))
 	# The current pose and the waist offset live in the binds of the shared rest mesh.
 	var data := prepare(outfit.mesh)
-	var cut := _cut_points(skin_matrices,center,data)
+	var cut := _cap_points(_cut_points(skin_matrices,center,data))
 	var impact_center := sk.to_global(center)
 	var flank := Vector3.UP.cross(body.axis).normalized()
 	var side := -1.0 if randf()<0.5 else 1.0
@@ -179,9 +207,7 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 		piece.skin = live_skin
 		piece.skeleton = piece.get_path_to(skeleton)
 		piece.custom_aabb = AABB(Vector3(-3,-3,-3),Vector3.ONE*6)
-		var cap := MeshInstance3D.new()
-		cap.mesh=_torn_surface(cut,upper)
-		pivot.add_child(cap)
+		pivot.add_child(_torn_surface(data,cut,upper))
 		parent.get("projectile_fx").start_bleeding(pivot,upper)
 	body._update_skins()
 	body.get_tree().create_timer(4.5).timeout.connect(body.retire)
@@ -193,64 +219,74 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 static func _edge(p: Vector3) -> float:
 	return p.y-WAIST-(0.13*p.x+0.031*sin(15.0*p.z+9.0*p.x)+0.013*sin(24.0*p.x-13.0*p.z))
 
-static func _inset(p: Vector3, level: float, sign_y: float) -> Vector3:
-	var fold := sin(p.x*54.0+p.z*33.0)*0.023
-	return Vector3(p.x*(1.0-level),p.y+(0.048+fold)*sign_y*level,p.z*(1.0-level))
-
-# Cut-line segments in pivot space, two points per torn triangle, shared by both halves.
+# Cut points in pivot space, one per crossed edge, shared by both halves.
 static func _cut_points(skin_matrices: Array[Transform3D], center: Vector3, data: Dictionary) -> PackedVector3Array:
-	var crossings: PackedInt32Array = data.crossings
-	var factors: PackedFloat32Array = data.factors
+	var cut_vertices: PackedInt32Array = data.cut_vertices
+	var ends: PackedInt32Array = data.edge_ends
+	var factors: PackedFloat32Array = data.edge_factors
+	var posed := PackedVector3Array()
+	posed.resize(cut_vertices.size())
+	for k in cut_vertices.size():
+		posed[k] = _posed(cut_vertices[k],data,skin_matrices)
 	var points := PackedVector3Array()
 	points.resize(factors.size())
-	for k in factors.size():
-		points[k] = _posed(crossings[2*k],data,skin_matrices).lerp(_posed(crossings[2*k+1],data,skin_matrices),factors[k])-center
+	for e in factors.size():
+		points[e] = posed[ends[2*e]].lerp(posed[ends[2*e+1]],factors[e])-center
 	return points
 
-static var _cap_material: StandardMaterial3D
+const CAP_ROW := 256
+static var _cap_shader: Shader = preload("res://game/split_cap.gdshader")
 
-static func _torn_surface(points: PackedVector3Array, upper: bool) -> ArrayMesh:
-	if _cap_material == null:
-		_cap_material = StandardMaterial3D.new()
-		_cap_material.cull_mode=BaseMaterial3D.CULL_DISABLED
-		_cap_material.vertex_color_use_as_albedo=true
-		_cap_material.roughness=0.65
-	var sign_y := 1.0 if upper else -1.0
+# The torn surface is one mesh per outfit: three inset rings per torn triangle. A vertex
+# stores which cut point it follows (x), its inset level (y) and its ring (z); the shader
+# reads the posed cut points from a small texture, so a split builds no geometry.
+static func _cap_template(segments: PackedInt32Array) -> ArrayMesh:
 	var outer := [0.0,0.19,0.57]
 	var inner := [0.19,0.57,1.0]
-	var count := points.size()/2*18
+	var count := segments.size()/2*18
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
-	var colors := PackedColorArray()
 	vertices.resize(count)
 	normals.resize(count)
-	colors.resize(count)
+	normals.fill(Vector3.UP)
 	var n := 0
-	for s in points.size()/2:
-		var a := points[2*s]
-		var b := points[2*s+1]
+	for s in segments.size()/2:
+		var a := float(segments[2*s])
+		var b := float(segments[2*s+1])
 		for ring in 3:
-			var aa := _inset(a,outer[ring],sign_y)
-			var bb := _inset(b,outer[ring],sign_y)
-			var cc := _inset(b,inner[ring],sign_y)
-			var dd := _inset(a,inner[ring],sign_y)
-			var fade := 1.0-0.23*ring
-			for v: Vector3 in [aa,bb,cc,aa,cc,dd]:
-				var variation := 0.5+0.5*sin(45.0*v.x+29.0*v.z+34.0*v.y)
-				colors[n] = Color(0.085,0.021,0.023).lerp(Color(0.29,0.072,0.054),variation*fade)
-				normals[n] = Vector3(v.x*1.5,-sign_y,v.z*1.5).normalized()
+			for v: Vector3 in [Vector3(a,outer[ring],ring),Vector3(b,outer[ring],ring),Vector3(b,inner[ring],ring),
+					Vector3(a,outer[ring],ring),Vector3(b,inner[ring],ring),Vector3(a,inner[ring],ring)]:
 				vertices[n] = v
 				n += 1
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_COLOR] = colors
 	var mesh := ArrayMesh.new()
 	if count > 0:
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		arrays[Mesh.ARRAY_NORMAL] = normals
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-		mesh.surface_set_material(0,_cap_material)
 	return mesh
+
+static func _cap_points(points: PackedVector3Array) -> ImageTexture:
+	var rows := maxi(1,ceili(points.size()/float(CAP_ROW)))
+	var values := PackedFloat32Array()
+	values.resize(CAP_ROW*rows*3)
+	for e in points.size():
+		values[3*e] = points[e].x
+		values[3*e+1] = points[e].y
+		values[3*e+2] = points[e].z
+	return ImageTexture.create_from_image(Image.create_from_data(CAP_ROW,rows,false,Image.FORMAT_RGBF,values.to_byte_array()))
+
+static func _torn_surface(data: Dictionary, points: ImageTexture, upper: bool) -> MeshInstance3D:
+	var material := ShaderMaterial.new()
+	material.shader = _cap_shader
+	material.set_shader_parameter("points",points)
+	material.set_shader_parameter("upper",upper)
+	var cap := MeshInstance3D.new()
+	cap.mesh = data.cap
+	cap.material_override = material
+	cap.custom_aabb = AABB(Vector3(-1.5,-1.5,-1.5),Vector3.ONE*3)
+	return cap
 
 # Reject a diverging physics step before either the renderer or the archive samples it.
 # Restore the whole half together, so a corrected wrist cannot pull its shoulder away.
