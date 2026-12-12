@@ -176,6 +176,9 @@ class Fighter extends Node3D:
 
 class Projectile:
 	var position: Vector3
+	# Dragon's breath: a burning round that sets walkers alight.
+	var dragon := false
+	var flame_clock := 0.0
 	var segment_origin: Vector3
 	var shot_position: Vector3
 	var direction: Vector3
@@ -199,6 +202,24 @@ class Projectile:
 
 var mode := "story"
 var chapter_index := 0
+
+const PowerUps := preload("res://game/power_ups.gd")
+const POISON_TIME := 5.0
+const PLAGUE_REACH := 2.6
+const PLAGUE_SPREAD := 1.5
+const PLAGUE_DAMAGE := 9.0
+const PARALYSIS := 3.0
+const DRAGON_DAMAGE := 1.5
+var power_ups: Node3D
+var regen_store := 0.0
+## Poisoned walkers: Fighter -> [seconds left, damage carried over, wisp clock].
+var poisoned := {}
+## Diseased walkers: Fighter -> [damage carried over, wisp clock].
+var plagued := {}
+var plague_clock := 0.0
+## Walkers paralysed by the cold-blooded perk: Fighter -> seconds left.
+var paralysed := {}
+var alt_fire_delay := 0.0
 
 var chapter: Dictionary
 var final_wave := 0
@@ -441,6 +462,10 @@ func _ready() -> void:
 	if mode == "survival":
 		perks = Perks.new()
 	_create_hud()
+	power_ups = PowerUps.new()
+	power_ups.name = "Power-ups"
+	add_child(power_ups)
+	power_ups.setup(self, random, hit_vignette.get_parent())
 	_create_audio()
 	_prepare_wave()
 	_update_hud()
@@ -515,6 +540,8 @@ func _warm_effects() -> void:
 	rocket_stock = kept_rockets
 	grenades = kept_grenades
 	grenade_delay = 0.0
+	if power_ups != null:
+		temporary.append_array(power_ups.warm_nodes(spot))
 	rocket_fx._process(1.0 / 60.0)
 	casings.eject(_ejection_port(false), false, Vector3.ZERO)
 	_process_projectiles(1.0 / 60.0)
@@ -673,6 +700,8 @@ func _physics_process(delta: float) -> void:
 	_process_projectiles(delta)
 	_process_thrown(delta)
 	_tend_bonus_drops(delta)
+	power_ups.advance(delta)
+	_tend_perk_effects(delta)
 	if ended:
 		return
 	if Input.is_action_just_pressed("interact"):
@@ -682,9 +711,15 @@ func _physics_process(delta: float) -> void:
 	if ended:
 		return
 	_process_wave(delta)
-	_move_enemies(delta)
+	# Bullet time slows the infected; the mass freeze stops them where they stand.
+	var enemy_time: float = power_ups.enemy_time()
+	MocapZombie.time_scale = enemy_time
+	if enemy_time > 0.0:
+		_move_enemies(delta * enemy_time)
+		if ended:
+			return
+		creatures.advance(delta * enemy_time, player.global_position)
 	_process_burning(delta)
-	creatures.advance(delta, player.global_position)
 	_bump_props()
 	music.advance(delta, wave, player.position, enemies)
 	projectile_fx.advance(delta)
@@ -998,6 +1033,10 @@ func _process_weapon(delta: float) -> void:
 		else:
 			_fire()
 	fire_delay = maxf(0.0, fire_delay)
+	alt_fire_delay = maxf(0.0, alt_fire_delay - delta)
+	if perks != null and perks.rank("altweapon") > 0 and has_rifle and selected_weapon < 2 and Input.is_action_pressed("fire") \
+			and not fire_lock and reload_delay <= 0.0 and alt_fire_delay <= 0.0 and not ended:
+		_fire_alt()
 	if loadout == Loadout.ROCKET and ammo[loadout] == 0 and fire_delay <= 0.0 and reload_delay <= 0.0:
 		if rocket_stock > 0:
 			_start_reload()
@@ -1069,6 +1108,28 @@ func _fire() -> void:
 	if is_instance_valid(player.mocap):
 		player.mocap.play_shot(rifle)
 	_muzzle_flash(muzzle, shot_direction, rifle)
+
+
+## The second weapon slot: the gun not in hand fires alongside from the same muzzle.
+func _fire_alt() -> void:
+	var slot := 0 if selected_weapon == 1 else 1
+	var other: int = WEAPON_LOADOUTS[slot]
+	var rifle := slot == 1
+	alt_fire_delay = float(SHOT_INTERVALS[slot]) / float(RATE_FACTOR[other]) / _rate_scale()
+	var muzzle := _weapon_muzzle()
+	var direction := -muzzle_marker.global_basis.z.normalized()
+	var kept := loadout
+	loadout = other
+	salvo += 1
+	if not rifle:
+		pattern_rotation = random.randf_range(0.0, TAU)
+	var count := 1 if rifle else TRIAL_PELLETS
+	for index in count:
+		_launch_projectile(muzzle, direction, rifle, index, count)
+	loadout = kept
+	shots_fired += 1
+	shot_voices[slot].play()
+	_muzzle_flash(muzzle, direction, rifle)
 
 
 func _ejection_port(rifle: bool) -> Transform3D:
@@ -1160,8 +1221,11 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 	projectile.salvo = salvo
 	projectile.pellet = index
 	projectile.pellet_count = count
+	projectile.dragon = power_ups != null and power_ups.active(PowerUps.Kind.DRAGON)
 	if not rifle or index == 0:
 		projectile.tracer = projectile_fx.add_tracer(muzzle, false, index == 0)
+		if projectile.dragon:
+			projectile_fx.ignite(projectile.tracer)
 	if index == 0 and not (_is_shotgun(loadout) or loadout == Loadout.AR):
 		combat_glow.begin_projectile(projectile.tracer.get_instance_id(), muzzle, direction, rifle, true)
 	projectiles.append(projectile)
@@ -1174,6 +1238,11 @@ func _process_projectiles(delta: float) -> void:
 			if not _advance_rocket(projectile, delta):
 				projectiles.remove_at(index)
 			continue
+		if projectile.dragon:
+			projectile.flame_clock -= delta
+			if projectile.flame_clock <= 0.0:
+				projectile.flame_clock = 0.03 if projectile.pellet_count == 1 else 0.06
+				rocket_fx.flame_lick(projectile.position, projectile.direction)
 		var remaining_time := delta
 		while remaining_time > 0.0:
 			var speed := projectile.speed
@@ -1272,7 +1341,7 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 		# Piercing rounds leave through the far side of the body and fly on, weaker.
 		if perks != null and projectile.hits < perks.pierce() and not projectile.ricocheted:
 			projectile.hits += 1
-			projectile.power *= 0.7
+			projectile.power *= 1.0 if perks.rank("armor") > 0 else 0.7
 			projectile.pierced.append(target)
 			var leave := exit_point.distance_to(projectile.position) if exit_point.is_finite() else 0.6
 			projectile.position += direction * (leave + 0.05)
@@ -1840,6 +1909,8 @@ func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, 
 	var share := _walker_health() * points / (10.0 * count) * projectile.power * (perks.damage_scale() if perks != null else 1.0)
 	if projectile.ricocheted:
 		share *= RICOCHET_DAMAGE
+	if projectile.dragon:
+		share *= DRAGON_DAMAGE
 	var head := hit_region == HitRegion.HEAD
 	var calf := hit_region in [HitRegion.LEFT_CALF, HitRegion.RIGHT_CALF]
 	var forearm := hit_region in [HitRegion.LEFT_FOREARM, HitRegion.RIGHT_FOREARM]
@@ -1886,6 +1957,14 @@ func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, 
 
 	if close_blast:
 		_side_blast(projectile, enemy)
+	if enemy.hp > 0:
+		if projectile.dragon and not burning.has(enemy):
+			var lasting := BURN_TIME * random.randf_range(0.9, 1.2)
+			burning[enemy] = [lasting, 0.0, BURN_DAMAGE * 1.3]
+			fire_fx.burn_body(enemy, lasting)
+		if perks != null and perks.rank("poison") > 0 and not poisoned.has(enemy):
+			poisoned[enemy] = [POISON_TIME, 0.0, 0.0]
+			power_ups.sicken(enemy, Color(0.35, 1.0, 0.15))
 	if enemy.hp <= 0:
 		var severed := _fatal_limb(enemy, hit_region, damage)
 		if close_blast and severed < 0 and not head:
@@ -2365,6 +2444,11 @@ func _move_enemies(delta: float) -> void:
 		enemy_cells[key].append(actor)
 	for enemy in enemies:
 		enemy.motion_velocity = Vector3.ZERO
+		if paralysed.has(enemy):
+			paralysed[enemy] -= delta
+			if paralysed[enemy] > 0.0:
+				continue
+			paralysed.erase(enemy)
 		var offset := player.position - enemy.position
 		var distance := offset.length()
 		enemy.stagger = maxf(0.0, enemy.stagger - delta)
@@ -2454,6 +2538,8 @@ func _move_enemies(delta: float) -> void:
 					enemy.attack_cooldown = 0.48
 					if enemy.position.distance_squared_to(player.position)<0.85*0.85:
 						_damage_player(16)
+						if perks != null and perks.rank("coldblood") > 0 and not ended:
+							_paralyse(enemy)
 		if not jumping and distance > stop_distance and not steering.is_zero_approx():
 			var remaining := distance - stop_distance
 			var approach := remap(smoothstep(0.0, 0.44, remaining), 0.0, 1.0, 0.15, 1.0)
@@ -2576,11 +2662,21 @@ func _check_enemy_contact(enemy: Fighter, previous: float, hands_now: PackedVect
 			enemy.swing_connected = true
 			if immunity <= 0.0:
 				_damage_player(34 if enemy.giant else (12 if enemy.crawling else (27 if enemy.officer else 18)))
+				if perks != null and perks.rank("coldblood") > 0 and not ended:
+					_paralyse(enemy)
 			return
 
 
 func _damage_player(damage: int, paced := true) -> void:
 	if ended or damage<=0 or (paced and immunity>0.0): return
+	# The shield bubble, and a tough reloader swapping magazines, take nothing.
+	if power_ups != null and power_ups.active(PowerUps.Kind.SHIELD):
+		return
+	if perks != null and perks.rank("toughreload") > 0 and reload_delay > 0.0:
+		if hud_fx != null and paced:
+			hud_fx.popup(player.global_position + Vector3.UP * 2.0, "BLOK", Color("#9fd8ff"), false)
+		immunity = 0.4
+		return
 	if perks != null:
 		damage = maxi(1, roundi(damage * perks.damage_taken_scale()))
 		if perks.rank("adrenaline") > 0:
@@ -2600,6 +2696,12 @@ func _damage_player(damage: int, paced := true) -> void:
 
 
 func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := false, severed := -1, split := false) -> void:
+	poisoned.erase(enemy)
+	plagued.erase(enemy)
+	paralysed.erase(enemy)
+	if power_ups != null:
+		power_ups.release(enemy)
+		power_ups.cure(enemy)
 	if not enemies.has(enemy):
 		return
 	if not split and enemy.leaper and enemy.zombie_rig != null: enemy.zombie_rig.position.y = 0.0
@@ -3706,6 +3808,10 @@ func _perk_chosen(id: String) -> void:
 			# A bigger magazine arrives full.
 			for slot in [Loadout.HEAVY_SHOTGUN, Loadout.AR]:
 				ammo[slot] = _capacity(slot)
+		"bandage":
+			player.hp = 100
+			if hud_fx != null:
+				hud_fx.popup(player.global_position + Vector3.UP * 2.2, "+CAN", Color("#7dff9a"), true)
 
 
 func _perks_closed() -> void:
@@ -3721,6 +3827,131 @@ func _perks_closed() -> void:
 	var ease_in := create_tween()
 	ease_in.set_ignore_time_scale(true)
 	ease_in.tween_property(Engine, "time_scale", 1.0, 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+
+# ---------------------------------------------------------------- perks and power-ups
+
+func _tend_perk_effects(delta: float) -> void:
+	if perks == null or ended:
+		return
+	var regen: float = perks.regen_rate()
+	if regen > 0.0 and player.hp > 0 and player.hp < 100:
+		regen_store += regen * delta
+		var whole := int(regen_store)
+		if whole > 0:
+			regen_store -= whole
+			player.hp = mini(100, player.hp + whole)
+	_tend_poison(delta)
+	if ended:
+		return
+	_tend_plague(delta)
+
+
+# Poison eats a walker's remaining health evenly, so it falls when the five seconds run out.
+func _tend_poison(delta: float) -> void:
+	for enemy: Fighter in poisoned.keys():
+		if not is_instance_valid(enemy) or not enemies.has(enemy):
+			poisoned.erase(enemy)
+			continue
+		var state: Array = poisoned[enemy]
+		var step := minf(delta, state[0])
+		state[1] += float(maxi(enemy.hp, 0)) * step / maxf(state[0], 0.0001)
+		state[0] -= delta
+		state[2] -= delta
+		if state[2] <= 0.0:
+			state[2] = 0.09
+			rocket_fx.tinted_wisp(enemy.global_position + Vector3(random.randf_range(-0.25, 0.25), random.randf_range(0.9, 1.7), random.randf_range(-0.25, 0.25)), Color(0.45, 0.95, 0.2), 1.6)
+		var whole := int(state[1])
+		if whole > 0:
+			state[1] -= whole
+			enemy.hp -= whole
+		if enemy.hp <= 0 or state[0] <= 0.0:
+			poisoned.erase(enemy)
+			_kill(enemy, -enemy.global_transform.basis.z)
+			if ended:
+				return
+
+
+# The plague: walkers near the player catch it, the sick pass it on and waste away.
+func _tend_plague(delta: float) -> void:
+	if perks.rank("plague") <= 0:
+		return
+	plague_clock -= delta
+	if plague_clock <= 0.0:
+		plague_clock = 0.25
+		var hero := player.global_position
+		var sick := plagued.keys()
+		for enemy: Fighter in enemies:
+			if plagued.has(enemy):
+				continue
+			var at := enemy.global_position
+			if Vector2(at.x - hero.x, at.z - hero.z).length() < PLAGUE_REACH:
+				_infect(enemy)
+				continue
+			for carrier: Fighter in sick:
+				if is_instance_valid(carrier) and carrier.global_position.distance_to(at) < PLAGUE_SPREAD and random.randf() < 0.35:
+					_infect(enemy)
+					break
+	for enemy: Fighter in plagued.keys():
+		if not is_instance_valid(enemy) or not enemies.has(enemy):
+			plagued.erase(enemy)
+			continue
+		var state: Array = plagued[enemy]
+		state[0] += PLAGUE_DAMAGE * delta * (0.5 if enemy.giant else 1.0)
+		state[1] -= delta
+		if state[1] <= 0.0:
+			state[1] = 0.16
+			rocket_fx.tinted_wisp(enemy.global_position + Vector3(random.randf_range(-0.3, 0.3), random.randf_range(0.4, 1.6), random.randf_range(-0.3, 0.3)), Color(0.72, 0.78, 0.2), 1.3)
+		var whole := int(state[0])
+		if whole > 0:
+			state[0] -= whole
+			enemy.hp -= whole
+			if enemy.hp <= 0:
+				plagued.erase(enemy)
+				_kill(enemy, -enemy.global_transform.basis.z)
+				if ended:
+					return
+
+
+func _infect(enemy: Fighter) -> void:
+	plagued[enemy] = [0.0, 0.0]
+	if not poisoned.has(enemy):
+		power_ups.sicken(enemy, Color(0.75, 0.85, 0.12))
+
+
+func _paralyse(enemy: Fighter) -> void:
+	paralysed[enemy] = PARALYSIS
+	enemy.swing_time = -1.0
+	enemy.attack = 0.0
+	enemy.leap_prep = 0.0
+	enemy.leap_timer = 0.0
+	if enemy.zombie_rig != null:
+		enemy.zombie_rig.position.y = 0.0
+	power_ups.encase(enemy, PARALYSIS, Color(0.66, 0.78, 1.0))
+	if hud_fx != null:
+		hud_fx.popup(enemy.global_position + Vector3.UP * 2.1, "FELÇ", Color("#9fd8ff"), false)
+
+
+func _power_up_started(kind: int) -> void:
+	if kind == PowerUps.Kind.FREEZE:
+		for enemy in enemies:
+			enemy.swing_time = -1.0
+			enemy.attack = 0.0
+	camera_shake = maxf(camera_shake, 0.18)
+
+
+func _power_up_ended(_kind: int) -> void:
+	pass
+
+
+## An artillery shell lands on a smoke marker.
+func _artillery_blast(at: Vector3, radius: float, look: float) -> void:
+	if ended:
+		return
+	var center := Vector3(at.x, ProjectileFX.FLOOR_Y, at.z)
+	_explode(center, radius, FireFx.Blast.FUEL, look)
+	rocket_fx.honeycomb(center, radius)
+	camera_shake = maxf(camera_shake, 0.36)
 
 
 # ---------------------------------------------------------------- fire

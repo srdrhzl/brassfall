@@ -8,26 +8,42 @@ const GROUP_COLORS := {"SİLAH": Color("#f2b04e"), "BEDEN": Color("#6fd6b0"), "K
 
 ## Each perk: id, name, group, max rank, and one line per rank describing what that rank does.
 const PERKS := [
-	{"id": "reload", "name": "Hızlı Eller", "group": "SİLAH", "max": 3,
-		"ranks": ["Doldurma %18 daha hızlı.", "Doldurma toplamda %36 daha hızlı.", "Doldurma toplamda %54 daha hızlı."]},
-	{"id": "rate", "name": "Tetik Parmağı", "group": "SİLAH", "max": 3,
-		"ranks": ["Atış hızı +%15. Pompa da hızlanır.", "Atış hızı toplamda +%30.", "Atış hızı toplamda +%45."]},
-	{"id": "mag", "name": "Geniş Şarjör", "group": "SİLAH", "max": 2,
-		"ranks": ["Şarjörler %25 daha büyük.", "Şarjörler %50 daha büyük."]},
-	{"id": "pierce", "name": "Delici Mermi", "group": "SİLAH", "max": 2,
-		"ranks": ["Mermiler bir gövdeyi delip geçer, %70 güçle devam eder.", "Mermiler iki gövdeyi delip geçer."]},
+	{"id": "fastshot", "name": "Seri Atış", "group": "SİLAH", "max": 1,
+		"ranks": ["Atış hızı iki katına çıkar."]},
+	{"id": "armor", "name": "Zırh Delici", "group": "SİLAH", "max": 1,
+		"ranks": ["Mermiler önündeki tüm gövdeleri delip geçer ve üç kat hasar verir."]},
+	{"id": "fastloader", "name": "Hızlı Doldurucu", "group": "SİLAH", "max": 1,
+		"ranks": ["Şarjörü iki kat hızlı doldurursun."]},
+	{"id": "poison", "name": "Zehirli Mermi", "group": "SİLAH", "max": 1,
+		"ranks": ["İsabet alan zombi zehirlenir ve beş saniye içinde ölür."]},
 	{"id": "caliber", "name": "Ağır Kalibre", "group": "SİLAH", "max": 3,
 		"ranks": ["Tüm silahlar %15 fazla hasar verir.", "Hasar toplamda +%30.", "Hasar toplamda +%45."]},
+	{"id": "mag", "name": "Geniş Şarjör", "group": "SİLAH", "max": 2,
+		"ranks": ["Şarjörler %25 daha büyük.", "Şarjörler %50 daha büyük."]},
+	{"id": "altweapon", "name": "Yedek Silah", "group": "SİLAH", "max": 1,
+		"ranks": ["İkinci silah yuvası: ateş ederken diğer silahın da kendi hızında ateşlenir. Hareket %15 yavaşlar."]},
+	{"id": "regen", "name": "Yenilenme", "group": "BEDEN", "max": 1,
+		"ranks": ["Sağlığın kendi kendine yenilenir: saniyede 2 can."]},
+	{"id": "runner", "name": "Hızlı Koşucu", "group": "BEDEN", "max": 1,
+		"ranks": ["Yürüme ve koşu %35 daha hızlı."]},
+	{"id": "toughreload", "name": "Sağlam Doldurucu", "group": "BEDEN", "max": 1,
+		"ranks": ["Şarjör değiştirirken hiç hasar almazsın."]},
+	{"id": "bandage", "name": "Bandaj", "group": "BEDEN", "max": 3,
+		"ranks": ["Tek seferlik: canın anında tamamen dolar."]},
 	{"id": "leech", "name": "Kan Hasadı", "group": "BEDEN", "max": 3,
 		"ranks": ["Her leş 1 can verir.", "Her leş 2 can verir.", "Her leş 3 can verir."]},
-	{"id": "stride", "name": "Atlet", "group": "BEDEN", "max": 2,
-		"ranks": ["Yürüme ve koşu %8 daha hızlı.", "Yürüme ve koşu %16 daha hızlı."]},
 	{"id": "skin", "name": "Kalın Deri", "group": "BEDEN", "max": 3,
 		"ranks": ["Alınan hasar %15 azalır.", "Alınan hasar %30 azalır.", "Alınan hasar %45 azalır."]},
 	{"id": "secondwind", "name": "Son Nefes", "group": "BEDEN", "max": 1,
 		"ranks": ["Öldürücü darbede bir kez ayakta kal: 35 can, iki saniye dokunulmazlık ve sarsıcı bir dalga. Her dalgada yenilenir."]},
 	{"id": "adrenaline", "name": "Adrenalin", "group": "BEDEN", "max": 1,
 		"ranks": ["Hasar alınca dört saniye boyunca %25 daha hızlı koş ve ateş et."]},
+	{"id": "coldblood", "name": "Soğukkanlı", "group": "KAOS", "max": 1,
+		"ranks": ["Sana vuran zombi üç saniye felç olur."]},
+	{"id": "plague", "name": "Salgın", "group": "KAOS", "max": 1,
+		"ranks": ["Yakınındaki zombilere hastalık bulaşır; sürekli can kaybederler ve hastalığı yanlarındakilere yayarlar."]},
+	{"id": "expert", "name": "Perk Uzmanı", "group": "KAOS", "max": 1,
+		"ranks": ["Seviye atladığında üç yerine beş yetenek arasından seçersin."]},
 	{"id": "embers", "name": "Kor Patlaması", "group": "KAOS", "max": 3,
 		"ranks": ["Leşlerin %8'i yanarak patlar ve çevresini yakar.", "Patlama şansı %16.", "Patlama şansı %24, alan genişler."]},
 	{"id": "shock", "name": "Şok Dalgası", "group": "KAOS", "max": 2,
@@ -81,8 +97,14 @@ func progress() -> float:
 	return clampf(xp / need(level), 0.0, 1.0)
 
 
-## Three different perks to choose from, spread over the groups where possible.
+## How many cards a level-up deals: five with the perk expert.
+func offer_count() -> int:
+	return 5 if rank("expert") > 0 else 3
+
+
+## Different perks to choose from, spread over the groups where possible.
 func offer(rng: RandomNumberGenerator) -> Array[String]:
+	var count := offer_count()
 	var open: Array[String] = []
 	for perk: Dictionary in PERKS:
 		if rank(perk.id) < int(perk.max):
@@ -92,7 +114,7 @@ func offer(rng: RandomNumberGenerator) -> Array[String]:
 	# First pass: one perk per group; second pass: fill from what is left.
 	for pass_index in 2:
 		var pool := open.duplicate()
-		while not pool.is_empty() and picks.size() < 3:
+		while not pool.is_empty() and picks.size() < count:
 			var id: String = pool.pop_at(rng.randi_range(0, pool.size() - 1))
 			if picks.has(id):
 				continue
@@ -101,7 +123,7 @@ func offer(rng: RandomNumberGenerator) -> Array[String]:
 				continue
 			groups[group] = true
 			picks.append(id)
-	while picks.size() < 3:
+	if picks.size() < count:
 		picks.append(SUPPLY.id)
 	return picks
 
@@ -126,23 +148,24 @@ func describe(id: String) -> String:
 # ---------------------------------------------------------------- effects the run reads
 
 func reload_scale() -> float:
-	return 1.0 - 0.18 * rank("reload")
+	return 0.5 if rank("fastloader") > 0 else 1.0
 
 
 func rate_scale() -> float:
-	return 1.0 + 0.15 * rank("rate")
+	return 2.0 if rank("fastshot") > 0 else 1.0
 
 
 func capacity(base: int) -> int:
 	return maxi(base, roundi(base * (1.0 + 0.25 * rank("mag"))))
 
 
+## Bodies a bullet passes through: every one with armor-piercing rounds.
 func pierce() -> int:
-	return rank("pierce")
+	return 99 if rank("armor") > 0 else 0
 
 
 func damage_scale() -> float:
-	return 1.0 + 0.15 * rank("caliber")
+	return (1.0 + 0.15 * rank("caliber")) * (3.0 if rank("armor") > 0 else 1.0)
 
 
 func leech() -> int:
@@ -150,7 +173,12 @@ func leech() -> int:
 
 
 func speed_scale() -> float:
-	return 1.0 + 0.08 * rank("stride")
+	return (1.35 if rank("runner") > 0 else 1.0) * (0.85 if rank("altweapon") > 0 else 1.0)
+
+
+## Health regained per second.
+func regen_rate() -> float:
+	return 2.0 if rank("regen") > 0 else 0.0
 
 
 func damage_taken_scale() -> float:

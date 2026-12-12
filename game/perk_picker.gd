@@ -11,6 +11,8 @@ const PerkIcons := preload("res://game/perk_icons.gd")
 const Synth := preload("res://game/synth.gd")
 const CARD_SIZE := Vector2(250, 352)
 const GAP := 30.0
+## Card scale: below one when five cards (perk expert) must share the screen.
+var fit := 1.0
 const CREAM := Color("#f6e8d1")
 const GOLD := Color("#f2b04e")
 const MUTED := Color("#a9b6b2")
@@ -189,7 +191,7 @@ func _deal() -> void:
 	offer = perks.offer(rng)
 	header.text = "SEVİYE %d" % perks.level if perks.pending <= 1 else "SEVİYE %d  ·  %d SEÇİM" % [perks.level, perks.pending]
 	subheader.text = "Bir yetenek seç"
-	footer.text = ("◀ ▶ gez   ·   A seç   ·   Select sonra seç" if pad else "1  2  3 ya da tıkla   ·   Q / Esc sonra seç")
+	footer.text = ("◀ ▶ gez   ·   A seç   ·   Select sonra seç" if pad else ("1 – %d ya da tıkla   ·   Q / Esc sonra seç" % offer.size()))
 	header.pivot_offset = Vector2(size.x * 0.5, 30)
 	header.scale = Vector2(1.25, 1.25)
 	header.modulate.a = 0.0
@@ -211,7 +213,7 @@ func _deal() -> void:
 		deal.tween_property(card, "position", rest, 0.42).set_delay(0.06 + i * 0.07).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		deal.tween_property(card, "modulate:a", 1.0, 0.25).set_delay(0.06 + i * 0.07)
 		deal.tween_property(card, "rotation", 0.0, 0.45).set_delay(0.06 + i * 0.07).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	cards[1 if cards.size() > 1 else 0].grab_focus.call_deferred()
+	cards[cards.size() / 2].grab_focus.call_deferred()
 
 
 func _make_card(id: String, index: int) -> Card:
@@ -259,6 +261,11 @@ func _make_card(id: String, index: int) -> Card:
 	card.title_label.text = str(info.name).to_upper()
 	card.title_label.position = Vector2(10, 190)
 	card.title_label.size = Vector2(CARD_SIZE.x - 20, 34)
+	# Long names shrink to fit the card.
+	var title_size := 25
+	while title_size > 15 and title_font.get_string_size(card.title_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x > CARD_SIZE.x - 28:
+		title_size -= 1
+	card.title_label.add_theme_font_size_override("font_size", title_size)
 	card.text_label = _card_label(card, 16, MUTED, body_font)
 	card.text_label.text = perks.describe(id)
 	card.text_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -274,11 +281,11 @@ func _make_card(id: String, index: int) -> Card:
 		if opened_clock > 0.1:
 			tick_voice.play()
 		var lift := card.create_tween().set_parallel(true)
-		lift.tween_property(card, "scale", Vector2.ONE * 1.05, 0.14).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		lift.tween_property(card, "scale", Vector2.ONE * 1.05 * fit, 0.14).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		card.text_label.add_theme_color_override("font_color", CREAM))
 	card.focus_exited.connect(func():
 		var drop := card.create_tween()
-		drop.tween_property(card, "scale", Vector2.ONE, 0.16)
+		drop.tween_property(card, "scale", Vector2.ONE * fit, 0.16)
 		card.text_label.add_theme_color_override("font_color", MUTED))
 	return card
 
@@ -295,15 +302,21 @@ func _card_label(card: Card, font_size: int, color: Color, face: Font) -> Label:
 
 
 func _layout() -> void:
-	var total := cards.size() * CARD_SIZE.x + maxi(0, cards.size() - 1) * GAP
-	var top := size.y * 0.5 - CARD_SIZE.y * 0.5 + 34.0
+	# Five cards (perk expert) shrink to fit the screen.
+	fit = minf(1.0, (size.x - 60.0) / (cards.size() * CARD_SIZE.x + maxi(0, cards.size() - 1) * GAP))
+	var card_size := CARD_SIZE * fit
+	var gap := GAP * fit
+	var total := cards.size() * card_size.x + maxi(0, cards.size() - 1) * gap
+	var top := size.y * 0.5 - card_size.y * 0.5 + 34.0
 	for i in cards.size():
-		cards[i].position = Vector2(size.x * 0.5 - total * 0.5 + i * (CARD_SIZE.x + GAP), top)
+		cards[i].scale = Vector2.ONE * fit
+		# Cards scale about their centers.
+		cards[i].position = Vector2(size.x * 0.5 - total * 0.5 + i * (card_size.x + gap), top) - CARD_SIZE * 0.5 * (1.0 - fit)
 	header.position = Vector2(0, top - 118)
 	header.size = Vector2(size.x, 64)
 	subheader.position = Vector2(0, top - 50)
 	subheader.size = Vector2(size.x, 26)
-	footer.position = Vector2(0, top + CARD_SIZE.y + 30)
+	footer.position = Vector2(0, top + card_size.y + 30)
 	footer.size = Vector2(size.x, 22)
 
 
@@ -321,6 +334,8 @@ func _input(event: InputEvent) -> void:
 			KEY_1, KEY_KP_1: number = 0
 			KEY_2, KEY_KP_2: number = 1
 			KEY_3, KEY_KP_3: number = 2
+			KEY_4, KEY_KP_4: number = 3
+			KEY_5, KEY_KP_5: number = 4
 		if number >= 0 and number < cards.size():
 			get_viewport().set_input_as_handled()
 			_choose(cards[number])
@@ -344,7 +359,7 @@ func _choose(card: Card) -> void:
 		away.tween_property(other, "modulate:a", 0.0, 0.22)
 		away.tween_property(other, "position:y", other.position.y + 60.0, 0.26).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	var take := card.create_tween()
-	take.tween_property(card, "scale", Vector2.ONE * 1.14, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	take.tween_property(card, "scale", Vector2.ONE * 1.14 * fit, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	take.parallel().tween_property(card, "modulate", Color(1.7, 1.6, 1.4, 1.0), 0.12)
 	take.tween_property(card, "modulate", Color(1, 1, 1, 0), 0.28)
 	take.parallel().tween_property(card, "position:y", card.position.y - 70.0, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)

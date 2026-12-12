@@ -217,13 +217,15 @@ func _layer(limit: int, sheet: Texture2D, grid: Vector2, additive: bool) -> Laye
 # ------------------------------------------------------------------ flight
 
 ## A round leaves the muzzle: the warhead model with its motor and fins, and a light for the flame.
-func launch(at: Vector3, direction: Vector3, size := 1.0) -> Flight:
+func launch(at: Vector3, direction: Vector3, size := 1.0, body: Node3D = null) -> Flight:
 	var flight := Flight.new()
 	flight.size = size
 	flight.direction = direction.normalized()
 	flight.model = Node3D.new()
-	var shell := RPG7.rocket(true)
-	shell.position.z = 0.62
+	var shell := body
+	if shell == null:
+		shell = RPG7.rocket(true)
+		shell.position.z = 0.62
 	flight.model.add_child(shell)
 	add_child(flight.model)
 	flight.light = OmniLight3D.new()
@@ -465,6 +467,64 @@ func fuse_wisp(at: Vector3, size := 1.0) -> void:
 	puff.color = Color(0.78, 0.78, 0.76)
 	puff.cooled = Color(0.88, 0.88, 0.86)
 	puff.cool_time = 0.3
+
+
+## A burst of colored light and sparkle where a power-up appears or fades.
+func flash(at: Vector3, color: Color) -> void:
+	_glow(at, 4.0, 4.5, 0.45)
+	glows[-1].light.light_color = Color(color, 1.0)
+	for i in 10:
+		var puff := _smoke(at + _scatter(0.25))
+		var out := _scatter(1.0)
+		puff.velocity = out.normalized() * random.randf_range(1.2, 2.4) if not out.is_zero_approx() else Vector3.UP
+		puff.drag = 3.0
+		puff.size = random.randf_range(0.18, 0.3)
+		puff.grow = 1.8
+		puff.growth = 1.2
+		puff.life = random.randf_range(0.5, 0.8)
+		puff.peak = color.a * 0.55
+		puff.color = Color(color.lightened(0.4), 1.0)
+		puff.cooled = Color(color, 1.0)
+		puff.cool_time = 0.25
+
+
+## A signal flare's colored smoke rising from where a shell will land.
+func marker_smoke(at: Vector3, color: Color) -> void:
+	var puff := _smoke(Vector3(at.x, ground_y + 0.15, at.z) + Vector3(_scatter(0.12).x, 0.0, _scatter(0.12).z))
+	puff.velocity = Vector3.UP * random.randf_range(1.4, 2.4) + WIND * 0.8 + _scatter(0.3)
+	puff.drag = 0.6
+	puff.size = random.randf_range(0.32, 0.46)
+	puff.grow = random.randf_range(4.0, 5.5)
+	puff.growth = 0.8
+	puff.life = random.randf_range(2.0, 2.8)
+	puff.peak = random.randf_range(0.85, 0.95)
+	puff.color = color
+	puff.cooled = color.lerp(Color(0.8, 0.8, 0.8), 0.25)
+	puff.cool_time = 1.4
+
+
+## A small colored wisp curling up: poison and plague.
+func tinted_wisp(at: Vector3, color: Color, size := 1.0) -> void:
+	var puff := _smoke(at)
+	puff.velocity = Vector3.UP * random.randf_range(0.35, 0.7) + _scatter(0.2)
+	puff.drag = 1.4
+	puff.size = random.randf_range(0.12, 0.2) * size
+	puff.grow = random.randf_range(1.8, 2.6)
+	puff.growth = 1.0
+	puff.life = random.randf_range(0.7, 1.1)
+	puff.peak = random.randf_range(0.45, 0.6)
+	puff.color = color.lightened(0.2)
+	puff.cooled = color.darkened(0.2)
+	puff.cool_time = 0.5
+
+
+## A lick of flame left behind a dragon's breath round.
+func flame_lick(at: Vector3, direction: Vector3) -> void:
+	var puff := _fire(at + _scatter(0.03))
+	puff.velocity = -direction * random.randf_range(0.5, 1.2) + Vector3.UP * random.randf_range(0.3, 0.8)
+	puff.size = random.randf_range(0.1, 0.16)
+	puff.life = random.randf_range(0.18, 0.3)
+	puff.peak = 0.95
 
 
 func _smoke(at: Vector3) -> Puff:

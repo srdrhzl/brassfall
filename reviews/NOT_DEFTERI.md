@@ -378,3 +378,53 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 - Hâlâ 60 FPS değil. Kalan yük animasyon ve çizimde; sıradaki öneriler `OPUS.md` tur 11 sonunda.
 
 **Testler:** v17 65/65, wounds 19/19, default_map, perks, fire, split, firsts temiz. Ayrıntılar `OPUS.md`'de.
+
+
+---
+
+## Tur 12: RPG-7, bonus silahlar, el bombası, yüz düzeltmesi
+
+**İstekler:**
+- RPG-7.
+- "RPG omzuna girmiş gibi" ve "yüz nakli olmuş gibi" düzeltmeleri.
+- Zombileşmiş askerler RPG, güvenlikçiler el bombası taşısın; ölünce düşürsünler, ben alayım.
+- Bombanın patlaması RPG'nin bir tık altında olsun.
+
+**Yapılanlar:**
+1. Prosedürel RPG-7: omuzda duruyor, iki el tutamakta, doldururken sol el yükleme ağzında.
+2. Survivor eklemleri ve yüz dokusu düzeltildi. Yüz artık normal bir insan yüzü; deri dokusu CC0 MakeHuman, kaynaklar `game/cast_fix/CREDITS.md`'de.
+3. Taşıyıcılar: 9 zombide bir, RPG ve bomba sırayla. Asker kask, yelek ve yedek roketle; güvenlik şapka ve "GÜVENLİK" yazılı yelekle geliyor.
+4. Düşen silah üstünden geçince alınıyor: RPG +3 roket, bomba +3.
+5. El bombası G / sağ tık ile atılıyor. Seker, yuvarlanır, fitili tüter, 1,75 sn sonra patlar (3,3 m, RPG'den küçük).
+
+**Testler:** v17 65/65, wounds 19/19, perks, fire, split temiz. Yeni rpgfire ve bonus senaryoları geçti. Ayrıntı `OPUS.md`'de. Commit: `afdbd65`.
+
+## Tur 13: Perk'ler ve power-up'lar
+
+**İstek:** 12 yeni perk ve 5 power-up (liste `OPUS.md` tur 13'te).
+
+**Perk'ler:**
+- Seri Atış (×2 hız), Zırh Delici (her gövdeyi deler, ×3), Hızlı Doldurucu (×2), Hızlı Koşucu (+%35), Yenilenme (2 can/sn).
+- Zehirli Mermi: 5 sn'de öldürür, yeşil parlar.
+- Perk Uzmanı: 5 kart.
+- Sağlam Doldurucu: doldururken hasar yok.
+- Soğukkanlı: vuran 3 sn buzda felç.
+- Bandaj: anında tam can.
+- Yedek Silah: diğer silah da birlikte ateşler, hareket −%15.
+- Salgın: zombiden zombiye yayılan hastalık.
+- Eski Tetik Parmağı, Delici Mermi, Hızlı Eller ve Atlet'in yerine yenileri geldi; diğer eski perk'ler duruyor.
+
+**Power-up'lar:**
+- Yakında yoktan beliriyor, parlayıp dönüyor, üstünden geçince açılıyor, 5 sn'de alınmazsa kayboluyor. Her birinin kendi simgesi var; sağ üstte süre sayacı.
+- Çeşitleri:
+  - **Ağır çekim (6 sn):** zombiler yavaşlar.
+  - **Kalkan (6 sn):** balon, dokunulmazlık, zombileri iter.
+  - **Toplu felç (4 sn):** herkes buzda donar.
+  - **Ejder nefesi (10 sn):** ×1,5, yakar, turuncu iz.
+  - **Topçu ateşi (10 sn):** renkli duman ve işaret fişeği, ardından havan mermisi.
+
+**Testler:** yeni `tests/opus/power_ups.gd` fails=0. Regresyon temiz (tablo `OPUS.md`'de).
+
+**Exe:** `Brassfall_tur12_perk_powerup.exe`.
+
+**Sorulacak:** "Yedek Silah"ı eş zamanlı ateş olarak yorumladım. Başka türlü istenirse değiştiririm.

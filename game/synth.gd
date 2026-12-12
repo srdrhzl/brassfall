@@ -199,3 +199,71 @@ static func grenade_bounce() -> AudioStreamWAV:
 		samples[i] = clank * 0.7 + thud * 0.6 + n * exp(-t * 80.0) * 0.4
 	_cache.grenade_bounce = _stream(samples, 0.75)
 	return _cache.grenade_bounce
+
+
+## A shimmering upward chime: a power-up materializes.
+static func power_up_appear() -> AudioStreamWAV:
+	if _cache.has("pu_appear"):
+		return _cache.pu_appear
+	var length := 0.6
+	var samples := PackedFloat32Array()
+	samples.resize(int(length * RATE))
+	for i in samples.size():
+		var t := float(i) / RATE
+		var pitch := 700.0 + 900.0 * t / length
+		var env := minf(1.0, t / 0.03) * exp(-t * 4.5)
+		samples[i] = (sin(TAU * pitch * t) + 0.4 * sin(TAU * pitch * 2.01 * t) * sin(TAU * 18.0 * t)) * env
+	_cache.pu_appear = _stream(samples, 0.6)
+	return _cache.pu_appear
+
+
+## A bright two-note pickup with a bass thump.
+static func power_up_take() -> AudioStreamWAV:
+	if _cache.has("pu_take"):
+		return _cache.pu_take
+	var length := 0.7
+	var samples := PackedFloat32Array()
+	samples.resize(int(length * RATE))
+	for i in samples.size():
+		var t := float(i) / RATE
+		var note := 880.0 if t < 0.09 else 1318.5
+		var env := exp(-maxf(0.0, t - (0.0 if t < 0.09 else 0.09)) * 6.0)
+		samples[i] = (sin(TAU * note * t) * 0.7 + sin(TAU * note * 1.5 * t) * 0.25) * env + sin(TAU * (70.0 + 60.0 * exp(-t * 20.0)) * t) * exp(-t * 9.0)
+	_cache.pu_take = _stream(samples, 0.8)
+	return _cache.pu_take
+
+
+## A sinking tape-stop whoosh for bullet time.
+static func slow_down() -> AudioStreamWAV:
+	if _cache.has("slow"):
+		return _cache.slow
+	var length := 1.1
+	var samples := PackedFloat32Array()
+	samples.resize(int(length * RATE))
+	var noise := RandomNumberGenerator.new()
+	noise.seed = 21
+	var air := 0.0
+	var phase := 0.0
+	for i in samples.size():
+		var t := float(i) / RATE
+		phase += TAU * (220.0 * exp(-t * 2.2) + 40.0) / RATE
+		air = lerpf(air, noise.randf_range(-1.0, 1.0), 0.05)
+		samples[i] = (sin(phase) * 0.6 + air * 0.8) * minf(1.0, t / 0.05) * exp(-t * 2.0)
+	_cache.slow = _stream(samples, 0.7)
+	return _cache.slow
+
+
+## The falling whistle of an incoming shell.
+static func shell_whistle() -> AudioStreamWAV:
+	if _cache.has("whistle"):
+		return _cache.whistle
+	var length := 0.6
+	var samples := PackedFloat32Array()
+	samples.resize(int(length * RATE))
+	var phase := 0.0
+	for i in samples.size():
+		var t := float(i) / RATE
+		phase += TAU * lerpf(1500.0, 650.0, t / length) / RATE
+		samples[i] = sin(phase) * minf(1.0, t / 0.1) * (0.4 + 0.6 * t / length)
+	_cache.whistle = _stream(samples, 0.45)
+	return _cache.whistle

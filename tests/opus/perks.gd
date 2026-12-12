@@ -70,9 +70,9 @@ func _process(_d):
 			check(not r.choosing and not get_tree().paused and r.perks.pending == 0, "choice closes the cards and resumes")
 			check(r.perks.taken.size() == 1, "one perk taken")
 			# Grant several ranks directly and check their effects.
-			r.perks.ranks = {"rate": 2, "reload": 1, "mag": 2, "caliber": 1, "leech": 2, "stride": 1, "skin": 2, "embers": 3, "shock": 2, "pierce": 2, "secondwind": 1, "adrenaline": 1}
+			r.perks.ranks = {"fastshot": 1, "fastloader": 1, "mag": 2, "caliber": 1, "leech": 2, "runner": 1, "skin": 2, "embers": 3, "shock": 2, "armor": 1, "secondwind": 1, "adrenaline": 1}
 			check(r._capacity(r.Loadout.HEAVY_SHOTGUN) == 12 and r._capacity(r.Loadout.AR) == 36, "big magazines 12 / 36")
-			check(absf(r._rate_scale() - 1.3) < 0.001, "fire rate x1.3")
+			check(absf(r._rate_scale() - 2.0) < 0.001, "fast shot doubles the fire rate")
 			r.player.hp = 50
 			var e = spawn_at(Vector3(4, 0, 0))
 			r._kill(e, Vector3.RIGHT, e.position + Vector3.UP)

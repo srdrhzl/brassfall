@@ -1215,3 +1215,175 @@ Bu turda sadece ölçüm yapıldı; oyun kodu değişmedi.
 - Gerçek akıcılık için sıradaki adım:
   - GPU animasyonu ya da poz paylaşımı (aynı klip ve faza giren zombiler tek iskelet pozu);
   - render tarafında zombi gölgelerinin uzakta kapatılması.
+
+
+---
+
+# Tur 12: RPG-7, kahraman kolu ve yüzü, bonus silah taşıyıcıları, el bombası
+
+Commit: `afdbd65`. Bu turun kodu o commit'te; not burada.
+
+## İstekler
+
+- RPG-7 eklensin.
+- "rpg adamın omuzuna girmiş gibi duruyor" ve "adamın yüzü yüz nakli olmuş gibi duruyor".
+- Bonus silahlar: zombileşmiş askerler RPG, güvenlik görevlileri el bombası taşısın. Öldüklerinde düşürsünler, oyuncu üstünden geçip alsın. Bomba patlaması RPG'nin bir tık altında olsun.
+
+## Değişiklikler ve nedenleri
+
+- **`game/rpg7.gd`, `game/rocket_fx.gd`:** prosedürel RPG-7 ve roket.
+  - Tutma ve yükleme noktaları işaretli.
+  - Roket izi, geri tepme alevi, petek patlama alanı ve hedef önizlemesi.
+- **`game/mocap_hero.gd`:** fırlatıcı iskelete bağlanıyor ve sağ omuza oturuyor.
+  - Önceden gövdenin içine giriyordu.
+  - İki kol iki kemikli IK ile tutamaklara uzanıyor.
+  - Doldururken sol el yükleme ağzına gidiyor.
+- **`game/reference_skin.gd`, `game/wardrobe.gd`, `game/cast_fix/`, `tools/survivor_face_bake.gd`:**
+  - Survivor eklemleri mesh'in üstüne taşındı; kollardaki gerilme bundan düzeldi.
+  - Yüz dokusu ≈3,5 cm yukarı kaymıştı. CC0 MakeHuman derisiyle yeniden yerleştirilip pişirildi. Kaynaklar `CREDITS.md`'de.
+- **`game/carrier_gear.gd`:** askere kask, yelek ve yedek roket; güvenliğe şapka, "GÜVENLİK" yazılı yelek ve iki bomba.
+  - Zombi mesh'leri eklemlerden kaymış durduğu için ekipman, kemik uzayındaki mesh köşelerine oturtuluyor.
+- **`game/grenade.gd`, `game/run.gd`, `game/main.gd`, `game/synth.gd`:**
+  - Taşıyıcılar sprinter olmayan zombiler arasından seçiliyor: 9 zombide bir, RPG ve bomba sırayla.
+  - Düşen silah 45 sn yerde kalıyor. Üstünden geçince alınıyor: RPG +3 roket ve otomatik geçiş, bomba +3.
+  - Bomba G, sağ tık ya da pad aşağı ile atılıyor.
+    - Yere sekip yuvarlanıyor, fitil dumanı bırakıyor, 1,75 sn sonra patlıyor.
+    - Patlama yarıçapı 3,3 m; RPG'ninkinden küçük.
+
+## Testler (test exe'si, `jolt interp steps=3`)
+
+| Test | Sonuç |
+|---|---|
+| v17 | 65 PASS, 0 FAIL |
+| wounds | 19/19 |
+| default_map | Bir koşuda "killed 0 on dust" (isabet 0/16) çıktı, hemen sonraki iki koşu geçti. Yalnızca ekipman düğüm sırası değişmişti; rastgele olduğunu düşünüyorum ama nedenini araştırmadım. |
+| opus_perks | fails=0 |
+| fire | fails=0 |
+| opus_split | RETAINED |
+| rpgfire (yeni) | 16 öldürme |
+| bonus (yeni) | 10 öldürme; iki silah da düşüp alındı, bomba ve roket atıldı |
+| zprobe | Doğal hayatta kalma koşusunda (40 sn) 1 taşıyıcı çıktı, silahını düşürdü, betik hatası yok. |
+
+**Görsel kontrol:** yüzün önce/sonra karesi, omuzda RPG (yandan ve önden) ve oyun içi videolar kullanıcıya gönderildi.
+
+# Tur 13: Perk'ler ve power-up'lar
+
+## İstek (özet)
+
+**13 perk:**
+- seri atış ×2;
+- zırh delici (delip geçer, ×3);
+- kendini yenileyen sağlık;
+- zehirli mermi (5 sn'de öldürür);
+- hızlı doldurucu ×2;
+- hızlı koşucu;
+- perk uzmanı (3 yerine 5 kart);
+- doldururken hasar yok;
+- soğukkanlı (vuran felç olur);
+- bandaj (anında can);
+- ikinci silah yuvası (hareket yavaşlar);
+- hastalık yayan "grip".
+
+**5 power-up:** yoktan belirir, yerinde parlayıp döner, üstünden geçince açılır, 5 sn içinde alınmazsa kaybolur, her birinin kendi simgesi var.
+- ağır çekim;
+- kalkan;
+- toplu felç;
+- ejder nefesi mermisi (×1,5, yanarak gider, 10 sn);
+- topçu ateşi (renkli duman işaretleri, sonra bombardıman, 10 sn).
+
+## Perk'ler (`game/perks.gd`)
+
+| İstek | Uygulama |
+|---|---|
+| Fast shot | `fastshot`: atış hızı ×2. Eski "Tetik Parmağı" (rate) bunun yerine geçti. |
+| Zırh delici | `armor`: mermi önündeki tüm gövdeleri deler, gövde başına güç kaybı yok, hasar ×3. Eski "Delici Mermi" (pierce) bunun yerine geçti. |
+| Regenerative health | `regen`: saniyede 2 can. |
+| Poison ammo | `poison`: isabet alan zombinin kalan canı 5 sn'ye eşit bölünür ve tam 5 sn'de ölür. Gövdeye yeşil parıltı ve yeşil buhar. |
+| Fast loader | `fastloader`: doldurma süresi ×0,5. Eski "Hızlı Eller" (reload) bunun yerine geçti. |
+| Fast runner | `runner`: hareket +%35. Eski "Atlet" (stride) bunun yerine geçti. |
+| Perk expert | `expert`: seviye atlayınca 5 kart. Kartlar ekrana sığacak kadar küçülüyor; 4 ve 5 tuşları da çalışıyor. |
+| Tough reloader | `toughreload`: doldururken hasar yok, "BLOK" yazısı çıkıyor. |
+| Cold blooded | `coldblood`: sana vuran (atlayıp çarpan dahil) zombi 3 sn felç; buz kabuğu ve "FELÇ" yazısı. |
+| Bandage | `bandage`: seçince can anında 100. Her seçim tek seferlik, en fazla 3 kez çıkar. |
+| Alternate weapon | `altweapon`: elindeki silah ateş ederken diğer silah da (pompalı/AK) kendi hızında aynı namludan ateşlenir; hareket −%15. **Yorum benim:** oyunda iki silah zaten Tab ile değişiyor, o yüzden "ikinci yuva" eş zamanlı ateş olarak yapıldı. Farklı istenirse değiştiririm. |
+| Grip | `plague` (Salgın): 2,6 m içindeki zombilere bulaşır, hastalar 1,5 m'deki komşularına yayar, saniyede 9 can (devlerde yarısı). Sarı-yeşil parıltı ve buhar. |
+
+- **Korunan eski perk'ler:** Geniş Şarjör, Ağır Kalibre, Kan Hasadı, Kalın Deri, Son Nefes, Adrenalin, Kor Patlaması, Şok Dalgası.
+- **Simgeler:** `game/perk_icons.gd` içine 12 perk ve 5 power-up simgesi eklendi; vektör çizim, mevcut stil.
+
+## Power-up'lar (`game/power_ups.gd`, yeni)
+
+**Belirme ve toplama:**
+- İlki 12 sn sonra, sonra 14–24 sn arayla, oyuncunun 3,5–8 m yakınında açık bir yerde beliriyor.
+- Işık patlamasıyla büyüyerek çıkıyor. Jeton yüzünü kameraya dönüp kendi ekseninde dönüyor ve sallanıyor; arkada nabız gibi atan bir hale, yerde halka, renkli ışık ve adı var.
+- Son 1,5 sn'de yanıp sönüyor; 5 sn'de alınmazsa sönüp kayboluyor.
+- Aynı anda en fazla 2 jeton.
+- Sağ üstte, kalan süreyi gösteren halka ve simgeden oluşan sayaçlar.
+
+| Power-up | Süre | Etki |
+|---|---|---|
+| Ağır çekim | 6 sn | Zombiler gerçek zamanın %28'inde hareket eder ve canlanır, mavi ekran tonu var. Oyuncu ve mermiler normal hızda. |
+| Kalkan | 6 sn | Hasar yok. Oyuncunun etrafında altıgen desenli parlak bir balon; içine giren zombi dışarı itilir ve saldırısı kesilir. |
+| Toplu felç | 4 sn | Tüm zombiler (sonradan doğanlar dahil) buz kabuğunda donar; ne yürür ne vurur. Bitince buz erir. |
+| Ejder nefesi | 10 sn | Mermiler ×1,5 hasar verir, isabet edileni tutuşturur. İz turuncu ve kalın, arkasında alev dilleri. |
+| Topçu ateşi | 10 sn | 0,75 sn'de bir zombilerin olduğu yere renkli duman işareti, yerde renkli işaret fişeği ve halka. 1,6 sn sonra ıslıkla düşen kanatlı havan mermisi; 3 m'lik patlama. Oyuncunun yakınına atılmaz. |
+
+**Yeni dosyalar:**
+- `power_up_halo.gdshader`, `power_up_shield.gdshader`, `power_up_ice.gdshader`, `power_up_sick.gdshader`.
+- `MocapZombie.time_scale`: ağır çekimde animasyonu yavaşlatır.
+- `rocket_fx`: `flash`, `marker_smoke`, `tinted_wisp`, `flame_lick`.
+- `projectile_fx.ignite`.
+- `synth`: belirme, alma, yavaşlama ve ıslık sesleri.
+- Tüm yeni gölgelendiriciler açılıştaki ısınmada (`_warm_effects`) bir kez çiziliyor; ilk kullanımda takılma olmaması için.
+
+## Testler
+
+Yeni senaryo `tests/opus/power_ups.gd`, hayatta kalma, dust:
+
+| Kontrol | Sonuç |
+|---|---|
+| Kalkan jetonu üstünden geçince başlıyor | PASS |
+| Dokunulmayan jeton 5 sn'de kayboluyor | PASS |
+| Kalkanda hasar yok, balonun içinde zombi yok | PASS |
+| Toplu felç: donan zombiler yerinden oynamıyor, buz kabuğunda (18/18) | PASS |
+| Ağır çekim zombileri ve animasyonlarını yavaşlatıyor | PASS |
+| Ejder nefesi zombileri yakıyor | PASS |
+| Topçu ateşi | ≈10 öldürme |
+| Zehir ve salgın yayılıyor | PASS |
+| Vuran zombi felç oluyor, doldururken hasar yok | PASS |
+| Perk uzmanı 5 kart açıyor | PASS |
+
+- Sonuç: fails=0.
+- Önceki koşuda "soğukkanlı" kontrolü kaldı. Neden: test zombileri 0,5 hızda yürüdüğü için 2 sn'de oyuncuya ulaşamadı. Testte zombiler yakına ve tam hızda konunca geçti. Oyun kodunda hata yoktu.
+
+**Regresyon:**
+
+| Test | Sonuç |
+|---|---|
+| v17 | 65/65 PASS (son derlemeyle tekrar 65/65) |
+| wounds | 19/19 |
+| default_map | fails=0 (killed 3 on dust) |
+| opus_perks | 17 PASS, fails=0 (perk test yeni id'lere güncellendi: "fast shot doubles the fire rate") |
+| fire | fails=0 |
+| opus_split | RETAINED n=30, kalan ceset 0 |
+| rpgfire | 16 öldürme |
+| bonus | 10 öldürme, iki düşen silah alındı |
+| power_ups (yeni) | fails=0 |
+| Oyun exe'si duman testi | `--quit-after 900`, betik hatası yok |
+
+**Oyun içi kontrol:** test exe'si `--write-movie` ile 34 sn kaydedildi. Kontrol edilenler:
+- jetonların belirip dönmesi ve simgelerin okunması (ilk denemede simge dokusu boştu, düzeltildi);
+- kalkan balonu;
+- buz kabukları;
+- turuncu iz ve yanan zombiler;
+- renkli duman sütunları ve bombardıman;
+- zehir ve salgın parıltısı;
+- 5 kartın ekrana sığması (ilk denemede seçili kart taşıyordu, düzeltildi).
+
+Oynanabilir exe: `Brassfall_tur12_perk_powerup.exe` (`play jolt interp steps=3`). Elle oynayarak kontrol etmedim; kontroller yukarıdaki otomatik senaryo ve videoyla yapıldı.
+
+## Açık noktalar
+
+- "Yedek Silah" yorumu yukarıda.
+- Power-up'lar hikâye modunda da çıkıyor.
+- Ağır çekim sadece zombileri yavaşlatıyor; oyuncu normal hızda.

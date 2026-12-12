@@ -52,6 +52,8 @@ var collapse_left := 0.0
 var has_crawl_strike := false
 # Locomotion posed every rendered frame instead of every physics tick (near, visible infected).
 var render_driven := false
+## The share of real time living infected move in: bullet time slows them, a freeze stops them.
+static var time_scale := 1.0
 var _render_state: StringName = &"idle"
 var _render_speed := 0.0
 var _render_continued := false
@@ -520,6 +522,7 @@ func play_death(direction: Vector3, crawling: bool) -> float:
 
 
 func _process(delta: float) -> void:
+	delta *= time_scale
 	if render_driven and not dead:
 		_advance_pose(delta)
 		_shape_gait(_render_state, _render_speed, delta)

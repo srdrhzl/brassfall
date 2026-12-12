@@ -125,6 +125,14 @@ func add_tracer(at: Vector3, rifle: bool, primary: bool) -> Tracer:
 	return tracer
 
 
+## Dragon's breath: the tracer burns hot orange and wider.
+func ignite(tracer: Tracer) -> void:
+	tracer.width *= 2.4
+	var material := streak_material.duplicate() as ShaderMaterial
+	material.set_shader_parameter("tint", Color(1.0, 0.42, 0.06, 1.0))
+	tracer.streak.material_override = material
+
+
 func blood_spray(point: Vector3, direction: Vector3, count: int, force := 1.0, surface: StringName = &"flesh") -> void:
 	# Render the visible jet with the same ballistic particles that mark the ground.
 	var axis := direction.normalized()
