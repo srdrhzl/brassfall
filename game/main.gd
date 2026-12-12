@@ -107,7 +107,8 @@ func _bind_inputs() -> void:
 		"sprint": [KEY_SHIFT], "crouch": [KEY_CTRL],
 		"aim_low": [], "aim_head": [], "aim_left": [], "aim_right": [], "aim_up": [], "aim_down": [],
 		"fire": [KEY_SPACE], "reload": [KEY_R], "interact": [KEY_F],
-		"switch_weapon": [KEY_TAB], "pause_game": [KEY_ESCAPE], "perk_menu": [KEY_Q]
+		"switch_weapon": [KEY_TAB], "pause_game": [KEY_ESCAPE], "perk_menu": [KEY_Q],
+		"throw_grenade": [KEY_G]
 	}
 	for action: String in bindings:
 		if not InputMap.has_action(action):
@@ -119,6 +120,9 @@ func _bind_inputs() -> void:
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_LEFT
 	InputMap.action_add_event("fire", click)
+	var lob := InputEventMouseButton.new()
+	lob.button_index = MOUSE_BUTTON_RIGHT
+	InputMap.action_add_event("throw_grenade", lob)
 	var axes := {
 		"move_left": [JOY_AXIS_LEFT_X,-1], "move_right": [JOY_AXIS_LEFT_X,1],
 		"move_up": [JOY_AXIS_LEFT_Y,-1], "move_down": [JOY_AXIS_LEFT_Y,1],
@@ -140,6 +144,9 @@ func _bind_inputs() -> void:
 	var dpad := InputEventJoypadButton.new()
 	dpad.button_index = JOY_BUTTON_DPAD_UP
 	InputMap.action_add_event("perk_menu", dpad)
+	var lob_pad := InputEventJoypadButton.new()
+	lob_pad.button_index = JOY_BUTTON_DPAD_DOWN
+	InputMap.action_add_event("throw_grenade", lob_pad)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause_game") and is_instance_valid(run):

@@ -134,3 +134,68 @@ static func whomp() -> AudioStreamWAV:
 		samples[i] = sin(TAU * (60.0 + 40.0 * exp(-t * 10.0)) * t) * exp(-t * 7.0) + air * 0.6 * exp(-t * 9.0)
 	_cache.whomp = _stream(samples, 0.85)
 	return _cache.whomp
+
+
+## An RPG-7 launch: the booster's thump and crack, then the roar of the motor rushing away.
+static func rocket_launch() -> AudioStreamWAV:
+	if _cache.has("rocket"):
+		return _cache.rocket
+	var length := 1.3
+	var samples := PackedFloat32Array()
+	samples.resize(int(length * RATE))
+	var noise := RandomNumberGenerator.new()
+	noise.seed = 77
+	var low := 0.0
+	var band := 0.0
+	for i in samples.size():
+		var t := float(i) / RATE
+		var n := noise.randf_range(-1.0, 1.0)
+		low = lerpf(low, n, 0.05)
+		band = lerpf(band, n, 0.4)
+		var thump := sin(TAU * (52.0 + 130.0 * exp(-t * 24.0)) * t) * exp(-t * 8.0)
+		var crack := n * exp(-t * 38.0)
+		var roar := (band - low) * smoothstep(0.0, 0.06, t) * exp(-t * 2.4)
+		samples[i] = thump * 1.1 + crack * 0.7 + roar * 1.7 + low * 1.6 * exp(-t * 5.0)
+	_cache.rocket = _stream(samples, 0.92)
+	return _cache.rocket
+
+
+## A grenade leaving the hand: the pin's ping, the spoon's flick and a short swish.
+static func grenade_throw() -> AudioStreamWAV:
+	if _cache.has("grenade_throw"):
+		return _cache.grenade_throw
+	var length := 0.42
+	var samples := PackedFloat32Array()
+	samples.resize(int(length * RATE))
+	var noise := RandomNumberGenerator.new()
+	noise.seed = 31
+	var low := 0.0
+	for i in samples.size():
+		var t := float(i) / RATE
+		var n := noise.randf_range(-1.0, 1.0)
+		low = lerpf(low, n, 0.18)
+		var ping := sin(TAU * 2650.0 * t) * exp(-t * 55.0) + sin(TAU * 4120.0 * t) * exp(-t * 70.0) * 0.5
+		var flick := sin(TAU * 1800.0 * (t - 0.06)) * exp(-maxf(0.0, t - 0.06) * 90.0) * (1.0 if t > 0.06 else 0.0)
+		var swish := (n - low) * sin(PI * clampf((t - 0.12) / 0.28, 0.0, 1.0)) * 0.8
+		samples[i] = ping * 0.6 + flick * 0.45 + swish
+	_cache.grenade_throw = _stream(samples, 0.8)
+	return _cache.grenade_throw
+
+
+## A grenade's metal body striking the ground.
+static func grenade_bounce() -> AudioStreamWAV:
+	if _cache.has("grenade_bounce"):
+		return _cache.grenade_bounce
+	var length := 0.3
+	var samples := PackedFloat32Array()
+	samples.resize(int(length * RATE))
+	var noise := RandomNumberGenerator.new()
+	noise.seed = 53
+	for i in samples.size():
+		var t := float(i) / RATE
+		var n := noise.randf_range(-1.0, 1.0)
+		var clank := sin(TAU * 1340.0 * t) * exp(-t * 34.0) + sin(TAU * 2210.0 * t) * exp(-t * 46.0) * 0.6 + sin(TAU * 3570.0 * t) * exp(-t * 60.0) * 0.35
+		var thud := sin(TAU * 140.0 * t) * exp(-t * 30.0)
+		samples[i] = clank * 0.7 + thud * 0.6 + n * exp(-t * 80.0) * 0.4
+	_cache.grenade_bounce = _stream(samples, 0.75)
+	return _cache.grenade_bounce

@@ -29,6 +29,10 @@ const Perks := preload("res://game/perks.gd")
 const PerkPicker := preload("res://game/perk_picker.gd")
 const Synth := preload("res://game/synth.gd")
 const FireFx := preload("res://game/fire_fx.gd")
+const RPG7 := preload("res://game/rpg7.gd")
+const RocketFx := preload("res://game/rocket_fx.gd")
+const CarrierGear := preload("res://game/carrier_gear.gd")
+const Grenade := preload("res://game/grenade.gd")
 const CORPSE_LIMIT := 16
 enum HitRegion { LEFT_CALF = -1, TORSO = 0, RIGHT_CALF = 1, HEAD = 2, LEFT_FOREARM = 3, RIGHT_FOREARM = 4, LEFT_UPPER_ARM = 5, RIGHT_UPPER_ARM = 6, LEFT_THIGH = 7, RIGHT_THIGH = 8 }
 
@@ -55,6 +59,35 @@ const CAPACITY := [8, 24, 32, 30, 24, 60, 1, 60, 17, 7, 2, 5]
 const DAMAGE_POINTS := [10, 5, 2, 4, 6, 6, 10, 10, 5, 5, 10, 10]
 const RATE_FACTOR := [1.0, 1.6, 3.0, 2.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0]
 const BLAST_RADIUS := 5.0
+# RPG-7: the blast covers one circle of 20 honeycomb cells; the fireball is a fuel barrel's.
+const ROCKET_RADIUS := 4.2
+const ROCKET_LOOK := 3.4
+const ROCKET_RANGE := 45.0
+# Closer aim points are pushed out to this distance, so a round never lands at the gunner's feet.
+const ROCKET_MIN_RANGE := 4.6
+const ROCKET_LAUNCH_SPEED := 20.0
+const ROCKET_TOP_SPEED := 46.0
+const ROCKET_BOOST := 95.0
+const ROCKET_INTERVAL := 0.6
+const ROCKET_RELOAD := 2.3
+## Bonus weapons come off turned soldiers (the RPG-7) and security guards (grenades): one
+## carrier in every few infected, and what they drop is picked up by walking over it.
+const CARRIER_EVERY := 9
+const ROCKET_PICKUP := 3
+const GRENADE_PICKUP := 3
+const DROP_LIFE := 45.0
+const PICKUP_REACH := 1.8
+## A grenade bursts a notch below a rocket: a smaller cell field and fireball.
+const GRENADE_RADIUS := 3.3
+const GRENADE_LOOK := 2.7
+const GRENADE_RANGE := 15.0
+const GRENADE_FUSE := 1.75
+const GRENADE_GRAVITY := 24.0
+const GRENADE_SCALE := 3.4
+const GRENADE_INTERVAL := 0.5
+# The launcher in the weapon mount: grip in the right hand, heat guard on the shoulder.
+const LAUNCHER_OFFSET := Vector3(0.0, 0.085, 0.09)
+const WEAPON_LOADOUTS := [0, 1, 6]
 const HIT_RADIUS := 0.47
 const WALKER_RADIUS := 0.42
 const SHOTGUN_FULL_RANGE := 15.0
@@ -117,6 +150,9 @@ class Fighter extends Node3D:
 	var bulk := 1.0
 	var pace := 1.0
 	var attack := 0.0
+	## A carried bonus weapon (CarrierGear.Kind) and its model in the infected's hand.
+	var bonus := 0
+	var bonus_model: Node3D
 	var hunger := 0.0
 	var chasing := false
 	var crawling := false
@@ -158,6 +194,8 @@ class Projectile:
 	# Share of full damage left after piercing bodies, and the bodies already pierced.
 	var power := 1.0
 	var pierced: Array = []
+	# An RPG round's flight in rocket_fx.
+	var flight
 
 var mode := "story"
 var chapter_index := 0
@@ -223,6 +261,24 @@ var enemies: Array[Fighter] = []
 var projectiles: Array[Projectile] = []
 var combat_glow := preload("res://game/combat_glow.gd").new()
 var fire_fx := FireFx.new()
+var rocket_fx := RocketFx.new()
+# The RPG-7 on the hero; shown while it is the selected weapon.
+var launcher: Node3D
+var has_launcher := false
+## Rockets beyond the one in the tube, and grenades in hand.
+var rocket_stock := 0
+var grenades := 0
+var grenade_delay := 0.0
+var grenade_aiming := false
+var grenade_hud: Label
+var throw_voice: AudioStreamPlayer
+var bounce_voice: AudioStreamPlayer
+## Dropped bonus weapons {node, kind, ring, age} and grenades in flight
+## {node, velocity, fuse, axis}.
+var bonus_drops: Array[Dictionary] = []
+var thrown: Array[Dictionary] = []
+var carriers_spawned := 0
+var carrier_wait := 3
 ## Zombies on fire: seconds of burning left and damage not yet applied.
 var burning := {}
 var fire_sting := 0.0
@@ -342,6 +398,8 @@ func _ready() -> void:
 	add_child(combat_glow)
 	add_child(fire_fx)
 	fire_fx.setup(camera, random)
+	add_child(rocket_fx)
+	rocket_fx.setup(fire_fx, random, ProjectileFX.FLOOR_Y)
 	add_child(gun_vfx)
 	add_child(casings)
 	add_child(remains)
@@ -398,6 +456,7 @@ func _warm_infected() -> void:
 		var rig := MocapZombie.attach(holder, false, style)
 		if rig != null and rig.outfit != null:
 			WaistSplit.prepare(rig.outfit.mesh)
+			CarrierGear.fit(rig)
 	holder.free()
 	for kind in InfectedCreatures.KINDS:
 		InfectedCreatures.prepare(kind)
@@ -437,11 +496,26 @@ func _warm_effects() -> void:
 	# The level-up glow and shock ring use their own additive material; compile it here.
 	_ring(spot, Color("#f2b04e"), 2.0, 0.3)
 	_light_pillar(spot)
-	for index in [0, 1]:
+	for index in [0, 1, 2]:
 		_set_weapon(index)
 		_aim_weapon()
 		fire_delay = 0.0
 		_fire()
+	rocket_fx.honeycomb(spot, ROCKET_RADIUS)
+	rocket_fx.honeycomb(spot, GRENADE_RADIUS)
+	rocket_fx.show_preview(spot, ROCKET_RADIUS, true)
+	var kept_rockets := rocket_stock
+	var kept_grenades := grenades
+	for kind in [CarrierGear.Kind.ROCKET, CarrierGear.Kind.GRENADE]:
+		_spawn_bonus(kind, spot + Vector3(3.0, 0.0, 2.0 * kind), null)
+		temporary.append(bonus_drops.pop_back().node)
+	grenades = 1
+	_throw_grenade(spot + Vector3(0.0, 0.0, -3.0))
+	temporary.append(thrown.pop_back().node)
+	rocket_stock = kept_rockets
+	grenades = kept_grenades
+	grenade_delay = 0.0
+	rocket_fx._process(1.0 / 60.0)
 	casings.eject(_ejection_port(false), false, Vector3.ZERO)
 	_process_projectiles(1.0 / 60.0)
 	for kind in 3:
@@ -451,6 +525,8 @@ func _warm_effects() -> void:
 			victim.free()
 			continue
 		victim.zombie_rig.locomote(&"walk", 0.4, 0.2)
+		if kind < 2:
+			victim.bonus_model = CarrierGear.equip(victim.zombie_rig, kind + 1)
 		var torso := victim.zombie_rig.torso_segment()
 		var point := torso[0].lerp(torso[1], 0.26)
 		victim.zombie_rig.mark_entry(point, Vector3.RIGHT, HitRegion.TORSO)
@@ -493,6 +569,8 @@ func _warm_effects() -> void:
 	for projectile in projectiles:
 		_finish_tracer(projectile)
 	projectiles.clear()
+	rocket_fx.clear()
+	rocket_fx.show_preview(spot, ROCKET_RADIUS, false)
 	projectile_fx.wounds.resize(kept_wounds)
 	projectile_fx.spray_slot = kept_spray
 	landing_fx.cursor = kept_dust
@@ -552,8 +630,15 @@ func _input(event: InputEvent) -> void:
 		_open_perks()
 		get_viewport().set_input_as_handled()
 		return
-	if not ended and has_rifle and event.is_action_pressed("switch_weapon"):
-		_set_weapon(1 - selected_weapon)
+	if not ended and event.is_action_pressed("switch_weapon"):
+		var next := _next_weapon()
+		if next != selected_weapon:
+			_set_weapon(next)
+		get_viewport().set_input_as_handled()
+	elif not ended and event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_1, KEY_2, KEY_3]:
+		var slot := [KEY_1, KEY_2, KEY_3].find(event.keycode)
+		if slot != selected_weapon and _weapon_available(slot):
+			_set_weapon(slot)
 		get_viewport().set_input_as_handled()
 	if event is InputEventJoypadMotion and absf(event.axis_value) > 0.32:
 		using_pad = true
@@ -586,6 +671,8 @@ func _physics_process(delta: float) -> void:
 	combat_glow.advance(delta)
 	_process_effects(delta)
 	_process_projectiles(delta)
+	_process_thrown(delta)
+	_tend_bonus_drops(delta)
 	if ended:
 		return
 	if Input.is_action_just_pressed("interact"):
@@ -890,7 +977,13 @@ func _process_weapon(delta: float) -> void:
 	if reload_delay > 0.0:
 		reload_delay -= delta
 		if reload_delay <= 0.0:
-			ammo[loadout] = _capacity(loadout)
+			if loadout == Loadout.ROCKET:
+				var loaded := mini(_capacity(loadout) - ammo[loadout], rocket_stock)
+				ammo[loadout] += loaded
+				rocket_stock -= loaded
+			else:
+				ammo[loadout] = _capacity(loadout)
+			_show_loaded_round()
 	if Input.is_action_just_pressed("reload"):
 		_start_reload()
 	if player.mocap != null: player.mocap.reload_left = maxf(0.0,reload_delay)
@@ -905,16 +998,31 @@ func _process_weapon(delta: float) -> void:
 		else:
 			_fire()
 	fire_delay = maxf(0.0, fire_delay)
+	if loadout == Loadout.ROCKET and ammo[loadout] == 0 and fire_delay <= 0.0 and reload_delay <= 0.0:
+		if rocket_stock > 0:
+			_start_reload()
+		else:
+			# The last rocket is gone: drop the empty tube and go back to the guns.
+			has_launcher = false
+			_set_weapon(1 if has_rifle else 0)
+	_process_grenade_input(delta)
+	if grenade_aiming:
+		rocket_fx.show_preview(_grenade_aim_point(), GRENADE_RADIUS, true)
+	else:
+		rocket_fx.show_preview(_rocket_aim_point(), ROCKET_RADIUS, loadout == Loadout.ROCKET and not ended and ammo[loadout] > 0 and reload_delay <= 0.0)
 
 
 func _start_reload() -> void:
 	if loadout == Loadout.TURRET or reload_delay > 0.0 or ammo[loadout] >= _capacity(loadout):
 		return
+	if loadout == Loadout.ROCKET and rocket_stock <= 0:
+		return
 	var quicker := perks.reload_scale() if perks != null else 1.0
-	reload_delay = CombatAudio.RELOAD_TIMES[selected_weapon] * quicker
+	var rocket := loadout == Loadout.ROCKET
+	reload_delay = (ROCKET_RELOAD if rocket else CombatAudio.RELOAD_TIMES[selected_weapon]) * quicker
 	reload_sound.stream = CombatAudio.reload_clip(selected_weapon == 1)
 	# Quick hands also hurry the sound, but only so far before it turns comic.
-	reload_sound.pitch_scale = minf(1.3, 1.0 / quicker)
+	reload_sound.pitch_scale = minf(1.3, 1.0 / quicker) * (0.72 if rocket else 1.0)
 	reload_sound.play()
 	if perks != null and perks.rank("shock") > 0:
 		_shockwave(player.global_position, perks.shock_radius(), perks.rank("shock") >= 2)
@@ -922,6 +1030,9 @@ func _start_reload() -> void:
 
 
 func _fire() -> void:
+	if loadout == Loadout.ROCKET:
+		_fire_rocket()
+		return
 	ammo[loadout] -= 1
 	shots_fired += 1
 	var rifle := selected_weapon == 1
@@ -1059,6 +1170,10 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 func _process_projectiles(delta: float) -> void:
 	for index in range(projectiles.size() - 1, -1, -1):
 		var projectile := projectiles[index]
+		if projectile.loadout == Loadout.ROCKET:
+			if not _advance_rocket(projectile, delta):
+				projectiles.remove_at(index)
+			continue
 		var remaining_time := delta
 		while remaining_time > 0.0:
 			var speed := projectile.speed
@@ -1081,8 +1196,6 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 	if step <= 0.0:
 		_finish_tracer(projectile)
 		return false
-	if projectile.loadout == Loadout.ROCKET:
-		return _advance_rocket(projectile, step, delta)
 	var straight_range := DISTANT
 	if projectile.loadout != Loadout.SCOPED_AR and not projectile.spread_applied:
 		if projectile.traveled < straight_range - 0.00001:
@@ -1183,28 +1296,314 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 	return true
 
 
-func _advance_rocket(projectile: Projectile, step: float, delta: float) -> bool:
-	projectile.position += projectile.direction * step
+func _fire_rocket() -> void:
+	ammo[loadout] -= 1
+	shots_fired += 1
+	fire_delay += ROCKET_INTERVAL / _rate_scale()
+	recoil = 1.0
+	shot_voices[2].play()
+	var muzzle := _weapon_muzzle()
+	var forward := -muzzle_marker.global_basis.z.normalized()
+	var landing := _rocket_aim_point()
+	var direction := muzzle.direction_to(landing)
+	# The round leaves along the tube's heading; a target off to the side is missed, not chased.
+	# It may dip, though: the gunner aims at the ground under the cursor.
+	var heading := Vector2(forward.x, forward.z).normalized()
+	if direction.is_zero_approx() or heading.dot(Vector2(direction.x, direction.z).normalized()) < cos(deg_to_rad(12.0)):
+		var across := Vector2(landing.x - muzzle.x, landing.z - muzzle.z).length()
+		direction = Vector3(heading.x * across, landing.y - muzzle.y, heading.y * across).normalized()
+	var projectile := Projectile.new()
+	projectile.loadout = Loadout.ROCKET
+	projectile.shot_position = player.global_position
+	projectile.position = muzzle
+	projectile.segment_origin = muzzle
+	projectile.direction = direction
+	projectile.reach = ROCKET_RANGE
+	projectile.speed = ROCKET_LAUNCH_SPEED
+	projectile.salvo = salvo
+	projectile.pellet_count = 1
+	projectile.flight = rocket_fx.launch(muzzle, direction, launcher.global_basis.get_scale().x if is_instance_valid(launcher) else 1.0)
+	projectiles.append(projectile)
+	salvo += 1
+	_show_loaded_round()
+	if is_instance_valid(launcher):
+		var exhaust := launcher.get_node(^"Exhaust") as Node3D
+		rocket_fx.backblast(exhaust.global_position, launcher.global_basis.z, muzzle, direction, launcher.global_basis.get_scale().x)
+	if is_instance_valid(player.mocap):
+		player.mocap.play_shot(false)
+	camera_shake = maxf(camera_shake, 0.2)
+
+
+## Where the next round lands: the walker or the ground under the cursor (the stick's aim point
+## on a pad), pushed out to a safe distance if it is too close.
+func _rocket_aim_point() -> Vector3:
+	var target := weapon_target
+	if aiming_at_cursor:
+		var screen := get_viewport().get_mouse_position()
+		var origin := camera.project_ray_origin(screen)
+		var ray := camera.project_ray_normal(screen)
+		target = origin + ray * ((ProjectileFX.FLOOR_Y - origin.y) / minf(ray.y, -0.001))
+		var nearest := origin.distance_to(target)
+		for enemy in enemies:
+			var interval := _shot_interval(origin, ray, enemy)
+			if interval.x < nearest:
+				nearest = interval.x
+				target = origin + ray * ((interval.x + interval.y) * 0.5)
+	var from := player.global_position
+	var flat := Vector2(target.x - from.x, target.z - from.z)
+	if flat.length() < ROCKET_MIN_RANGE:
+		var heading := flat.normalized() if flat.length() > 0.05 else Vector2(aim.x, aim.z).normalized()
+		target = Vector3(from.x + heading.x * ROCKET_MIN_RANGE, ProjectileFX.FLOOR_Y, from.z + heading.y * ROCKET_MIN_RANGE)
+	return target
+
+
+# A round flies until it meets the ground, a wall or prop, a walker or an animal, or its range ends.
+func _advance_rocket(projectile: Projectile, delta: float) -> bool:
+	projectile.speed = minf(ROCKET_TOP_SPEED, projectile.speed + ROCKET_BOOST * delta)
+	var start := projectile.position
+	var direction := projectile.direction
+	var step := minf(projectile.speed * delta, projectile.reach - projectile.traveled)
+	var struck := false
+	var contact := _surface_contact(start, direction, step)
+	if not contact.is_empty():
+		var point: Vector3 = contact.position
+		step = clampf((point - start).dot(direction), 0.0, step)
+		struck = true
+	var end := start + direction * step
+	var sweep := Rect2(Vector2(start.x, start.z), Vector2.ZERO).expand(Vector2(end.x, end.z)).grow(3.0)
+	for enemy in enemies:
+		var at := enemy.global_position
+		if not sweep.has_point(Vector2(at.x, at.z)):
+			continue
+		var interval := _shot_interval(start, direction, enemy)
+		if interval.x <= step:
+			step = maxf(0.0, interval.x)
+			struck = true
+	if creatures.alive_count() > 0:
+		var beast := creatures.ray_hit(start, direction, step)
+		if not beast.is_empty():
+			step = maxf(0.0, float(beast.t))
+			struck = true
+	projectile.position = start + direction * step
 	projectile.traveled += step
-	if projectile.tracer != null:
-		projectile.tracer.draw_segment(projectile.position - projectile.direction * minf(0.95, projectile.traveled), projectile.position)
-		combat_glow.move_projectile(projectile.tracer.get_instance_id(), projectile.position, projectile.direction)
-	projectile.trail_clock -= delta
-	if projectile.trail_clock <= 0.0:
-		projectile.trail_clock = 0.045
-		var plume := _mesh(self, sphere_geometry, to_local(projectile.position), Vector3.ONE * 0.18, _material(Color("#99948c")))
-		effects.append({"node": plume, "time": 0.42, "kind": "rocket_smoke"})
-		var flame := _mesh(self, sphere_geometry, to_local(projectile.position), Vector3.ONE * 0.23, _material(Color("#ffb34f"), true))
-		effects.append({"node": flame, "time": 0.07, "kind": "rocket_flame"})
-	if projectile.traveled < projectile.reach - 0.00001:
-		return true
-	_explode(projectile.position, BLAST_RADIUS, FireFx.Blast.ROCKET)
-	_finish_tracer(projectile)
-	return false
+	rocket_fx.move(projectile.flight, projectile.position, direction)
+	if struck or projectile.traveled >= projectile.reach - 0.00001:
+		_detonate_rocket(projectile)
+		return false
+	return true
+
+
+func _detonate_rocket(projectile: Projectile) -> void:
+	rocket_fx.detonate(projectile.flight)
+	_explode(projectile.position, ROCKET_RADIUS, FireFx.Blast.FUEL, ROCKET_LOOK)
+	rocket_fx.honeycomb(projectile.position, ROCKET_RADIUS)
+	camera_shake = maxf(camera_shake, 0.55)
+
+
+func _show_loaded_round() -> void:
+	if is_instance_valid(launcher):
+		(launcher.get_node(^"Rocket") as Node3D).visible = ammo[Loadout.ROCKET] > 0
+
+
+## Turns a walker into a soldier with an RPG-7 or a guard with grenades.
+func _arm_carrier(enemy: Fighter, kind: int) -> void:
+	var weapon := CarrierGear.equip(enemy.zombie_rig, kind)
+	if weapon == null:
+		return
+	enemy.bonus = kind
+	enemy.bonus_model = weapon
+	carriers_spawned += 1
+	_world_label(enemy, CarrierGear.NAMES[kind], 2.72, Color("#f2b04e") if kind == CarrierGear.Kind.ROCKET else Color("#d9e04a"))
+	_show_feedback("Dönüşmüş asker yaklaşıyor · RPG-7" if kind == CarrierGear.Kind.ROCKET else "Dönüşmüş güvenlik görevlisi · el bombası")
+
+
+## The carrier's weapon falls where it died and waits on a ring to be walked over.
+func _spawn_bonus(kind: int, location: Vector3, carried: Node3D) -> void:
+	var drop := Node3D.new()
+	drop.position = Vector3(location.x, ProjectileFX.FLOOR_Y, location.z)
+	add_child(drop)
+	var model := carried
+	if is_instance_valid(model):
+		model.reparent(drop, true)
+	else:
+		model = RPG7.build() if kind == CarrierGear.Kind.ROCKET else Grenade.build()
+		drop.add_child(model)
+		model.scale = Vector3.ONE * CarrierGear.WEAPON_SCALE
+		model.position.y = 1.4
+	var release := model.global_transform
+	drop.global_position = Vector3(release.origin.x, drop.global_position.y, release.origin.z)
+	model.global_transform = release
+	# Fall flat: the tube on its side, the grenade on its flank.
+	var start_rotation := model.quaternion
+	var length := -model.basis.z if kind == CarrierGear.Kind.ROCKET else model.basis.y
+	if Vector2(length.x, length.z).length_squared() < 0.001:
+		length = model.basis.x
+	var yaw := atan2(-length.x, -length.z)
+	var rest_rotation := Quaternion(Vector3.UP, yaw) * (Quaternion(Vector3.BACK, PI * 0.5) if kind == CarrierGear.Kind.ROCKET else Quaternion(Vector3.RIGHT, -PI * 0.5))
+	var start_y := model.position.y
+	var model_scale := model.scale
+	var settle := func(progress: float) -> void:
+		model.quaternion = start_rotation.slerp(rest_rotation, progress)
+		model.scale = model_scale
+		var floor := _lowest_point(model)
+		model.position.y = floor + maxf(0.0, start_y - floor) * (1.0 - progress * progress)
+	var drop_time := maxf(0.12, sqrt(2.0 * maxf(0.0, start_y) / 9.8))
+	var fall := model.create_tween()
+	fall.set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
+	fall.tween_method(settle, 0.0, 1.0, drop_time)
+	var color := Color("#f2b04e") if kind == CarrierGear.Kind.ROCKET else Color("#d9e04a")
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.62
+	ring.outer_radius = 0.69
+	var glow := _mesh(drop, ring, Vector3(0, 0.04, 0), Vector3.ONE, _material(color, true))
+	_world_label(drop, "RPG-7  +%d ROKET" % ROCKET_PICKUP if kind == CarrierGear.Kind.ROCKET else "EL BOMBASI  +%d" % GRENADE_PICKUP, 1.2, color)
+	bonus_drops.append({"node": drop, "kind": kind, "ring": glow, "age": 0.0})
+	_show_feedback("RPG-7 düştü · üstünden geçip al" if kind == CarrierGear.Kind.ROCKET else "El bombaları düştü · üstünden geçip al")
+
+
+# How far below its origin a model reaches, in its parent's frame: what it rests on.
+func _lowest_point(model: Node3D) -> float:
+	var lowest := 0.0
+	var attitude := Transform3D(model.basis, Vector3.ZERO)
+	for child in model.find_children("*", "MeshInstance3D", true, false):
+		var mesh := child as MeshInstance3D
+		var local := model.global_transform.affine_inverse() * mesh.global_transform
+		var bounds: AABB = (attitude * local) * mesh.get_aabb()
+		lowest = minf(lowest, bounds.position.y)
+	return -lowest
+
+
+func _tend_bonus_drops(delta: float) -> void:
+	for entry in bonus_drops.duplicate():
+		var drop: Node3D = entry.node
+		entry.age += delta
+		var left: float = DROP_LIFE - entry.age
+		var ring: Node3D = entry.ring
+		ring.scale = Vector3.ONE * (1.0 + 0.08 * sin(entry.age * 5.0))
+		drop.visible = left > 6.0 or fposmod(entry.age * 4.0, 1.0) < 0.6
+		var at := drop.global_position
+		var reach := Vector2(at.x - player.global_position.x, at.z - player.global_position.z).length()
+		if reach < PICKUP_REACH and player.hp > 0:
+			bonus_drops.erase(entry)
+			_collect_bonus(int(entry.kind), at)
+			drop.queue_free()
+		elif left <= 0.0:
+			bonus_drops.erase(entry)
+			drop.queue_free()
+
+
+func _collect_bonus(kind: int, at: Vector3) -> void:
+	var color := Color("#f2b04e") if kind == CarrierGear.Kind.ROCKET else Color("#d9e04a")
+	if kind == CarrierGear.Kind.ROCKET:
+		rocket_stock += ROCKET_PICKUP
+		if ammo[Loadout.ROCKET] == 0 and rocket_stock > 0:
+			ammo[Loadout.ROCKET] = 1
+			rocket_stock -= 1
+		has_launcher = true
+		if selected_weapon != 2:
+			_set_weapon(2)
+		_show_loaded_round()
+		_show_feedback("RPG-7 alındı · %d roket" % (ammo[Loadout.ROCKET] + rocket_stock))
+	else:
+		grenades += GRENADE_PICKUP
+		_show_feedback("El bombası +%d · G ya da sağ tık ile fırlat" % GRENADE_PICKUP)
+	if hud_fx != null:
+		hud_fx.popup(at + Vector3.UP * 1.6, "RPG-7" if kind == CarrierGear.Kind.ROCKET else "BOMBA ×%d" % grenades, color, true)
+	if is_instance_valid(reload_sound):
+		reload_sound.stream = CombatAudio.reload_clip(false)
+		reload_sound.pitch_scale = 1.25
+		reload_sound.play()
+
+
+## Holding the grenade key shows where it will land; letting go throws it.
+func _process_grenade_input(delta: float) -> void:
+	grenade_delay = maxf(0.0, grenade_delay - delta)
+	if not InputMap.has_action("throw_grenade"):
+		return
+	var held := Input.is_action_pressed("throw_grenade") and grenades > 0 and not ended
+	if held:
+		grenade_aiming = true
+	elif grenade_aiming:
+		grenade_aiming = false
+		if grenades > 0 and grenade_delay <= 0.0:
+			_throw_grenade(_grenade_aim_point())
+
+
+func _grenade_aim_point() -> Vector3:
+	var target := _rocket_aim_point()
+	target.y = ProjectileFX.FLOOR_Y
+	var from := player.global_position
+	var offset := Vector2(target.x - from.x, target.z - from.z)
+	if offset.length() > GRENADE_RANGE:
+		offset = offset.normalized() * GRENADE_RANGE
+	return Vector3(from.x + offset.x, ProjectileFX.FLOOR_Y, from.z + offset.y)
+
+
+func _throw_grenade(target: Vector3) -> void:
+	grenades -= 1
+	grenade_delay = GRENADE_INTERVAL
+	var heading := Vector3(target.x - player.global_position.x, 0.0, target.z - player.global_position.z)
+	heading = heading.normalized() if heading.length_squared() > 0.01 else -player.global_basis.z
+	var start := player.global_position + Vector3.UP * 2.5 + heading * 0.5 + heading.cross(Vector3.UP) * -0.35
+	var node := Grenade.armed()
+	node.scale = Vector3.ONE * GRENADE_SCALE
+	add_child(node)
+	node.global_position = start
+	var across := Vector2(target.x - start.x, target.z - start.z).length()
+	var time := clampf(across / 13.0, 0.42, 1.05)
+	var velocity := (target - start) / time
+	velocity.y += 0.5 * GRENADE_GRAVITY * time
+	thrown.append({"node": node, "velocity": velocity, "fuse": GRENADE_FUSE, "axis": heading.cross(Vector3.UP).normalized()})
+	if is_instance_valid(player.mocap):
+		player.mocap.kick = -0.32
+	if is_instance_valid(throw_voice):
+		throw_voice.play()
+
+
+# Grenades arc, bounce and roll until their fuse runs out.
+func _process_thrown(delta: float) -> void:
+	for entry in thrown.duplicate():
+		var node: Node3D = entry.node
+		var velocity: Vector3 = entry.velocity
+		velocity.y -= GRENADE_GRAVITY * delta
+		var at := node.global_position + velocity * delta
+		var rest := ProjectileFX.FLOOR_Y + Grenade.RADIUS * GRENADE_SCALE
+		if at.y < rest:
+			at.y = rest
+			if velocity.y < -2.5:
+				velocity = Vector3(velocity.x * 0.42, -velocity.y * 0.3, velocity.z * 0.42)
+				if is_instance_valid(bounce_voice):
+					bounce_voice.pitch_scale = random.randf_range(0.9, 1.15)
+					bounce_voice.play()
+				landing_fx.impact(at)
+			else:
+				velocity.y = 0.0
+				velocity.x *= exp(-3.5 * delta)
+				velocity.z *= exp(-3.5 * delta)
+		node.global_position = at
+		var flat := Vector2(velocity.x, velocity.z).length()
+		node.rotate(entry.axis, -flat * delta / (Grenade.RADIUS * GRENADE_SCALE) * (1.0 if at.y <= rest + 0.001 else 0.45))
+		entry.velocity = velocity
+		entry.fuse -= delta
+		entry.wisp = float(entry.get("wisp", 0.0)) + delta
+		if entry.wisp > 0.045:
+			entry.wisp = 0.0
+			rocket_fx.fuse_wisp(at + node.global_basis.y.normalized() * 0.07 * GRENADE_SCALE, GRENADE_SCALE / 2.4)
+		if entry.fuse <= 0.0:
+			thrown.erase(entry)
+			_detonate_grenade(at, node)
+
+
+func _detonate_grenade(at: Vector3, node: Node3D) -> void:
+	node.queue_free()
+	var center := Vector3(at.x, ProjectileFX.FLOOR_Y, at.z)
+	_explode(center, GRENADE_RADIUS, FireFx.Blast.FUEL, GRENADE_LOOK)
+	rocket_fx.honeycomb(center, GRENADE_RADIUS)
+	camera_shake = maxf(camera_shake, 0.42)
 
 
 # Rockets and barrels: kills walkers and animals in reach, hurts the player, throws props.
-func _explode(center: Vector3, radius: float, kind: int) -> void:
+func _explode(center: Vector3, radius: float, kind: int, look := -1.0) -> void:
 	var ground := Vector2(center.x, center.z)
 	for enemy: Fighter in enemies.duplicate():
 		var at := enemy.global_position
@@ -1220,7 +1619,7 @@ func _explode(center: Vector3, radius: float, kind: int) -> void:
 	_play_blast(center, 0.0)
 	for heading in 3:
 		_add_sparks(to_local(center) + Vector3.UP * 0.4, Vector3(1, 0, 0).rotated(Vector3.UP, heading * TAU / 3.0), 10)
-	fire_fx.explosion(center, radius, kind)
+	fire_fx.explosion(center, radius if look < 0.0 else look, kind)
 
 
 func _barrel_blast(center: Vector3, radius: float) -> void:
@@ -1823,9 +2222,15 @@ func _spawn_enemy() -> void:
 	enemy.pose_phase = wave_spawned % 12
 	if enemy.zombie_rig != null:
 		enemy.zombie_rig.gait_style = random.randi_range(0,4)
+		# Carriers are picked among plain walkers, so the sprinter share of a wave is untouched.
+		if not officer and not enemy.sprinter:
+			carrier_wait -= 1
+		if not officer and not enemy.sprinter and carrier_wait <= 0:
+			carrier_wait = CARRIER_EVERY
+			_arm_carrier(enemy, CarrierGear.Kind.ROCKET if carriers_spawned % 2 == 0 else CarrierGear.Kind.GRENADE)
 		enemy.leaper = wave >= 3 and enemy.sprinter and floori((wave_spawned+1)*Survival.composition(wave).y/float(maxi(1,wave_quota))) % 3 == 1
 		if enemy.leaper: enemy.zombie_rig.make_leaper()
-		if mode == "survival" and not officer and not enemy.leaper and not enemy.sprinter and random.randf() < Survival.giant_share(wave):
+		if mode == "survival" and not officer and enemy.bonus == 0 and not enemy.leaper and not enemy.sprinter and random.randf() < Survival.giant_share(wave):
 			_make_giant(enemy)
 	enemies.append(enemy)
 	wave_spawned += 1
@@ -2214,6 +2619,10 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 		hud_fx.popup(enemy.global_position + Vector3.UP * 1.9 * enemy.bulk, tag % gained, Color("#ff7a52") if head or enemy.giant else HudFx.GOLD, head or enemy.giant or split)
 	if enemy.officer and not has_rifle and not is_instance_valid(rifle_drop):
 		_spawn_rifle(enemy.position, enemy.carried_rifle)
+	if enemy.bonus != 0:
+		_spawn_bonus(enemy.bonus, enemy.position, enemy.bonus_model)
+		enemy.bonus = 0
+		enemy.bonus_model = null
 	var head_center := _head_target(enemy).origin if head else Vector3.INF
 	var corpse: Node3D
 	if split:
@@ -2398,6 +2807,18 @@ func _rifle_rest_height(model: Node3D) -> float:
 	return -lowest
 
 
+func _weapon_available(slot: int) -> bool:
+	return slot == 0 or (slot == 1 and has_rifle) or (slot == 2 and has_launcher)
+
+
+func _next_weapon() -> int:
+	for step in range(1, 4):
+		var slot := (selected_weapon + step) % 3
+		if _weapon_available(slot):
+			return slot
+	return selected_weapon
+
+
 func _is_shotgun(slot: int) -> bool:
 	return slot in [Loadout.HEAVY_SHOTGUN, Loadout.DOUBLE_BARREL, Loadout.PUMP]
 
@@ -2462,7 +2883,7 @@ func _attach_ak(holder: Node3D) -> void:
 	muzzle_marker.add_child(model)
 
 func _set_weapon(index: int, profile := -1) -> void:
-	loadout = index if profile < 0 else profile
+	loadout = WEAPON_LOADOUTS[index] if profile < 0 else profile
 	selected_weapon = index
 	if reload_delay > 0.0 and is_instance_valid(reload_sound):
 		reload_sound.stop()
@@ -2470,8 +2891,18 @@ func _set_weapon(index: int, profile := -1) -> void:
 	if is_instance_valid(player.mocap):
 		if not is_instance_valid(weapon):
 			weapon = _mounted_shotgun(player.mocap.weapon_mount)
+		if not is_instance_valid(launcher):
+			launcher = RPG7.build()
+			launcher.position = LAUNCHER_OFFSET
+			player.mocap.weapon_mount.add_child(launcher)
+			player.mocap.carry_launcher(launcher)
 		weapon.visible = index == 0
+		launcher.visible = index == 2
+		_show_loaded_round()
 		player.mocap.equip_rifle(index == 1)
+		if index == 2:
+			muzzle_marker = launcher.get_node(^"Muzzle")
+			return
 		muzzle_marker = player.mocap.rifle_muzzle if index == 1 else weapon.get_node(^"Muzzle")
 		if index == 0:
 			muzzle_marker.position = Vector3(0,0.045,-0.98)
@@ -2489,10 +2920,18 @@ func _set_weapon(index: int, profile := -1) -> void:
 			for mesh in moving_grip.get_children():
 				mesh.queue_free()
 		weapon.queue_free()
-	weapon = _weapon_model(player, index == 1)
+	if index == 2:
+		weapon = RPG7.build()
+		player.add_child(weapon)
+		launcher = weapon
+	else:
+		weapon = _weapon_model(player, index == 1)
 	weapon.position = Vector3(0.28, 0.91, -0.25) * FIGHTER_MODEL_SCALE
 	weapon.scale = Vector3.ONE * FIGHTER_MODEL_SCALE
 	muzzle_marker = weapon.get_node(^"Muzzle")
+	if index == 2:
+		_show_loaded_round()
+		return
 	if index == 1:
 		_attach_ak(weapon)
 	else:
@@ -2845,6 +3284,8 @@ func _create_hud() -> void:
 	weapon_row.alignment = BoxContainer.ALIGNMENT_END
 	weapon_row.add_theme_constant_override("separation", 12)
 	bottom_right.add_child(weapon_row)
+	grenade_hud = HudWidgets.bare_label(weapon_row, 15, Color("#d9e04a"), HORIZONTAL_ALIGNMENT_RIGHT)
+	grenade_hud.size_flags_vertical = Control.SIZE_SHRINK_END
 	weapon_hud = HudWidgets.bare_label(weapon_row, 15, Color(ACCENT, 0.95), HORIZONTAL_ALIGNMENT_RIGHT)
 	weapon_hud.size_flags_vertical = Control.SIZE_SHRINK_END
 	ammo_hud = HudWidgets.bare_label(weapon_row, 26, WHITE, HORIZONTAL_ALIGNMENT_RIGHT)
@@ -2912,9 +3353,10 @@ func _update_hud() -> void:
 	hit_vignette.color.a = immunity * 0.07
 	var weapon_name: String = LOADOUT_NAMES[loadout]
 	weapon_hud.text = weapon_name
-	ammo_hud.text = "%02d / %02d" % [ammo[loadout], _capacity(loadout)]
+	ammo_hud.text = "%02d / %02d" % [ammo[loadout], rocket_stock if loadout == Loadout.ROCKET else _capacity(loadout)]
 	if reload_delay > 0.0:
 		ammo_hud.text = "Doluyor"
+	grenade_hud.text = "BOMBA ×%d" % grenades if grenades > 0 else ""
 	var interact_key := "A / Çarpı" if using_pad else "F"
 	if is_instance_valid(rifle_drop) and player.position.distance_to(rifle_drop.position) < 1.65:
 		goal_hud.text = "%s  ·  Otomatik tüfeği al" % interact_key
@@ -2933,7 +3375,7 @@ func _update_hud() -> void:
 		goal_hud.text = "Sıradaki dalgaya hazırlan"
 	else:
 		goal_hud.text = "Dalgayı durdur"
-	help_hud.text = "Sol çubuk yürü   ·   LB koş   ·   Sağ çubuk nişan   ·   RT ateş" if using_pad else "Tab silah değiştir   ·   WASD yürü   ·   Shift koş   ·   Sol tık ateş   ·   R doldur   ·   Ctrl çömel"
+	help_hud.text = "Sol çubuk yürü   ·   LB koş   ·   Sağ çubuk nişan   ·   RT ateş" if using_pad else ("Tab silah değiştir   ·   WASD yürü   ·   Shift koş   ·   Sol tık ateş   ·   R doldur   ·   Ctrl çömel" + ("   ·   G / sağ tık bomba" if grenades > 0 else ""))
 	# Key help at the start of a run and again when the player picks up a gamepad.
 	if using_pad != help_pad:
 		help_pad = using_pad
@@ -2974,6 +3416,21 @@ func _create_audio() -> void:
 		voice.max_polyphony = 4
 		add_child(voice)
 		shot_voices.append(voice)
+	var launch_voice := AudioStreamPlayer.new()
+	launch_voice.stream = Synth.rocket_launch()
+	launch_voice.volume_db = -4.0
+	launch_voice.max_polyphony = 2
+	add_child(launch_voice)
+	shot_voices.append(launch_voice)
+	throw_voice = AudioStreamPlayer.new()
+	throw_voice.stream = Synth.grenade_throw()
+	throw_voice.volume_db = -8.0
+	add_child(throw_voice)
+	bounce_voice = AudioStreamPlayer.new()
+	bounce_voice.stream = Synth.grenade_bounce()
+	bounce_voice.volume_db = -10.0
+	bounce_voice.max_polyphony = 3
+	add_child(bounce_voice)
 	splash_voice = AudioStreamPlayer2D.new()
 	splash_voice.stream = CombatAudio.splash()
 	splash_voice.max_distance = 1500.0

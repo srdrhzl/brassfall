@@ -36,6 +36,14 @@ static func dress(sk: Skeleton3D, style: int) -> MeshInstance3D:
 static func _texture(path: String) -> Texture2D:
 	return Assets.texture(path)
 
+# Corrected maps in game/cast_fix replace the ones in the art pack (see cast_fix/CREDITS.md).
+static func _map(tag: String, kind: String) -> Texture2D:
+	var fixed := "res://game/cast_fix/"+tag+kind+".webp"
+	if FileAccess.file_exists(fixed):
+		var texture := _texture(fixed)
+		if texture != null: return texture
+	return _texture("res://game/art/cast/"+tag+kind+".jpg")
+
 static func _vectors(file: FileAccess, count: int, dimensions: int) -> Variant:
 	var header := var_to_bytes(PackedVector3Array()) if dimensions == 3 else var_to_bytes(PackedVector2Array())
 	header.encode_u32(4,count)
@@ -66,10 +74,10 @@ static func _load_character(tag: String) -> ArrayMesh:
 	# Split halves rebuild this surface and reuse the same detail levels.
 	mesh.set_meta("lods",lods)
 	var material := StandardMaterial3D.new()
-	material.albedo_texture = _texture(path+"_color.jpg")
+	material.albedo_texture = _map(tag,"_color")
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	material.normal_enabled = true
-	material.normal_texture = _texture(path+"_normal.jpg")
+	material.normal_texture = _map(tag,"_normal")
 	material.roughness_texture = _texture(path+"_orm.jpg")
 	material.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
 	mesh.surface_set_material(0,material)

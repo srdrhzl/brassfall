@@ -4,6 +4,11 @@ extends RefCounted
 # the axes of the purchased skeleton so its existing animation clips drive it.
 const NAMES := ["Hips","Spine","Spine1","Spine2","Neck","Head","LeftArm","LeftForeArm","LeftHand","RightArm","RightForeArm","RightHand","LeftUpLeg","LeftLeg","LeftFoot","RightUpLeg","RightLeg","RightFoot","LeftShoulder","RightShoulder"]
 const CHILD := ["Spine","Spine1","Spine2","Neck","Head","","LeftForeArm","LeftHand","LeftHandMiddle3","RightForeArm","RightHand","RightHandMiddle3","LeftLeg","LeftFoot","LeftToeBase","RightLeg","RightFoot","RightToeBase","LeftArm","RightArm"]
+# The survivor bake is not centred on the joint line: its backpack pushed the body 0.14 m
+# back, and its sleeves and boots sit off the generic template. Joints measured on the mesh.
+const SURVIVOR := 3
+const SURVIVOR_DEPTH := -0.14
+const SURVIVOR_LIMBS := {7:Vector3(0.266,1.148,-0.157),8:Vector3(0.300,0.892,-0.080),13:Vector3(0.142,0.511,-0.139),14:Vector3(0.189,0.135,-0.158)}
 static func joints(style: int) -> PackedVector3Array:
 	var width: float = [0.97,1.00,1.18,1.03][style]
 	var p := PackedVector3Array([Vector3(0,0.509,0),Vector3(0,0.588,0),Vector3(0,0.696,0),Vector3(0,0.773,0),Vector3(0,0.846,0),Vector3(0,0.887,0)])
@@ -18,6 +23,12 @@ static func joints(style: int) -> PackedVector3Array:
 	p.append(Vector3(0.033,0.804,0))
 	p.append(Vector3(-0.033,0.804,0))
 	for i in p.size(): p[i] *= 1.82
+	if style == SURVIVOR:
+		for i in p.size(): p[i].z += SURVIVOR_DEPTH
+		for i in SURVIVOR_LIMBS:
+			var at: Vector3 = SURVIVOR_LIMBS[i]
+			p[i] = at
+			p[i+3] = Vector3(-at.x,at.y,at.z)
 	return p
 
 static func tip(i: int, p: PackedVector3Array) -> Vector3:

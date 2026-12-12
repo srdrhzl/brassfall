@@ -44,6 +44,15 @@ var arm_rest := Quaternion.IDENTITY
 var elbow_rest := Quaternion.IDENTITY
 var reload_applied := false
 var held_mag: MeshInstance3D
+# The RPG-7 rides on the right shoulder, aimed with the upper body; both hands reach its grips.
+var launcher: Node3D
+var launcher_basis := Basis.IDENTITY
+var arm_bones := PackedInt32Array()
+var arm_saved: Array[Quaternion] = []
+var arms_posed := false
+const LAUNCHER_REST := Vector3(0.0, 0.0, 0.10)
+const SHOULDER_LIFT := 0.10
+const SHOULDER_SIDE := 0.035
 
 
 static func attach(actor: Node3D) -> Node3D:
@@ -175,6 +184,7 @@ func _is_torso_track(bone_name: String) -> bool:
 
 
 func move(step: Vector3, jogging: bool, delta: float, yaw_rate := 0.0) -> void:
+	_release_arms()
 	if reload_applied:
 		skeleton.set_bone_pose_rotation(left_arm,arm_rest)
 		skeleton.set_bone_pose_rotation(left_elbow,elbow_rest)
@@ -223,6 +233,7 @@ func move(step: Vector3, jogging: bool, delta: float, yaw_rate := 0.0) -> void:
 		_twist_torso()
 	_level_head()
 	_sync_weapon_mount()
+	_hold_launcher()
 	_step_contacts(speed)
 
 
@@ -249,7 +260,7 @@ func rotate_upper_body(swing: Basis) -> void:
 	_rotate_bone(upper_spine, delta_rotation)
 	if is_instance_valid(held_mag):
 		held_mag.visible = rifle.visible and reach>0.18
-	if reach>0.0 and not reload_applied and left_arm>=0 and left_elbow>=0:
+	if reach>0.0 and not reload_applied and left_arm>=0 and left_elbow>=0 and not _carrying():
 		arm_rest = skeleton.get_bone_pose_rotation(left_arm)
 		elbow_rest = skeleton.get_bone_pose_rotation(left_elbow)
 		var across := (skeleton_axes.inverse()*shoulder_axis).normalized()
@@ -258,6 +269,7 @@ func rotate_upper_body(swing: Basis) -> void:
 		reload_applied = true
 	_level_head()
 	_sync_weapon_mount()
+	_hold_launcher(reach)
 
 
 func _restore_head() -> void:
@@ -310,6 +322,79 @@ func _step_contacts(speed: float) -> void:
 		if speed >= MIN_AUDIBLE_STEP_SPEED and contact and foot_down[i] == 0:
 			foot_planted.emit(at)
 		foot_down[i] = 1 if contact else 0
+
+
+## Takes the launcher off the weapon mount and onto the shoulder. Its heading relative to the
+## upper body is the one it had in the mount, so aiming still swings it with the chest.
+func carry_launcher(node: Node3D) -> void:
+	launcher = node
+	if node == null or upper_spine < 0:
+		return
+	var chest := skeleton.get_bone_global_pose(upper_spine).basis.orthonormalized()
+	var held := (skeleton.global_transform.affine_inverse() * node.global_transform).basis.orthonormalized()
+	launcher_basis = chest.inverse() * held
+	node.reparent(skeleton, false)
+	if arm_bones.is_empty():
+		for name in ["RightArm", "RightForeArm", "RightHand", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder"]:
+			arm_bones.append(skeleton.find_bone(name))
+	_hold_launcher()
+
+
+func _carrying() -> bool:
+	return launcher != null and launcher.visible and arm_bones.size() == 7 and not arm_bones.has(-1)
+
+
+func _release_arms() -> void:
+	if not arms_posed:
+		return
+	for i in arm_saved.size():
+		skeleton.set_bone_pose_rotation(arm_bones[i], arm_saved[i])
+	arms_posed = false
+
+
+# Seat the tube on the shoulder and put both hands on it: the right on the trigger grip, the
+# left on the forward grip, sliding a fresh round into the muzzle while reloading.
+func _hold_launcher(reach := 0.0) -> void:
+	if not _carrying():
+		return
+	_release_arms()
+	arm_saved.clear()
+	for bone in arm_bones:
+		arm_saved.append(skeleton.get_bone_pose_rotation(bone))
+	arms_posed = true
+	var chest := skeleton.get_bone_global_pose(upper_spine).basis.orthonormalized()
+	var axes := chest * launcher_basis
+	var shoulder := skeleton.get_bone_global_pose(arm_bones[0]).origin
+	launcher.transform = Transform3D(axes, shoulder + axes.y * SHOULDER_LIFT + axes.x * SHOULDER_SIDE - axes * LAUNCHER_REST)
+	var right_target := launcher.transform * (launcher.get_node(^"RightGrip") as Node3D).position
+	var left_grip := launcher.transform * (launcher.get_node(^"LeftGrip") as Node3D).position
+	var loading := launcher.transform * (launcher.get_node(^"Loading") as Node3D).position
+	var left_target := left_grip.lerp(loading, clampf(reach * 1.4, 0.0, 1.0))
+	var down := -axes.y
+	_reach(arm_bones[0], arm_bones[1], arm_bones[2], right_target, shoulder + axes.x * 0.45 + down * 0.25)
+	var left_shoulder := skeleton.get_bone_global_pose(arm_bones[3]).origin
+	_reach(arm_bones[3], arm_bones[4], arm_bones[5], left_target, left_shoulder - axes.x * 0.25 + down * 0.45)
+
+
+# Two-bone reach in skeleton space: bend the elbow toward `pole` so the wrist lands on `target`.
+func _reach(upper: int, lower: int, hand: int, target: Vector3, pole: Vector3) -> void:
+	var a := skeleton.get_bone_global_pose(upper).origin
+	var b := skeleton.get_bone_global_pose(lower).origin
+	var c := skeleton.get_bone_global_pose(hand).origin
+	var first := a.distance_to(b)
+	var second := b.distance_to(c)
+	var span := clampf(a.distance_to(target), 0.02, first + second - 0.002)
+	var toward := a.direction_to(target)
+	var bend := (pole - a) - toward * (pole - a).dot(toward)
+	if bend.length_squared() < 1e-8:
+		return
+	bend = bend.normalized()
+	var cosine := clampf((first * first + span * span - second * second) / (2.0 * first * span), -1.0, 1.0)
+	var elbow := a + toward * first * cosine + bend * first * sqrt(1.0 - cosine * cosine)
+	_rotate_bone(upper, Quaternion((b - a).normalized(), (elbow - a).normalized()))
+	b = skeleton.get_bone_global_pose(lower).origin
+	c = skeleton.get_bone_global_pose(hand).origin
+	_rotate_bone(lower, Quaternion((c - b).normalized(), (target - b).normalized()))
 
 
 func equip_rifle(enabled: bool) -> void:
