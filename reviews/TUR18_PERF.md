@@ -1,0 +1,2 @@
+# Tur 18 • Ek görev
+Claude Opus 5.5 / high effort. Aynı dalda özellikle geç dalga kasmalarını araştır, ölç ve düzelt. Senaryo tekrarlanabilir olsun. 70 düşman, geç dalga, hareket ve yoğun efektler için önce/sonra kare süresi, p95 ve sıçramaları raporla. Oynanışı veya düşman kotasını kısmadan gereksiz animasyon, hedef taraması, çizim çağrısı ve yükleme işlerini azalt. Lisanslı dosya ve derleme ekleme. Alındı ve test kanıtını dalda yayınla.
