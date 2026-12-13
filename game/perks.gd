@@ -21,7 +21,7 @@ const PERKS := [
 	{"id": "mag", "name": "Geniş Şarjör", "group": "SİLAH", "max": 2,
 		"ranks": ["Şarjörler %25 daha büyük.", "Şarjörler %50 daha büyük."]},
 	{"id": "altweapon", "name": "Yedek Silah", "group": "SİLAH", "max": 1,
-		"ranks": ["İkinci silah yuvası: ateş ederken diğer silahın da kendi hızında ateşlenir. Hareket %15 yavaşlar."]},
+		"ranks": ["Kılıftaki silah, sen öbürüyle ateş ederken kendi kendine dolar. Silah değiştirince dolu şarjörle başlarsın."]},
 	{"id": "regen", "name": "Yenilenme", "group": "BEDEN", "max": 1,
 		"ranks": ["Sağlığın kendi kendine yenilenir: saniyede 2 can."]},
 	{"id": "runner", "name": "Hızlı Koşucu", "group": "BEDEN", "max": 1,
@@ -188,7 +188,7 @@ func leech() -> int:
 
 
 func speed_scale() -> float:
-	return (1.35 if rank("runner") > 0 else 1.0) * (0.85 if rank("altweapon") > 0 else 1.0)
+	return 1.35 if rank("runner") > 0 else 1.0
 
 
 ## Health regained per second.

@@ -70,7 +70,10 @@ func go() -> void:
 	check(is_equal_approx(float(r.DAMAGE_POINTS[L.M4A1]), ak_damage) and is_equal_approx(float(r.RATE_FACTOR[L.M4A1]), ak_rate) and r.CAPACITY[L.M4A1] == r.CAPACITY[L.AR], "M4A1 has the AK-47's damage, rate and magazine")
 	check(is_equal_approx(float(r.DAMAGE_POINTS[L.DUAL_UZI]), ak_damage / 2.0), "each Uzi round does half the AK-47's damage")
 	check(is_equal_approx(float(r.RATE_FACTOR[L.DUAL_UZI]) / 2.0, ak_rate * 2.0), "each Uzi fires at twice the AK-47's rate (the pair at four times)")
-	check(is_equal_approx(float(r.DAMAGE_POINTS[L.HEAVY_MG]), ak_damage * 1.5) and is_equal_approx(float(r.RATE_FACTOR[L.HEAVY_MG]), ak_rate), "heavy MG: 1.5x the AK-47's damage at its rate")
+	# Round 17: the heavy MG fires at its recording's pace (0.108 s a round), each round harder.
+	var hmg_dps := float(r.DAMAGE_POINTS[L.HEAVY_MG]) * float(r.RATE_FACTOR[L.HEAVY_MG])
+	check(absf(hmg_dps / (ak_damage * ak_rate) - 1.5) < 0.01, "heavy MG: 1.5x the AK-47's damage per second (%.3f)" % (hmg_dps / (ak_damage * ak_rate)))
+	check(absf(float(r.SHOT_INTERVALS[1]) / float(r.RATE_FACTOR[L.HEAVY_MG]) - 0.108) < 0.001, "heavy MG fires a round every 0.108 s, as in its recording")
 	check(r.CAPACITY[L.HEAVY_MG] == 100, "heavy MG holds 100 rounds")
 	check(Gear.ORDER.has(Gear.Kind.M4A1) and Gear.ORDER.has(Gear.Kind.UZI) and Gear.ORDER.has(Gear.Kind.HMG), "carriers bring the three new weapons")
 

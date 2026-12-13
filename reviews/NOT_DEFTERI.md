@@ -558,3 +558,43 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 **Onayın gereken:** Yedek Silah için seçenek (A: pompalı hasarı aynı kalır ama eldeki silahın mermisi gibi görünür, önerilen; B: yetenek yalnız AK ile çalışır; C: sol elde ekstra tabanca).
 
 **Sıradaki öneri:** aynı yolla Toz Ovası ve Kızıl Kanyon'u fotoğraf gerçekliğine taşımak.
+
+## Tur 17
+
+**İstenen:**
+- "Machine gun sound effects" sesi ağır makineliye konsun, iyi ayarlansın.
+- Bütün silahlar birbiri gibi ateş ediyor: pompalı taramalı olmuş, Uzi de aynı. Düzeltilsin.
+- "Micro Uzi Sound Effects" sesi Uzi'ye konsun.
+
+**Yapılan:**
+- **Ateş modları:**
+  - Sebep "Yedek Silah" yeteneğiydi. Öbür yuvadaki silahı, eldeki silahın namlusundan kendi hızında ateşliyordu: pompalıdan AK ya da ağır makineli mermileri, Uzi'den saçma çıkıyordu.
+  - Yetenek artık hiç ateş etmiyor. Her silah yalnız kendi mermisini kendi hızında atıyor.
+  - Yeni Yedek Silah: kılıftaki silah, öbürüyle ateş ederken kendiliğinden dolar. Yavaşlatma kaldırıldı.
+  - Başka bir davranış istersen değiştirilir.
+- **Ağır makineli sesi:**
+  - Kayıttaki uzun seri, ıslık bandı temizlenerek kesildi.
+  - Tek tetik: tek mermi ve yankısı. Basılı tutunca: kesintisiz seri. Bırakınca: yankı.
+  - Silahın hızı kaydın hızına (0.108 s'de bir) ayarlandı. Böylece her mermi bir patlamaya denk geliyor.
+  - Mermi hasarı artırıldı; saniyedeki hasar aynı.
+- **Uzi sesi:**
+  - Kayıttaki en temiz seri kesildi.
+  - İki tabanca için iki ayrı ses var, biraz farklı perdede; çift Uzi gibi duyuluyor.
+- **Eski sesler:** Uzi ve ağır makineli için eski Cyber Apps sesleri silindi. M4A1 olduğu gibi kaldı.
+- **Lisans:** iki kaydın kaynağı ve lisansı bilinmiyor, yayından önce onayın gerekiyor (CREDITS'e yazıldı).
+
+**Testler:**
+- Yeni fire_modes17: 47/47.
+  - Her silahın atış hızı ve mermisi, yeteneksiz ve Yedek Silah ile kontrol ediliyor.
+  - Eski kodda aynı test 11 kontrolde düşüyor.
+  - Ses davranışı da kontrol ediliyor.
+- Bütün regresyonlar temiz.
+- pellet_align eski kodda da aynı şekilde düşüyor; bu turla ilgisi yok.
+
+**Video:** Tur17/silah_sesleri_ve_atis_modlari.mp4 (sesli).
+
+**Exe:** `Brassfall_tur17.exe`. Duman testi temiz.
+
+**Sıradaki öneri:**
+- M4A1 için de senin vereceğin bir kayıtla aynı yöntem.
+- AK'nın ses kodunu da yeni ortak `gun_take.gd`'ye taşımak.

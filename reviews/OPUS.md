@@ -1754,3 +1754,142 @@ Oynanabilir exe: `Brassfall_tur16.exe`. Elle oynayarak kontrol etmedim.
 
 - **"Yedek Silah" yeteneği:** ağır makineli eldeyken pompalı saçmaları çıkıyor (kullanıcı ekran görüntüsüyle bildirdi). Sebep: yetenek, diğer yuvadaki silahı (pompalı, 8 saçma) aynı namludan ateşliyor; AK ile de önceden böyleydi. Seçenekler kullanıcıya soruldu, cevap bekleniyor. Bu turda değiştirilmedi.
 - pellet_align kararsızlığı (yukarıda).
+
+## Tur 17: Her silah kendi gibi ateşliyor; Ağır makineli ve Çift Uzi'ye sahibin kayıtları
+
+**İstek (kullanıcı):**
+- "Machine gun sound effects.mp3" sesini ağır makineliye koy, iyi ayarla.
+- "dikkat et tüm silahlar birbirleri gibi ateş etmeye başlamış. pompalı tüfek taramalı olmuş. uzi de aynı şekilde".
+- "Micro Uzi Sound Effects.mp3" sesini Uzi'ye koy.
+
+### 1. "Bütün silahlar birbiri gibi ateş ediyor"
+
+**Sebep (ölçülerek doğrulandı):**
+- "Yedek Silah" yeteneği her karede, ateş basılıyken öbür yuvadaki silahı da kendi hızında, eldeki silahın namlusundan ateşliyordu (`_fire_alt`).
+- Elde pompalı varken AK, Uzi ya da ağır makinenin mermileri saniyede 10-40 kez çıkıyordu; pompalı taramalı gibi görünüyordu.
+- Elde Uzi ya da ağır makineli varken her 0.94 s'de 8 pompalı saçması çıkıyordu. Bu, Tur 16'da bildirilen "ağır makineliden pompalı saçmaları çıkıyor" ile aynı hata.
+- Yeteneksiz oyunda her silah zaten doğruydu.
+
+**Yeni ölçüm testi `tests/opus/fire_modes17.gd`:**
+- Her silahta 3 s ateş basılı tutuluyor: SPAS-12, AK-47, M4A1, Çift Uzi, Ağır makineli. Önce yeteneksiz, sonra Yedek Silah ile.
+- Atış sayısı ve havadaki her merminin hangi silaha ait olduğu sayılıyor (`r.projectiles[].loadout`).
+- Hatanın girdiği Tur 15 kodunda (8ff1523) Yedek Silah ile şu sonuçlar çıktı:
+  - SPAS-12: 3 s'de 34 atış (beklenen 3.2); 30 mermi ağır makineliden.
+  - AK, M4A1, Çift Uzi, Ağır makineli: her birinde 32 pompalı saçması.
+  - 11 FAIL.
+- Yeni kodda ikisi de temiz: her silah yalnız kendi mermisini atıyor ve hızı kendi hızı.
+
+| Silah | 3 s'de atış (beklenen) | Kendi mermisi dışında |
+|---|---|---|
+| SPAS-12 | 4 (3.2) | 0 |
+| AK-47 | 32-33 (32.0) | 0 |
+| M4A1 | 32-33 (32.0) | 0 |
+| Çift Uzi | 128-129 (128.2) | 0 |
+| Ağır makineli | 28 (27.8, yeni hız) | 0 |
+
+**Düzeltme (`run.gd`, `perks.gd`):**
+- `_fire_alt` ve `alt_fire_delay` kaldırıldı. Hiçbir yetenek artık başka bir silahın mermisini eldeki silahtan çıkarmıyor.
+- Tur 16'daki A/B/C sorusuna cevap gelmedi. Kullanıcı "her silah kendi gibi ateşlesin" dediği için yetenek ateş etmeyen bir şeye çevrildi.
+- Yeni Yedek Silah: "Kılıftaki silah, sen öbürüyle ateş ederken kendi kendine dolar. Silah değiştirince dolu şarjörle başlarsın."
+  - Kod: `_reload_holstered`.
+  - Süre o silahın kendi dolum süresi kadar (`RELOAD_TIMES`, dolum yeteneği, ağır makineli ×1.9, Uzi çarpanı).
+  - Silah değiştirince sayaç sıfırlanıyor.
+- Yetenek artık ateş gücünü ikiye katlamadığı için %15 yavaşlatma da kaldırıldı (`speed_scale`).
+- İstenirse başka bir davranışa çevrilebilir.
+
+### 2. Ağır makineli: sahibin kaydı
+
+**Kayıt ("Machine gun sound effects.mp3", 18.2 s, etiketinde MasterHand125, 2021):**
+- 1.9-10.9 s arasında tek uzun seri var; ardından yankı.
+- Sonunda birkaç ayrı atış var; 15.3 s'deki tam bantlı patlama başka bir ses, kullanılmadı.
+- Atış aralığı ölçüldü: zarfın öz-ilintisinden 0.108 s (yaklaşık 555 atış/dk).
+- Seri boyunca 11.5-12 kHz'de sabit bir ıslık bandı var (spektrogramda görülüyor). 11.9 kHz'de iki bant-durdurucu ve 11 kHz alçak geçiren ile temizlendi.
+
+**Kesim (`tools/sfx/build_takes.py`):**
+- `hmg_auto.ogg`:
+  - 1.997 s'den (ilk mermiden sonraki boşluk) 10.409 s'ye kadar.
+  - 0.876 s'den sonuna kadar döngü; döngü sonu, başına 12 ms çapraz geçişle bağlandı.
+  - Godot'nun Ogg döngüsü örnek hassasiyetinde (`loop_offset`).
+  - Döngü yaklaşık 70 mermi uzunluğunda; tekrar fark edilmiyor.
+- `hmg_last.ogg`: 10.595-11.95 s, serinin son mermisi ve yankısı; sonu yumuşak kısılıyor.
+- Seviye AK'nın oto kaydına eşitlendi (+1.5 dB, daha ağır).
+- Ek yerinin kontrolü: dosya üç kez ard arda çözülüp ek yerlerindeki örnek sıçraması ölçüldü. Sıçrama yakınlardaki %95'lik sıçramanın altında; ek, mermiler arasındaki sessiz boşlukta.
+
+**Oyunda (`game/gun_take.gd`, yeni):**
+- İlk tetik son mermi ve yankısını çalıyor: tek basış tek atış gibi duyuluyor.
+- İkinci mermiden itibaren seri döngüsü çalıyor.
+- Mermiler kesilince (aralığın 1.25 katı + 1 kare) döngü 0.05 s'de kısılıyor, son merminin yankısı devam ediyor.
+- Silah değişiminde, yeni silah alınınca ve oyun bitince susuyor (`_silence_bursts`, eski `_silence_ak`).
+
+**Hız ayarı:**
+- Ağır makineli artık kaydın kendi hızında ateşliyor: 0.108 s'de bir (`RATE_FACTOR` 1.175 → 1.0185). Böylece her mermi seste bir patlamaya denk geliyor.
+- Saniyedeki hasar aynı kalsın diye mermi hasarı 7.5 → 8.65.
+- AK'nın 1.5 katı hasar/saniye korunuyor; `weapons15` testi bu şekilde güncellendi.
+
+### 3. Çift Uzi: sahibin kaydı
+
+**Kayıt ("Micro Uzi Sound Effects.mp3", 24.8 s, etiketinde "Random Videos"):**
+- Üç seri var; en temizi 16.4-20.3 s arasındaki.
+- Atış aralığı 0.039 s (yaklaşık 1540 atış/dk).
+
+**Kesim:**
+- `uzi_auto.ogg`: 16.478-19.822 s, döngü 0.052 s'den, 12 ms çapraz geçiş.
+- `uzi_last.ogg`: 20.235-20.62 s, son mermi ve yankısı.
+
+**Oyunda:**
+- İki tabanca için iki ayrı ses var. Sağ Uzi'nin mermisi sağın kaydını, sol Uzi'nin mermisi solun kaydını sürüyor.
+- Sol taraf döngüye 1.7 s ileriden ve %3 pesten başlıyor; iki tabanca aynı anda tıkırdamıyor, iki ayrı silah gibi duyuluyor.
+- Her biri −3 dB.
+- Uzi hızı değiştirilmedi (çift olarak saniyede ~43 mermi). Bu hızda sesle mermi arasındaki fark kulakla sayılamıyor.
+
+**M4A1 ve eski dosyalar:**
+- M4A1 Cyber Apps sesini kullanmaya devam ediyor.
+- Eski `uzi_shot_*` ve `hmg_shot_*` dosyaları silindi.
+- `game/sfx/CREDITS.md` güncellendi.
+
+**Lisans:** iki kayıt da sahibin verdiği dosyalar; kaynakları ve lisansları bilinmiyor. Yayından önce sahibin onayı gerekiyor (CREDITS'te yazılı).
+
+### Testler (Windows test derlemesi, Godot 4.7.2, Jolt, `--audio-driver Dummy`)
+
+| Test | Sonuç |
+|---|---|
+| fire_modes17 (yeni) | 47/47 |
+| v17 | 65/65 |
+| wounds | 19/19 |
+| default_map | 18/18 |
+| matrix | 16/16 |
+| powerups | 16/16 |
+| fire | 10/10 |
+| ak_sound | 13/13 |
+| opus_perks | 17/17 |
+| weapons15 | 36/36 (bir kontrol eklendi) |
+| grove16 | 18/18 |
+| bonus | 10 leş |
+| rpgfire | 16 leş |
+| compile (`tests/opus` + oyun betikleri, `gun_take.gd` dahil) | bad=0 |
+| pellet_align | 3/3 koşuda 2 FAIL |
+
+**fire_modes17 neyi kontrol ediyor:**
+- Atış modları ve mermiler, yeteneksiz ve Yedek Silah ile.
+- Kılıftaki pompalının kendiliğinden dolması; yetenek yokken dolmaması.
+- Yeteneğin artık yavaşlatmaması.
+- Ağır makineli ve Uzi ses dosyalarının döngü noktaları.
+- Tek tetikte yalnız son mermi ve yankının çalması.
+- Basılıyken döngünün çalması, bırakınca kısılması.
+- Silah değişiminde susması.
+
+**pellet_align:**
+- Yalnız pompalıyı ölçüyor; bu tur pompalıya dokunulmadı.
+- Aynı koşullarda Tur 16 kodu (d107522) da 3/3 koşuda düştü (1, 2, 1 FAIL).
+- Yani bu turun yarattığı bir şey değil. Tur 16'da not edilen zamanlamaya duyarlılık sürüyor.
+
+### Exe
+
+- `Brassfall_tur17.exe` derlendi.
+- `--quit-after 900` ile açıldı: çıkış 0, betik hatası 0.
+
+**Oynanış videosu (`--write-movie`, 30 fps, sesli), Zeytinlik'te Yedek Silah alınmışken:**
+- SPAS-12 basılı tutulunca 0.94 s'de bir ateş etti (5 atış, her birinde pompa sesi).
+- Çift Uzi: iki tek tetik, ardından 3 s seri; bırakınca temiz bitiş.
+- Ağır makineli: iki tek tetik, ardından 3.7 s seri; mermiler sesle tek tek eşleşiyor, sonunda yankı.
+- Video ve dalga biçimi incelendi.

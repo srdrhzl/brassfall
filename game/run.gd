@@ -34,6 +34,7 @@ const RocketFx := preload("res://game/rocket_fx.gd")
 const CarrierGear := preload("res://game/carrier_gear.gd")
 const Grenade := preload("res://game/grenade.gd")
 const HeavyWeapons := preload("res://game/heavy_weapons.gd")
+const GunTake := preload("res://game/gun_take.gd")
 const CORPSE_LIMIT := 16
 enum HitRegion { LEFT_CALF = -1, TORSO = 0, RIGHT_CALF = 1, HEAD = 2, LEFT_FOREARM = 3, RIGHT_FOREARM = 4, LEFT_UPPER_ARM = 5, RIGHT_UPPER_ARM = 6, LEFT_THIGH = 7, RIGHT_THIGH = 8 }
 
@@ -59,11 +60,13 @@ const LOADOUT_NAMES := ["SPAS-12", "AK-47", "MAC-10", "PP-19-01 Vityaz", "DÃ¼rbÃ
 const CAPACITY := [8, 24, 32, 30, 24, 60, 1, 60, 17, 7, 2, 5, 24, 64, 100]
 ## Points per hit out of 10 for a full walker. The M4A1 matches the AK-47; each Uzi does half of
 ## it and the heavy machine gun half again more.
-const DAMAGE_POINTS := [10, 5, 2, 4, 6, 6, 10, 10, 5, 5, 10, 10, 5, 2.5, 7.5]
+const DAMAGE_POINTS := [10, 5, 2, 4, 6, 6, 10, 10, 5, 5, 10, 10, 5, 2.5, 8.65]
 ## The AK-47 (AR) fires at the tempo of its recording, one round every 0.0936 s (about 640 a minute).
 ## The M4A1 and the heavy machine gun keep that tempo. Each Uzi fires at twice it and the two
 ## take turns, so the pair puts out four rounds for every AK-47 round.
-const RATE_FACTOR := [1.0, 1.175, 3.0, 2.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.175, 4.7, 1.175]
+## The heavy MG fires at its recording's pace (a round every 0.108 s); its rounds hit harder to
+## keep 1.5x the AK-47's damage per second.
+const RATE_FACTOR := [1.0, 1.175, 3.0, 2.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.175, 4.7, 1.0185]
 ## The guns that can sit in the rifle slot: the AK-47 and the three bonus weapons.
 const RIFLE_LOADOUTS := [Loadout.AR, Loadout.M4A1, Loadout.DUAL_UZI, Loadout.HEAVY_MG]
 ## Where the bore leaves each rifle-slot gun, from the right hand's weapon mount.
@@ -246,7 +249,9 @@ var plagued := {}
 var plague_clock := 0.0
 ## Walkers paralysed by the cold-blooded perk: Fighter -> seconds left.
 var paralysed := {}
-var alt_fire_delay := 0.0
+# Yedek Silah: how long the holstered gun has been loading, and which slot it is.
+var holster_reload := 0.0
+var holster_slot := -1
 
 var chapter: Dictionary
 var final_wave := 0
@@ -415,6 +420,14 @@ const AK_TAIL := 0.89
 ## No round for this long ends the burst.
 const AK_BURST_GAP := 0.16
 var ak_auto_voice: AudioStreamPlayer
+## Heavy MG and Micro Uzi: the player's recordings cut into takes (game/sfx/*_auto.ogg loops from
+## the offset to its end; *_last.ogg is the take's last round and echo). See gun_take.gd.
+const HMG_LOOP_OFFSET := 0.876
+const UZI_LOOP_OFFSET := 0.0519
+## The left Uzi's take starts further into the loop, so the pair never rattles in unison.
+const LEFT_UZI_START := 1.7
+var hmg_take: GunTake
+var uzi_takes: Array[GunTake] = []
 var ak_burst := 0
 var ak_quiet := 0.0
 var ak_end_at := -1.0
@@ -658,7 +671,7 @@ func _warm_effects() -> void:
 	combat_glow.set("_pressure", kept_heat)
 	for voice in shot_voices:
 		voice.stop()
-	_silence_ak()
+	_silence_bursts()
 	ammo = kept_ammo
 	salvo = kept_salvo
 	shots_fired = kept_shots
@@ -688,7 +701,7 @@ func _exit_tree() -> void:
 	InfectedCreatures.release()
 	for voice in shot_voices:
 		voice.stop()
-	_silence_ak()
+	_silence_bursts()
 	for voice in [reload_sound, relay_sound, impact_voice, splash_voice]:
 		if is_instance_valid(voice):
 			voice.stop()
@@ -766,6 +779,10 @@ func _physics_process(delta: float) -> void:
 		if ended: return
 	_process_weapon(delta)
 	_tend_ak_sound(delta)
+	if hmg_take != null:
+		hmg_take.tend(delta)
+		for take in uzi_takes:
+			take.tend(delta)
 	if ended:
 		return
 	_process_wave(delta)
@@ -1091,10 +1108,8 @@ func _process_weapon(delta: float) -> void:
 		else:
 			_fire()
 	fire_delay = maxf(0.0, fire_delay)
-	alt_fire_delay = maxf(0.0, alt_fire_delay - delta)
-	if perks != null and perks.rank("altweapon") > 0 and has_rifle and selected_weapon < 2 and Input.is_action_pressed("fire") \
-			and not fire_lock and reload_delay <= 0.0 and alt_fire_delay <= 0.0 and not ended:
-		_fire_alt()
+	if perks != null and perks.rank("altweapon") > 0 and has_rifle and selected_weapon < 2 and not ended:
+		_reload_holstered(delta)
 	if loadout == Loadout.ROCKET and ammo[loadout] == 0 and fire_delay <= 0.0 and reload_delay <= 0.0:
 		if rocket_stock > 0:
 			_start_reload()
@@ -1148,6 +1163,10 @@ func _fire() -> void:
 			muzzle_marker = left_uzi.get_node(^"Muzzle")
 	if rifle and loadout == Loadout.AR:
 		_ak_round()
+	elif rifle and loadout == Loadout.HEAVY_MG:
+		hmg_take.fire()
+	elif rifle and loadout == Loadout.DUAL_UZI:
+		uzi_takes[1 if uzi_left else 0].fire(LEFT_UZI_START if uzi_left else 0.0)
 	elif rifle and rifle_voices.has(loadout):
 		(rifle_voices[loadout] as AudioStreamPlayer).play()
 	else:
@@ -1185,25 +1204,24 @@ func _fire() -> void:
 
 
 ## The second weapon slot: the gun not in hand fires alongside from the same muzzle.
-func _fire_alt() -> void:
-	var slot := 0 if selected_weapon == 1 else 1
-	var other: int = _slot_loadout(slot)
-	var rifle := slot == 1
-	alt_fire_delay = float(SHOT_INTERVALS[slot]) / float(RATE_FACTOR[other]) / _rate_scale()
-	var muzzle := _weapon_muzzle()
-	var direction := -muzzle_marker.global_basis.z.normalized()
-	var kept := loadout
-	loadout = other
-	salvo += 1
-	if not rifle:
-		pattern_rotation = random.randf_range(0.0, TAU)
-	var count := 1 if rifle else TRIAL_PELLETS
-	for index in count:
-		_launch_projectile(muzzle, direction, rifle, index, count)
-	loadout = kept
-	shots_fired += 1
-	shot_voices[slot].play()
-	_muzzle_flash(muzzle, direction, rifle)
+# Yedek Silah: the gun in the holster loads itself while the other one is in use, as long as
+# its own reload takes. It never fires: every gun shoots only its own rounds at its own rate.
+func _reload_holstered(delta: float) -> void:
+	var slot := 1 if selected_weapon == 0 else 0
+	var gun: int = _slot_loadout(slot)
+	if slot != holster_slot or ammo[gun] >= _capacity(gun):
+		holster_slot = slot
+		holster_reload = 0.0
+		return
+	holster_reload += delta
+	var needed: float = CombatAudio.RELOAD_TIMES[slot] * (perks.reload_scale() if perks != null else 1.0)
+	if gun == Loadout.HEAVY_MG:
+		needed *= HEAVY_MG_RELOAD
+	elif gun == Loadout.DUAL_UZI:
+		needed *= UZI_RELOAD
+	if holster_reload >= needed:
+		ammo[gun] = _capacity(gun)
+		holster_reload = 0.0
 
 
 func _ejection_port(rifle: bool) -> Transform3D:
@@ -1927,7 +1945,7 @@ func _take_rifle(kind: int) -> void:
 	ammo[gun] = _capacity(gun)
 	if gun == Loadout.M4A1:
 		t40_rounds += T40_PICKUP
-	_silence_ak()
+	_silence_bursts()
 	_set_weapon(1)
 
 
@@ -3792,17 +3810,29 @@ func _create_audio() -> void:
 		voice.max_polyphony = 4
 		add_child(voice)
 		shot_voices.append(voice)
-	for kind: int in [Loadout.M4A1, Loadout.DUAL_UZI, Loadout.HEAVY_MG]:
+	var rifle_interval := float(SHOT_INTERVALS[1])
+	hmg_take = GunTake.new()
+	add_child(hmg_take)
+	hmg_take.setup(Assets.sound("res://game/sfx/hmg_auto.ogg"), HMG_LOOP_OFFSET, Assets.sound("res://game/sfx/hmg_last.ogg"),
+			rifle_interval / float(RATE_FACTOR[Loadout.HEAVY_MG]), 0.0)
+	for side in 2:
+		# Each Uzi fires every other round of the pair; the left one a shade lower.
+		var take := GunTake.new()
+		add_child(take)
+		take.setup(Assets.sound("res://game/sfx/uzi_auto.ogg"), UZI_LOOP_OFFSET, Assets.sound("res://game/sfx/uzi_last.ogg"),
+				2.0 * rifle_interval / float(RATE_FACTOR[Loadout.DUAL_UZI]), -3.0, 0.97 if side == 1 else 1.0)
+		uzi_takes.append(take)
+	for kind: int in [Loadout.M4A1]:
 		var takes := AudioStreamRandomizer.new()
 		takes.playback_mode = AudioStreamRandomizer.PLAYBACK_RANDOM_NO_REPEATS
 		takes.random_pitch = 1.04
-		var stem: String = {Loadout.M4A1: "m4a1", Loadout.DUAL_UZI: "uzi", Loadout.HEAVY_MG: "hmg"}[kind]
+		var stem := "m4a1"
 		for take in 3:
 			takes.add_stream(take, Assets.sound("res://game/sfx/%s_shot_%d.ogg" % [stem, take + 1]))
 		var report := AudioStreamPlayer.new()
 		report.stream = takes
-		report.volume_db = {Loadout.M4A1: -2.0, Loadout.DUAL_UZI: -5.0, Loadout.HEAVY_MG: 0.0}[kind]
-		report.max_polyphony = 8 if kind == Loadout.DUAL_UZI else 6
+		report.volume_db = -2.0
+		report.max_polyphony = 6
 		add_child(report)
 		rifle_voices[kind] = report
 	t40_voice = AudioStreamPlayer.new()
@@ -4283,7 +4313,12 @@ func _tend_ak_sound(delta: float) -> void:
 		ak_auto_voice.play(AK_LOOP_START)
 
 
-func _silence_ak() -> void:
+## Stops every recorded burst: the AK-47 take and the heavy MG and Uzi takes.
+func _silence_bursts() -> void:
+	if hmg_take != null:
+		hmg_take.silence()
+		for take in uzi_takes:
+			take.silence()
 	ak_burst = 0
 	ak_end_at = -1.0
 	if is_instance_valid(ak_auto_voice):
