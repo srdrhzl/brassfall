@@ -1,5 +1,5 @@
 extends Node
-# Round 14: Matrix bullet time (rounds crawl with a slug and rings of air), every power-up once
+# Round 14: Matrix bullet time (rounds crawl, showing only their usual white tracer), every power-up once
 # per stage in order, perk offers that bring every perk round, and smaller perk cards.
 const PowerUps := preload("res://game/power_ups.gd")
 const Perks := preload("res://game/perks.gd")
@@ -99,8 +99,11 @@ func _process(delta: float) -> void:
 			if r.projectiles.has(p):
 				fastest = maxf(fastest, (p.traveled - traveled_at[p]) / 0.25)
 		check(traveled_at.size() > 0 and fastest > 1.0 and fastest < PowerUps.BULLET_SLOW_SPEED * 1.25, "rounds crawl in bullet time (%.1f m/s, %d tracked)" % [fastest, traveled_at.size()])
-		check(r.power_ups.slugs.size() > 0, "each round shows a slug (%d)" % r.power_ups.slugs.size())
-		check(r.power_ups.ripples.size() > 0, "slugs push rings of air (%d)" % r.power_ups.ripples.size())
+		var extra := 0
+		for child in r.power_ups.get_children():
+			if child is MeshInstance3D and child != r.power_ups.shield:
+				extra += 1
+		check(extra == 0, "no slug or rings: rounds show only their usual white tracer (%d extra meshes)" % extra)
 		check(AudioServer.playback_speed_scale < 0.8, "sound drops in pitch (%.2f)" % AudioServer.playback_speed_scale)
 		check(r.power_ups.grade.visible, "the world is graded green")
 		check(absf(r.power_ups.enemy_time() - PowerUps.SLOW) < 0.001, "the infected slow down")
@@ -110,7 +113,7 @@ func _process(delta: float) -> void:
 		r.power_ups.timers[PowerUps.Kind.BULLET_TIME] = 0.0
 		r.power_ups._ended(PowerUps.Kind.BULLET_TIME)
 	if _once("after_slow", 4.1):
-		check(r.power_ups.slow_blend == 0.0 and r.power_ups.slugs.is_empty(), "bullet time eases out and slugs clear")
+		check(r.power_ups.slow_blend == 0.0, "bullet time eases out")
 		check(absf(AudioServer.playback_speed_scale - 1.0) < 0.001, "sound pitch is back")
 		check(not r.power_ups.grade.visible, "grade is off")
 		_crowd(6, 8.0, 11.0)
@@ -189,7 +192,7 @@ func _process(delta: float) -> void:
 			stills[moment] = "#" + name
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_png(out + "/mx_" + name + ".png")
-			print("MX still ", name, " slugs ", r.power_ups.slugs.size(), " ripples ", r.power_ups.ripples.size(), " kills ", r.kill_count)
+			print("MX still ", name, " rounds ", r.projectiles.size(), " kills ", r.kill_count)
 	if clock > 14.0:
 		print("MX done fails=", fails, " kills ", r.kill_count)
 		get_tree().quit()

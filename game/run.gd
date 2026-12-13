@@ -1339,9 +1339,6 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 		var tail := projectile.segment_origin
 		if _is_shotgun(projectile.loadout) or projectile.loadout == Loadout.AR:
 			tail = projectile.position.move_toward(tail, PELLET_TRACE_LENGTH)
-		if power_ups.slow_blend > 0.5:
-			# In bullet time the streak is a short wake behind the slug, not a line from the muzzle.
-			tail = projectile.position.move_toward(tail, PowerUps.TAIL)
 		projectile.tracer.draw_segment(tail, projectile.position)
 		combat_glow.move_projectile(projectile.tracer.get_instance_id(), projectile.position, direction)
 	if not beast.is_empty():
@@ -4023,10 +4020,6 @@ func _silence_ak() -> void:
 	ak_end_at = -1.0
 	if is_instance_valid(ak_auto_voice):
 		ak_auto_voice.stop()
-
-
-func is_rocket_round(projectile: Projectile) -> bool:
-	return projectile.loadout == Loadout.ROCKET
 
 
 ## An artillery shell lands on a smoke marker.

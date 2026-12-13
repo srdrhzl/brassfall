@@ -28,10 +28,6 @@ const ROCKET_SLOW := 0.3
 const SLOW_IN := 0.35
 const SLOW_OUT := 0.5
 const SLOW_PITCH := 0.72
-const TAIL := 1.5
-const RIPPLE_EVERY := 0.07
-const RIPPLE_LIFE := 0.75
-const RIPPLE_CAP := 110
 const GRADE_SHADER := preload("res://game/bullet_time_grade.gdshader")
 const SHIELD_RADIUS := 1.55
 ## Artillery: a marker every so often, the shell lands after the smoke has risen.
@@ -54,15 +50,6 @@ var auto_spawn := true
 ## 0..1: how far into bullet time the world is.
 var slow_blend := 0.0
 var grade: ColorRect
-var slug_mesh: CapsuleMesh
-var slug_material: StandardMaterial3D
-var slug_hot: StandardMaterial3D
-var ripple_mesh: TorusMesh
-## Projectile -> [slug, ripple clock] while bullet time shows each round in flight.
-var slugs := {}
-var slug_pool: Array[MeshInstance3D] = []
-var ripples: Array[Dictionary] = []
-var ripple_pool: Array[MeshInstance3D] = []
 var icons: Array[Texture2D] = []
 var icon_views: Array[SubViewport] = []
 var icon_frames := 0
@@ -117,7 +104,6 @@ func setup(owner_run: Node3D, random: RandomNumberGenerator, hud_root: Control) 
 	grade.material = grading
 	grade.visible = false
 	under.add_child(grade)
-	_build_bullet_looks()
 	tray = Tray.new()
 	tray.owner_ups = self
 	tray.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -195,7 +181,6 @@ func advance(delta: float) -> void:
 	AudioServer.playback_speed_scale = lerpf(1.0, SLOW_PITCH, slow_blend)
 	grade.visible = slow_blend > 0.001
 	(grade.material as ShaderMaterial).set_shader_parameter("amount", smoothstep(0.0, 1.0, slow_blend))
-	_tend_bullets(delta)
 	var frozen := 1.0 if active(Kind.FREEZE) else 0.0
 	tint.color = Color(0.45, 0.62, 1.0, move_toward(tint.color.a, 0.10 * frozen, delta * 0.6))
 	tray.queue_redraw()
@@ -225,13 +210,6 @@ func warm_nodes(at: Vector3) -> Array[Node]:
 	run.rocket_fx.marker_smoke(at, MARKER_COLORS[1])
 	run.rocket_fx.tinted_wisp(at + Vector3.UP, Color(0.45, 0.95, 0.2))
 	run.rocket_fx.flame_lick(at + Vector3.UP, Vector3.FORWARD)
-	var slug := MeshInstance3D.new()
-	slug.mesh = slug_mesh
-	slug.material_override = slug_hot
-	add_child(slug)
-	slug.global_position = at + Vector3(1.5, 1.2, 1.5)
-	made.append(slug)
-	_ripple(at + Vector3(-1.5, 1.2, 1.5), Basis())
 	grade.visible = true
 	return made
 
@@ -618,126 +596,8 @@ func clear() -> void:
 	slow_blend = 0.0
 	grade.visible = false
 	AudioServer.playback_speed_scale = 1.0
-	_tend_bullets(0.0)
-	for entry in ripples:
-		(entry.node as Node3D).visible = false
-		ripple_pool.append(entry.node)
-	ripples.clear()
 	for enemy in iced.keys():
 		release(enemy)
-
-
-# ---------------------------------------------------------------- bullet time
-
-func _build_bullet_looks() -> void:
-	slug_mesh = CapsuleMesh.new()
-	slug_mesh.radius = 0.075
-	slug_mesh.height = 0.42
-	slug_mesh.radial_segments = 10
-	slug_mesh.rings = 3
-	slug_material = StandardMaterial3D.new()
-	slug_material.albedo_color = Color(1.0, 0.8, 0.42)
-	slug_material.metallic = 0.85
-	slug_material.roughness = 0.25
-	slug_material.emission_enabled = true
-	slug_material.emission = Color(1.0, 0.72, 0.3)
-	slug_material.emission_energy_multiplier = 3.2
-	slug_hot = slug_material.duplicate() as StandardMaterial3D
-	slug_hot.albedo_color = Color(1.0, 0.55, 0.15)
-	slug_hot.emission = Color(1.0, 0.42, 0.06)
-	slug_hot.emission_energy_multiplier = 4.0
-	ripple_mesh = TorusMesh.new()
-	ripple_mesh.inner_radius = 0.105
-	ripple_mesh.outer_radius = 0.115
-	ripple_mesh.rings = 32
-	ripple_mesh.ring_segments = 6
-
-
-## Each round in flight shows as a brass slug pushing rings of air behind it, Matrix style.
-func _tend_bullets(delta: float) -> void:
-	var seen := {}
-	if slow_blend > 0.05 and not run.ended:
-		for projectile in run.projectiles:
-			if run.is_rocket_round(projectile):
-				continue
-			seen[projectile] = true
-			var entry: Array = slugs.get(projectile, [])
-			if entry.is_empty():
-				entry = [_take_slug(projectile.dragon), 0.0]
-				slugs[projectile] = entry
-			var slug: MeshInstance3D = entry[0]
-			var heading: Vector3 = projectile.direction
-			var axis := _along(heading)
-			var size := 1.0 if projectile.pellet_count == 1 else 0.7
-			slug.global_transform = Transform3D(axis.scaled(Vector3.ONE * size), projectile.position)
-			entry[1] = float(entry[1]) - delta
-			if float(entry[1]) <= 0.0 and (projectile.pellet_count == 1 or projectile.pellet % 3 == 0):
-				entry[1] = RIPPLE_EVERY
-				_ripple(projectile.position - heading * 0.2, axis)
-	for projectile in slugs.keys():
-		if not seen.has(projectile):
-			var slug: MeshInstance3D = slugs[projectile][0]
-			slug.visible = false
-			slug_pool.append(slug)
-			slugs.erase(projectile)
-	for index in range(ripples.size() - 1, -1, -1):
-		var entry: Dictionary = ripples[index]
-		entry.age = float(entry.age) + delta
-		var node: MeshInstance3D = entry.node
-		var share: float = float(entry.age) / RIPPLE_LIFE
-		if share >= 1.0:
-			node.visible = false
-			ripple_pool.append(node)
-			ripples.remove_at(index)
-			continue
-		node.scale = Vector3.ONE * (0.8 + 6.5 * sqrt(share))
-		# Rings fade in behind the slug, widen and thin out into the air.
-		var color := Color(0.8, 1.0, 0.88, 0.34 * smoothstep(0.0, 0.08, share) * pow(1.0 - share, 2.0))
-		(node.material_override as StandardMaterial3D).albedo_color = color
-
-
-## A basis whose Y runs along `heading`: capsules and tori stand on their Y axis.
-func _along(heading: Vector3) -> Basis:
-	var up := Vector3.UP if absf(heading.y) < 0.95 else Vector3.FORWARD
-	return Basis.looking_at(heading, up) * Basis(Vector3.RIGHT, -PI * 0.5)
-
-
-func _take_slug(hot: bool) -> MeshInstance3D:
-	var slug: MeshInstance3D
-	if slug_pool.is_empty():
-		slug = MeshInstance3D.new()
-		slug.mesh = slug_mesh
-		slug.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(slug)
-	else:
-		slug = slug_pool.pop_back()
-	slug.material_override = slug_hot if hot else slug_material
-	slug.visible = true
-	return slug
-
-
-func _ripple(at: Vector3, axis: Basis) -> void:
-	if ripples.size() >= RIPPLE_CAP:
-		return
-	var node: MeshInstance3D
-	if ripple_pool.is_empty():
-		node = MeshInstance3D.new()
-		node.mesh = ripple_mesh
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var material := StandardMaterial3D.new()
-		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		material.no_depth_test = false
-		node.material_override = material
-		add_child(node)
-	else:
-		node = ripple_pool.pop_back()
-	node.global_transform = Transform3D(axis, at)
-	node.scale = Vector3.ONE
-	node.visible = true
-	ripples.append({"node": node, "age": 0.0})
 
 
 func _play(stream: AudioStream, volume: float) -> void:

@@ -472,3 +472,15 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 **Testler:** hepsi temiz.
 
 **Exe:** `Brassfall_tur14b_ak640.exe`.
+
+## Tur 14c
+
+**İstenen:** ağır çekimde mermi büyümesin, beyaz halkalar olmasın, sadece normal beyaz iz kalsın.
+
+**Yapılan:**
+- Mermi gövdesi ve halkalar tamamen kaldırıldı.
+- Ağır çekimde normal ince beyaz iz yavaşça gidiyor. Yeşil ekran ve ses perdesindeki düşüş duruyor.
+
+**Testler:** matrix 15/15, power_ups 16/16, v17 65/65, default_map 18/18, ak_sound 13/13.
+
+**Exe:** `Brassfall_tur14c.exe`.

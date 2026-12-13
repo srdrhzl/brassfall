@@ -1491,3 +1491,25 @@ Diğer bonus silahlar (SMG, Mikro SMG ve benzerleri) kendi hızlarında kaldı.
 | Oyun exe'si duman testi | `--quit-after 900`, çıkış 0, betik hatası yok |
 
 Oynanabilir exe: `Brassfall_tur14b_ak640.exe`. Elle oynayarak kontrol etmedim.
+
+## Tur 14c: Ağır çekimde mermi gövdesi ve halkalar kaldırıldı
+
+**İstek (kullanıcının sözleri):** "bu sekilde ak 47 mermisi gördünmü hayatında. sloq motions mermi büyümesin normalde çıkan beyaz iz olsun sadece etrafında beyaz halkalarda gelmesin". Kullanıcı, iri beyaz kapsül mermileri gösteren bir ekran görüntüsü ekledi.
+
+**Değişiklik:**
+- `power_ups.gd`: pirinç mermi gövdesi (kapsül), hava halkaları (torus), bunların havuzları ve `_tend_bullets`, `_ripple`, `_take_slug`, `_along` fonksiyonları tamamen silindi.
+- `run.gd`: ağır çekimde mermi izini 1,5 m'ye kısaltan kod da silindi. Mermi izi artık normaldeki gibi çiziliyor: AK ve pompalıda namlu tarafında 16 m'lik ince beyaz çizgi.
+- Kalanlar: mermi ağır çekimde 17 m/sn hızla yavaş ilerliyor, ekran yeşile kayıyor, ses perdesi düşüyor, giriş ve çıkış yumuşak.
+
+**Testler:**
+
+| Test | Sonuç |
+|---|---|
+| matrix | 15/15. Yeni kontrol: power_ups altında kalkan dışında hiç mesh yok, yani mermi gövdesi ve halka yok. Mermiler 18,1 m/sn hızla gidiyor. |
+| power_ups | 16/16 |
+| v17 | 65/65 |
+| default_map | 18/18 |
+| ak_sound | 13/13 |
+| Oyun exe'si duman testi | `--quit-after 900`, çıkış 0, betik hatası yok |
+
+**Oyun içi kontrol:** test exe'si video kaydıyla çalıştırıldı. AK ve pompalı görüntülerinde artık sadece ince beyaz izler var. Oynanabilir exe: `Brassfall_tur14c.exe`. Elle oynayarak kontrol etmedim.
