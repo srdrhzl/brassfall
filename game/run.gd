@@ -181,6 +181,10 @@ class Projectile:
 	var dragon := false
 	var flame_clock := 0.0
 	var segment_origin: Vector3
+	# For its first moments a round's trace starts at the barrel tip as the gun recoils and moves,
+	# like the muzzle flash, so pellets always leave from the middle of the flame.
+	var anchor: Node3D
+	var anchor_time := 0.0
 	var shot_position: Vector3
 	var direction: Vector3
 	var traveled := 0.0
@@ -205,6 +209,7 @@ var mode := "story"
 var chapter_index := 0
 
 const PowerUps := preload("res://game/power_ups.gd")
+const GunVfx := preload("res://game/gun_vfx.gd")
 const POISON_TIME := 5.0
 const PLAGUE_REACH := 2.6
 const PLAGUE_SPREAD := 1.5
@@ -1226,6 +1231,8 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 	projectile.loadout = loadout
 	projectile.position = muzzle
 	projectile.segment_origin = muzzle
+	projectile.anchor = muzzle_marker
+	projectile.anchor_time = GunVfx.FLASH_FOLLOW
 	projectile.direction = direction
 	projectile.reach = ARENA.length() * 2.1
 	projectile.speed = PELLET_GAME_SPEED if _is_shotgun(loadout) else projectile.reach / TRIAL_FLIGHT_SECONDS
@@ -1248,6 +1255,10 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 	projectile.dragon = power_ups != null and power_ups.active(PowerUps.Kind.DRAGON)
 	if not rifle or index == 0:
 		projectile.tracer = projectile_fx.add_tracer(muzzle, false, index == 0)
+		projectile.tracer.anchor = muzzle_marker
+		projectile.tracer.anchor_left = GunVfx.FLASH_FOLLOW
+		if _is_shotgun(loadout) or loadout == Loadout.AR:
+			projectile.tracer.max_tail = PELLET_TRACE_LENGTH
 		if projectile.dragon:
 			projectile_fx.ignite(projectile.tracer)
 	if index == 0 and not (_is_shotgun(loadout) or loadout == Loadout.AR):
@@ -1258,6 +1269,7 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 func _process_projectiles(delta: float) -> void:
 	for index in range(projectiles.size() - 1, -1, -1):
 		var projectile := projectiles[index]
+		projectile.anchor_time -= delta
 		# Bullet time slows every round in flight to a crawl the eye can follow.
 		var flight: float = delta * power_ups.projectile_time(projectile.speed, projectile.loadout == Loadout.ROCKET)
 		if projectile.loadout == Loadout.ROCKET:
@@ -1336,6 +1348,8 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 	projectile.position = start + direction * step
 	projectile.traveled += step
 	if projectile.tracer != null:
+		if projectile.anchor_time > 0.0 and not projectile.ricocheted and is_instance_valid(projectile.anchor):
+			projectile.segment_origin = projectile.anchor.global_position
 		var tail := projectile.segment_origin
 		if _is_shotgun(projectile.loadout) or projectile.loadout == Loadout.AR:
 			tail = projectile.position.move_toward(tail, PELLET_TRACE_LENGTH)

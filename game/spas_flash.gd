@@ -76,7 +76,8 @@ func _process(delta: float) -> void:
 			shot.sprite.queue_free()
 			shots.remove_at(i)
 			continue
+		# The flame rides the barrel tip through the recoil but keeps the shot's direction,
+		# so it stays on the line the pellets fly along.
 		if shot.age < 0.10 and is_instance_valid(shot.tip):
 			shot.origin = shot.tip.global_position
-			shot.direction = -shot.tip.global_basis.z.normalized()
 		_place(shot)

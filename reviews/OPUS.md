@@ -1513,3 +1513,43 @@ Oynanabilir exe: `Brassfall_tur14b_ak640.exe`. Elle oynayarak kontrol etmedim.
 | Oyun exe'si duman testi | `--quit-after 900`, çıkış 0, betik hatası yok |
 
 **Oyun içi kontrol:** test exe'si video kaydıyla çalıştırıldı. AK ve pompalı görüntülerinde artık sadece ince beyaz izler var. Oynanabilir exe: `Brassfall_tur14c.exe`. Elle oynayarak kontrol etmedim.
+
+## Tur 14d: Saçmalar alevin ortasından çıkıyor, namlu alevi ve izler hizalı
+
+**İstek (kullanıcının sözleri):** "bak saçmalar alvein tam ortasından çıkmaıs lazım hizalamalarıda düzelt". Kullanıcı bir ekran görüntüsü ekledi: pompalının saçma izleri alevin önünden ve biraz aşağısından başlıyor.
+
+**Ölçüm.** Yeni bir ölçüm senaryosu (`tests/opus/pellet_align.gd`) her karede namlu ucunun, alevin merkez çizgisinin ve izlerin başladığı yerin ekrandaki konumunu yazdırıyor. Düzeltmeden önce:
+- Ateş karesinde alev ile saçma hattı tam hizalı (0,9 piksel, 0°).
+- Sonraki karelerde silah geri tepince alev namlu ucuyla birlikte 4–6 piksel kayıyor ve namlunun yönüne 5–7° dönüyor. İzler ise ateş anındaki noktada kalıyor.
+- İz shader'ı, çizginin arka ucunun %34'ünü soluklaştırıyordu. 16 m'lik izde bu yaklaşık 5,4 m eder; görünen çizgi alevin bittiği yerden de ileride başlıyordu.
+
+**Değişiklikler:**
+- `gun_vfx.gd`: alev namlu ucunu takip ederken artık ateş yönünü koruyor, namluyla birlikte dönmüyor. Takip süresi `FLASH_FOLLOW = 0.10` sn.
+- `spas_flash.gd`: pompalı ve AK'deki yandan görünen alev de aynı şekilde: konumu namlu ucunu izliyor, yönü atış yönünde sabit.
+- `projectile_fx.gd`, `Tracer`:
+  - Fizik adımlarında gelen iz parçaları artık her görüntü karesinde çiziliyor; iki adım arası, oyunun kendi geçiş yumuşatmasıyla aynı şekilde harmanlanıyor.
+  - İlk 0,10 sn boyunca izin başlangıcı her karede namlu ucunda.
+  - Bunun için iz düğümlerinde Godot'un kendi fizik yumuşatması kapatıldı; aynı işi `Tracer` yapıyor.
+- `run.gd`: mermi izine namlu ucu bağlantısı veriliyor (pompalı ve AK için arka uç en fazla 16 m). Fizik tarafında da `segment_origin` 0,10 sn boyunca namlu ucuna eşitleniyor.
+- `pellet_trace.gdshader`: arka uçtaki soluklaşma çizginin %34'ünden %6'sına indi. İz artık alevin içinden görünüyor.
+
+**Testler:**
+
+| Test | Sonuç |
+|---|---|
+| pellet_align (yeni, liman haritası, 4 pompalı + 4 AK atışı, 3 kez) | Namluya bağlı izler namlu ucundan ve alevin merkez çizgisinden başlıyor: en kötü 0,9 piksel (önce 6,1). Uçuştaki orta saçma alevin ekseni boyunca gidiyor: en kötü 0,63–0,68° (önce 7,4°). |
+| v17 | 65/65 |
+| wounds | 19/19 |
+| default_map | 18/18 |
+| matrix | 16/16 |
+| power_ups | 16/16 |
+| fire | 10/10 |
+| ak_sound | 13/13 |
+| opus_perks | 17/17 |
+| bonus | 10 öldürme |
+| rpgfire | Bir koşuda 0 öldürme. Aynı derleme iki kez yeniden koştu: 16 ve 16. Önceki commit (7dc7159) ile de 16 ve 16. Bu test gerçek fareyi görünür bir pencerede hareket ettiriyor ve odak koruması yok. O koşuda nişan yer imleci aşağıda kaldı (ekran görüntüsünde RPG hedef halkası aşağıda görünüyor), roket o yöne gitti. Bu turdaki değişiklikle ilgisi yok, tek seferlik dengesizlik. |
+| Oyun exe'si duman testi | `--quit-after 900`, çıkış 0, betik hatası yok |
+
+**Oyun içi kontrol:** liman haritasında ateşten 2 kare sonraki görüntüler incelendi (`4_sacma_hizasi_pompali.png`, `5_mermi_hizasi_ak.png`). Pompalı saçmaları alevin ortasından yelpaze halinde çıkıyor.
+
+Oynanabilir exe: `Brassfall_tur14d.exe`. Elle oynayarak kontrol etmedim.

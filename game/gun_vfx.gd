@@ -9,6 +9,8 @@ const PRESETS := {
 	"Ricochet_Sparks": 1.4,
 }
 const MAX_PER_PRESET := 16
+## Seconds a muzzle flash rides the barrel tip; rounds' traces start at the tip for as long.
+const FLASH_FOLLOW := 0.10
 const FLOOR_HEIGHT := preload("res://game/ground_plane.gd").FLASH
 const FLOOR_FLASH_SOURCE := """
 shader_type spatial;
@@ -139,9 +141,9 @@ func burst(preset: String, at: Vector3, orientation: Basis, barrel_tip: Node3D =
 	chosen.effect.call("play")
 	chosen.remaining = PRESETS[preset]
 	chosen.barrel_tip = barrel_tip
-	chosen.follow_for = 0.09 if is_instance_valid(barrel_tip) else 0.0
-	if chosen.follow_for > 0.0:
-		chosen.mount_rotation = barrel_tip.global_basis.orthonormalized().inverse() * orientation
+	chosen.follow_for = FLASH_FOLLOW if is_instance_valid(barrel_tip) else 0.0
+	# The flash keeps the shot's direction while it rides the barrel tip.
+	chosen.mount_rotation = orientation
 	return true
 
 
@@ -311,7 +313,7 @@ func _process(delta: float) -> void:
 				continue
 			if slot.follow_for > 0.0:
 				if is_instance_valid(slot.barrel_tip) and slot.barrel_tip.is_visible_in_tree():
-					slot.effect.global_transform = Transform3D(slot.barrel_tip.global_basis.orthonormalized() * slot.mount_rotation, slot.barrel_tip.global_position)
+					slot.effect.global_transform = Transform3D(slot.mount_rotation, slot.barrel_tip.global_position)
 				slot.follow_for -= delta
 			slot.remaining -= delta
 			if slot.remaining <= 0.0:

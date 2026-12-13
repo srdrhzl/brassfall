@@ -22,8 +22,43 @@ class Tracer extends Node3D:
 	var streak: MeshInstance3D
 	var view: Camera3D
 	var width: float
+	# The run hands over segments at physics ticks; the tracer draws them every frame, blending
+	# between the last two ticks itself, so its start can sit exactly on the barrel tip (posed
+	# every frame) while the muzzle flash rides it.
+	var head_before: Vector3
+	var head_now: Vector3
+	var tail_before: Vector3
+	var tail_now: Vector3
+	var tick := -1
+	var anchor: Node3D
+	var anchor_left := 0.0
+	var max_tail := INF
 
 	func draw_segment(tail: Vector3, head: Vector3) -> void:
+		var now := Engine.get_physics_frames()
+		if tick < 0:
+			head_before = head
+			tail_before = tail
+		elif tick != now:
+			head_before = head_now
+			tail_before = tail_now
+		head_now = head
+		tail_now = tail
+		tick = now
+		_paint()
+
+	func _process(delta: float) -> void:
+		if tick < 0:
+			return
+		anchor_left -= delta
+		_paint()
+
+	func _paint() -> void:
+		var blend := Engine.get_physics_interpolation_fraction() if Engine.get_physics_frames() == tick else 1.0
+		var head := head_before.lerp(head_now, blend)
+		var tail := tail_before.lerp(tail_now, blend)
+		if anchor_left > 0.0 and is_instance_valid(anchor):
+			tail = head.move_toward(anchor.global_position, max_tail)
 		var length := tail.distance_to(head)
 		global_position = head
 		streak.visible = length > 0.01
@@ -117,6 +152,7 @@ func _ready() -> void:
 
 func add_tracer(at: Vector3, rifle: bool, primary: bool) -> Tracer:
 	var tracer := Tracer.new()
+	tracer.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(tracer)
 	tracer.width = 1.8 if rifle or primary else 1.5
 	tracer.view = camera

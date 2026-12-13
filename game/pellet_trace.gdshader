@@ -7,7 +7,8 @@ void fragment() {
 	float along = 1.0 - UV.y;
 	float cross_distance = abs(2.0 * UV.x - 1.0);
 	float coverage = 1.0 - smoothstep(0.28, 1.0, cross_distance);
-	float tail = smoothstep(0.0, 0.34, along);
+	// A short fade at the back, so the trace shows from inside the muzzle flame.
+	float tail = smoothstep(0.0, 0.06, along);
 	float nose = smoothstep(0.0, 0.009, UV.y);
 	ALBEDO = vec3(0.96);
 	ALPHA = coverage * tail * nose * (0.38 + 0.19 * along) * visibility_weight;

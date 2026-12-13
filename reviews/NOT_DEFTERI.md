@@ -484,3 +484,21 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 **Testler:** matrix 15/15, power_ups 16/16, v17 65/65, default_map 18/18, ak_sound 13/13.
 
 **Exe:** `Brassfall_tur14c.exe`.
+
+## Tur 14d
+
+**İstenen:** saçmalar alevin tam ortasından çıksın, hizalamalar düzelsin.
+
+**Sebep:**
+- Silah geri tepince alev namluyla birlikte kayıp dönüyordu, izler ise ateşlendiği noktada kalıyordu.
+- İzin namluya yakın kısmı çok uzun bir mesafe boyunca soluktu; çizgiler alevin önünden başlıyormuş gibi görünüyordu.
+
+**Yapılan:**
+- Alev ateş yönünde sabit kalıyor, namlu ucunu izliyor.
+- İzler ilk 0,1 sn namlu ucundan başlıyor ve her karede çiziliyor.
+- Soluk kısım kısaldı; iz alevin içinden görünüyor.
+- Ölçüm: kayma en fazla 0,9 piksel, açı farkı 0,7°'nin altında.
+
+**Testler:** yeni `pellet_align` testi geçti; regresyonlar temiz. rpgfire bir kez tek seferlik bozuldu, iki yeniden koşuda 16/16.
+
+**Exe:** `Brassfall_tur14d.exe`.
