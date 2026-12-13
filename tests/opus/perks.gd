@@ -24,6 +24,8 @@ func check(ok: bool, name: String):
 	if not ok: fails += 1
 
 func snap(tag: String):
+	if DisplayServer.get_name() == "headless":
+		return
 	get_viewport().get_texture().get_image().save_png(out + "/" + tag + ".png")
 	print("SNAP ", tag)
 
@@ -41,8 +43,12 @@ func _process(_d):
 		if frames == 1100:
 			snap("p7_result")
 		if frames > 1110:
+			set_process(false)
+			await preload("res://tests/tur18/teardown.gd").silence(main)
+			main.queue_free()
+			await get_tree().process_frame
 			print("PERKS_DONE fails=%d" % fails)
-			get_tree().quit(0)
+			get_tree().quit(1 if fails > 0 else 0)
 		return
 	r.immunity = 0.0 if frames > 30 else 9.0
 	r.wave_delay = 999.0
@@ -145,5 +151,11 @@ func _process(_d):
 			r._damage_player(50)
 			check(r.player.hp == 35 and not r.ended, "second wind saves the player")
 			r.immunity = 0.0
+			r._damage_player(80, false)
+			check(r.player.hp == 35 and not r.ended, "second wind protects against unpaced damage")
+			# Simulate the end of the two-second protection before a second lethal hit.
+			r.revival_left = 0.0
 			r._damage_player(80)
 			check(r.ended, "second time the blow is lethal")
+			if not r.ended:
+				get_tree().quit(1)

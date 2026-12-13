@@ -51,6 +51,7 @@ var low_health := 0.0
 var pulse := 0.0
 var sweep := 0.0
 var vignette: ColorRect
+static var blips: Dictionary = {}
 
 var xp_shown := 0.0
 var xp_flash := 0.0
@@ -78,6 +79,18 @@ void fragment() {
 
 
 func setup(owner_run: Node3D, map_accent: Color) -> void:
+	if blips.is_empty():
+		# Draw the 3 soft markers once instead of rebuilding two circle
+		# polygons per radar contact on every render.
+		for radius: float in [2.6, 2.8, 5.0]:
+			var image := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+			for y in 32:
+				for x in 32:
+					var d := (Vector2(x, y) - Vector2(15.5, 15.5)).length() * (radius + 2.5) / 16.0
+					var inner := 1.0 - smoothstep(radius - 0.36, radius + 0.36, d)
+					var rim := 1.0 - smoothstep(radius + 1.92, radius + 2.5, d)
+					image.set_pixel(x, y, Color(1.0, 1.0, 1.0, maxf(inner, rim * 0.18)))
+			blips[radius] = ImageTexture.create_from_image(image)
 	run = owner_run
 	accent = map_accent
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -327,10 +340,12 @@ func _process(delta: float) -> void:
 	low_health = move_toward(low_health, clampf((38.0 - hp) / 38.0, 0.0, 1.0), delta * 2.0)
 	pulse += delta * (2.4 + low_health * 3.0)
 	var beat := 0.5 + 0.5 * sin(pulse * TAU * 0.5)
-	var material := vignette.material as ShaderMaterial
-	material.set_shader_parameter("strength", low_health * (0.35 + 0.45 * beat))
-	material.set_shader_parameter("hurt", float(run.immunity) * 0.45)
-	material.set_shader_parameter("rush", adrenaline * (0.75 + 0.25 * sin(pulse * 5.0)))
+	vignette.visible = low_health > 0.0 or run.immunity > 0.0 or adrenaline > 0.0
+	if vignette.visible:
+		var material := vignette.material as ShaderMaterial
+		material.set_shader_parameter("strength", low_health * (0.35 + 0.45 * beat))
+		material.set_shader_parameter("hurt", float(run.immunity) * 0.45)
+		material.set_shader_parameter("rush", adrenaline * (0.75 + 0.25 * sin(pulse * 5.0)))
 	sweep = fmod(sweep + delta * 1.7, TAU)
 	var perks: Perks = run.get("perks")
 	if perks != null and run.mode == "survival":
@@ -486,5 +501,5 @@ func _blip(center: Vector2, dot: Vector2, radius: float, color: Color) -> void:
 		var edge := center + dot.normalized() * (RADAR_RADIUS + 1.0)
 		draw_circle(edge, 1.8, Color(color, 0.7))
 		return
-	draw_circle(center + dot, radius, color)
-	draw_circle(center + dot, radius + 2.5, Color(color, 0.18))
+	var extent := Vector2.ONE * (radius + 2.5)
+	draw_texture_rect(blips[radius], Rect2(center + dot - extent, 2.0 * extent), false, color)

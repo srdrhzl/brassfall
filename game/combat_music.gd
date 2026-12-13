@@ -15,6 +15,14 @@ var gain := 0.0
 var blend_left := 0.0
 var sample_left := 0.0
 var next_cue := -1.0
+var percussion := preload("res://game/percussion.gd").new()
+var percussion_enabled := true:
+	set(value):
+		percussion_enabled = value
+		if not value:
+			percussion.stop()
+		elif is_node_ready() and percussion.low == null:
+			percussion.setup(self, voices, BEAT)
 
 func _ready() -> void:
 	for clip in CLIPS:
@@ -27,6 +35,12 @@ func _ready() -> void:
 		voice.volume_db = -80.0
 	voices[0].stream = streams[0]
 	voices[0].play()
+	if percussion_enabled:
+		percussion.setup(self, voices, BEAT)
+
+func end_fill() -> void:
+	if percussion_enabled and active > 0 and not voices.is_empty():
+		percussion.queue_fill(voices[current].get_playback_position())
 
 func advance(delta: float, wave: int, player_at: Vector3, enemies: Array) -> void:
 	sample_left -= delta
@@ -50,7 +64,8 @@ func advance(delta: float, wave: int, player_at: Vector3, enemies: Array) -> voi
 			next_cue = (floorf(at/BEAT)+1.0)*BEAT
 	else:
 		next_cue = -1.0
-	if at >= end-BLEND or not voice.playing or (next_cue >= 0.0 and at >= next_cue):
+	var switched := at >= end-BLEND or not voice.playing or (next_cue >= 0.0 and at >= next_cue)
+	if switched:
 		active = target
 		current = 1-current
 		voices[current].stream = streams[active]
@@ -67,3 +82,5 @@ func advance(delta: float, wave: int, player_at: Vector3, enemies: Array) -> voi
 	if previous.playing:
 		previous.volume_db = linear_to_db(maxf(0.0001,gain*cos(phase)))
 		if blend_left <= 0.0: previous.stop()
+	if percussion_enabled and active > 0:
+		percussion.advance(delta, wave, pressure if not enemies.is_empty() else 0.0, gain, 0.0 if switched else at, switched)

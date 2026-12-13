@@ -1,6 +1,10 @@
-# Brassfall v18.8
+# Brassfall v19.0 · Tur 18
 
 Godot 4.7.2 için 3D hayatta kalma ve hikâye oyunu. Giriş sahnesi `game/main.tscn`.
+
+[Tur 18 sürüm notları, performans ölçümleri ve doğrulama adımları](reviews/TUR18.md)
+
+Dengeli profil varsayılan olarak açık. Ayarlar ekranından Performans veya Sinematik profilini seçebilir, özel olayları ve isteğe bağlı sürü davranışlarını değiştirebilirsiniz.
 
 ## Geliştirici kurulumu
 

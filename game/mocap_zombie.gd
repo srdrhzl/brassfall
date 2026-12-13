@@ -25,7 +25,8 @@ var gait_bones := PackedInt32Array()
 var gait_rest: Array[Quaternion] = []
 var leaping_form := false
 static var spine_plate: SphereMesh
-static var talon: CylinderMesh
+static var hand_claws: ArrayMesh
+static var back_claws: ArrayMesh
 var missing_parts := {}
 var collapsed_bones := PackedInt32Array()
 var model: Node3D
@@ -39,6 +40,17 @@ var _head_center: Node3D
 var _neck_stump: Node3D
 var _hips_index := -1
 var _neck_index := -1
+var _head_index := -1
+# Stable for the lifetime of this skeleton. Cache only indices, never the current pose.
+const SEGMENT_BONES := {
+	&"left_foot": [&"LeftFoot", &"LeftToeBase"], &"right_foot": [&"RightFoot", &"RightToeBase"],
+	&"left_leg": [&"LeftLeg", &"LeftFoot"], &"right_leg": [&"RightLeg", &"RightFoot"],
+	&"left_thigh": [&"LeftUpLeg", &"LeftLeg"], &"right_thigh": [&"RightUpLeg", &"RightLeg"],
+	&"left_arm": [&"LeftForeArm", &"LeftHand"], &"right_arm": [&"RightForeArm", &"RightHand"],
+	&"left_upper_arm": [&"LeftArm", &"LeftForeArm"], &"right_upper_arm": [&"RightArm", &"RightForeArm"],
+	&"left_hand": [&"LeftHand", &"LeftHandMiddle3"], &"right_hand": [&"RightHand", &"RightHandMiddle3"],
+}
+var _limb_pairs: Dictionary[StringName, Vector2i] = {}
 var _spine_index := -1
 var _reaction_axis := Vector3.ZERO
 var _reaction_time := 0.0
@@ -103,7 +115,37 @@ static func attach(actor: Node3D, officer: bool, style: int = 1) -> Node3D:
 	return rig
 
 
+# The wardrobe skin ends at the wrist. Keep the middle fingers for melee contacts
+# and hit tests, but avoid sampling the unused decorative finger channels. Only
+# remove constant rotations on this known source rig. Work on a private library
+# shared by the crowd, leaving the source scene intact.
+static var _crowd_libraries: Dictionary[AnimationLibrary, AnimationLibrary] = {}
+
+static func _crowd_library(source: AnimationLibrary) -> AnimationLibrary:
+	if _crowd_libraries.has(source):
+		return _crowd_libraries[source]
+	var output := AnimationLibrary.new()
+	for key in source.get_animation_list():
+		var clip := source.get_animation(key).duplicate() as Animation
+		for track in range(clip.get_track_count() - 1, -1, -1):
+			if clip.track_get_type(track) != Animation.TYPE_ROTATION_3D or clip.track_get_key_count(track) != 1:
+				continue
+			var path := clip.track_get_path(track)
+			if path.get_subname_count() != 1:
+				continue
+			var bone := String(path.get_subname(0))
+			if bone.contains("Hand") and (bone.contains("Thumb") or bone.contains("Index") or bone.contains("Pinky") or bone.contains("Ring")):
+				clip.remove_track(track)
+		output.add_animation(key, clip)
+	_crowd_libraries[source] = output
+	return output
+
+
 func _initialize_clips() -> void:
+	if animation.has_animation_library(&""):
+		var library := _crowd_library(animation.get_animation_library(&""))
+		animation.remove_animation_library(&"")
+		animation.add_animation_library(&"", library)
 	for name in [&"idle", &"walk", &"chase", &"chase_fast", &"crawl"]:
 		if animation.has_animation(name):
 			animation.get_animation(name).loop_mode = Animation.LOOP_LINEAR
@@ -120,6 +162,10 @@ func _initialize_clips() -> void:
 	head_parts = model.find_child("HeadParts", true, false) as Node3D
 	_head_center = model.find_child("HeadCenter", true, false) as Node3D
 	_neck_stump = model.find_child("NeckStump", true, false) as Node3D
+	_head_index = skeleton.find_bone("Head")
+	for part: StringName in SEGMENT_BONES:
+		var pair: Array = SEGMENT_BONES[part]
+		_limb_pairs[part] = Vector2i(skeleton.find_bone(pair[0]), skeleton.find_bone(pair[1]))
 	_hips_index = skeleton.find_bone("Hips")
 	_neck_index = skeleton.find_bone("Neck")
 	_spine_index = skeleton.find_bone("Spine")
@@ -266,25 +312,35 @@ func make_leaper() -> void:
 		plate.mesh = spine_plate
 		plate.scale = Vector3(0.43,0.26,0.35) if bone=="Spine2" else Vector3(0.22,0.27,0.20)
 
-	if talon==null:
-		talon = CylinderMesh.new()
+	if hand_claws == null:
+		var talon := CylinderMesh.new()
 		talon.top_radius = 0.005
 		talon.bottom_radius = 0.045
 		talon.height = 0.25
 		talon.radial_segments = 7
 		talon.rings = 1
 		talon.material = spine_plate.material
-	for bone_name in ["LeftHand","RightHand","Spine2"]:
+		hand_claws = _claw_cluster(talon, false)
+		back_claws = _claw_cluster(talon, true)
+	for bone_name in ["LeftHand", "RightHand", "Spine2"]:
 		var anchor := BoneAttachment3D.new()
 		skeleton.add_child(anchor)
 		anchor.bone_name = bone_name
-		for k in range(-1,2):
-			var claw := MeshInstance3D.new()
-			anchor.add_child(claw)
-			claw.mesh = talon
-			claw.position = Vector3(k*0.048,0.10,0.055) if bone_name!="Spine2" else Vector3(k*0.13,0.15,-0.11)
-			claw.rotation.z = -k*0.22
-			claw.rotation.x = 0.60 if bone_name!="Spine2" else -0.54
+		var cluster := MeshInstance3D.new()
+		cluster.mesh = back_claws if bone_name == "Spine2" else hand_claws
+		anchor.add_child(cluster)
+
+
+# All three claws on a bone share one material and transform rigidly together.
+# Keep the same geometry and shadows while submitting one surface per anchor.
+static func _claw_cluster(talon: CylinderMesh, back: bool) -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	for k in range(-1, 2):
+		var offset := Vector3(k * 0.13, 0.15, -0.11) if back else Vector3(k * 0.048, 0.10, 0.055)
+		var angles := Vector3(-0.54 if back else 0.60, 0.0, -k * 0.22)
+		tool.append_from(talon, 0, Transform3D(Basis.from_euler(angles), offset))
+	tool.set_material(talon.material)
+	return tool.commit()
 
 
 func _shape_gait(state: StringName,speed: float,delta: float) -> void:
@@ -418,7 +474,7 @@ func torso_segment() -> PackedVector3Array:
 func head_target() -> Transform3D:
 	if is_instance_valid(_head_center):
 		return _head_center.global_transform.orthonormalized()
-	var head_index := skeleton.find_bone("Head")
+	var head_index := _head_index
 	if head_index >= 0 and _neck_index >= 0:
 		var base := skeleton.to_global(skeleton.get_bone_global_pose(head_index).origin)
 		var neck := skeleton.to_global(skeleton.get_bone_global_pose(_neck_index).origin)
@@ -469,31 +525,13 @@ func limb_mesh(part: StringName) -> MeshInstance3D:
 
 
 func limb_segment(part: StringName) -> PackedVector3Array:
-	var side := "Left" if part.begins_with("left") else "Right"
-	var joint_name := "Leg"
-	var tip_name := "Foot"
-	if part.ends_with("hand"):
-		joint_name = "Hand"
-		tip_name = "HandMiddle3"
-	elif part.ends_with("foot"):
-		joint_name = "Foot"
-		tip_name = "ToeBase"
-	elif part.ends_with("upper_arm"):
-		joint_name = "Arm"
-		tip_name = "ForeArm"
-	elif part.ends_with("arm"):
-		joint_name = "ForeArm"
-		tip_name = "Hand"
-	elif part.ends_with("thigh"):
-		joint_name = "UpLeg"
-		tip_name = "Leg"
-	var joint := skeleton.find_bone(side + joint_name)
-	var tip := skeleton.find_bone(side + tip_name)
-	if joint < 0 or tip < 0:
+	var pair: Vector2i = _limb_pairs.get(part, Vector2i(-1, -1))
+	if pair.x < 0 or pair.y < 0:
 		return PackedVector3Array()
+	var world := skeleton.global_transform
 	return PackedVector3Array([
-		skeleton.to_global(skeleton.get_bone_global_pose(joint).origin),
-		skeleton.to_global(skeleton.get_bone_global_pose(tip).origin),
+		world * skeleton.get_bone_global_pose(pair.x).origin,
+		world * skeleton.get_bone_global_pose(pair.y).origin,
 	])
 
 

@@ -232,6 +232,8 @@ class Projectile:
 	var flight
 
 var mode := "story"
+var nemesis_enabled := false
+var nemesis := preload("res://game/nemesis.gd").new()
 var chapter_index := 0
 
 const PowerUps := preload("res://game/power_ups.gd")
@@ -262,6 +264,9 @@ var score := 0
 var wave_kills := 0
 var wave_clock := 0.0
 var enemy_cells := {}
+var crowd_tactics := false
+# Refill the same small arrays instead of allocating up to 72 buckets per tick.
+var _separation_buckets: Array[Array] = []
 var wave_spawned := 0
 var kill_count := 0
 var wave_quota := 0
@@ -272,6 +277,7 @@ var waiting_relay := false
 var extracting := false
 var ended := false
 var immunity := 0.0
+var revival_left := 0.0
 var fire_delay := 0.0
 # Camera zoom as a size multiplier; the mouse wheel and +/- change it in small steps.
 var zoom_level := 1.0
@@ -291,6 +297,7 @@ var ammo := CAPACITY.duplicate()
 var trial_meshes: Dictionary = {}
 var display_mesh: MeshInstance3D
 const LIVE_LIMIT := 72
+const ANIMAL_LIMIT := 16
 var has_rifle := true
 var aim := Vector3(0, 0, -1)
 var player_velocity := Vector3.ZERO
@@ -385,6 +392,7 @@ var cleared_note := ""
 var perks: Perks
 var perk_picker: PerkPicker
 var choosing := false
+var echo_trail := preload("res://game/echo_trail.gd").new()
 var fire_lock := false
 var adrenaline := 0.0
 var second_wind_used := false
@@ -393,12 +401,18 @@ var level_voice: AudioStreamPlayer
 var blast_voices: Array[AudioStreamPlayer] = []
 var blast_count := 0
 var packs_spawned := 0
+var pack_kinds: Array[StringName] = []
 var camera_rest := Vector3.INF
 var camera_placed := Vector3.INF
 # Ground cells (1/8 m) under settled bodies, for footstep sounds.
 var body_cells := {}
 var pending_bodies: Array = []
 var corpses: Array[Node3D] = []
+var second_pulse := preload("res://game/second_pulse.gd").new()
+var cinema := preload("res://game/cinema.gd").new()
+var field_events := preload("res://game/field_events.gd").new()
+var blackout := preload("res://game/blackout.gd").new()
+var weather_enabled := true
 var detached_limbs: Array[Node3D] = []
 var relays: Array[Node3D] = []
 var relay_lights: Array[MeshInstance3D] = []
@@ -480,6 +494,7 @@ func _ready() -> void:
 	projectile_surfaces = ProjectileSurfaces.new(layout,camera,Vector2.ZERO)
 	if bool(map_info.get("endless", false)):
 		world = EndlessWorld.new()
+		world.quality = cinema.quality
 		world.setup(map_info, random.randi())
 		add_child(world)
 		projectile_surfaces.world = world
@@ -515,8 +530,6 @@ func _ready() -> void:
 	add_child(props)
 	props.exploded = _barrel_blast
 	props.fuse_lit = fire_fx.fuse
-	if mode == "survival" and world == null:
-		_scatter_props()
 	# Effects move between physics ticks, reuse pooled nodes or never move at all.
 	# Physics interpolation would smear their jumps, so they show their latest place.
 	for layer in [projectile_fx, combat_glow, gun_vfx, casings, remains, landing_fx]:
@@ -524,6 +537,8 @@ func _ready() -> void:
 	_warm_infected()
 	player = _create_fighter(false, true)
 	player.position = Vector3(-1.2,0,4.2)
+	if mode == "survival" and world == null:
+		_scatter_props()
 	if world != null:
 		world.chunk_loaded = _on_chunk_loaded
 		world.prebuild(player.position, _view_reach())
@@ -536,6 +551,8 @@ func _ready() -> void:
 		_create_objectives()
 	if mode == "survival":
 		perks = Perks.new()
+		if nemesis_enabled:
+			nemesis.prepare()
 	_create_hud()
 	power_ups = PowerUps.new()
 	power_ups.name = "Power-ups"
@@ -543,9 +560,15 @@ func _ready() -> void:
 	power_ups.setup(self, random, hit_vignette.get_parent())
 	_create_audio()
 	CarrierGear.prewarm()
+	cinema.setup(self)
+	field_events.setup(self, weather_enabled and cinema.quality > 0)
 	_prepare_wave()
 	_update_hud()
+	var prior_message := feedback
+	var prior_time := feedback_time
 	_warm_effects()
+	feedback = prior_message
+	feedback_time = prior_time
 
 
 # Load every infected outfit and its split data while the run is being built.
@@ -559,8 +582,10 @@ func _warm_infected() -> void:
 			WaistSplit.prepare(rig.outfit.mesh)
 			CarrierGear.fit(rig)
 	holder.free()
+	pack_kinds.clear()
 	for kind in InfectedCreatures.KINDS:
-		InfectedCreatures.prepare(kind)
+		if InfectedCreatures.prepare(kind).has("scene"):
+			pack_kinds.append(kind)
 
 
 # Draw every combat effect once, far outside the arena and under a black cover, before
@@ -664,8 +689,11 @@ func _warm_effects() -> void:
 		copy.cast_shadow = (batch as MultiMeshInstance3D).cast_shadow
 		add_child(copy)
 		temporary.append(copy)
+	if echo_trail.enabled and mode == "survival":
+		echo_trail.warm(self, spot)
 	for frame in 3:
 		RenderingServer.force_draw(true, 1.0 / 60.0)
+	echo_trail.reset()
 	for node in temporary:
 		if is_instance_valid(node):
 			node.free()
@@ -703,6 +731,8 @@ func _zoom_by(notches: float) -> void:
 
 
 func _exit_tree() -> void:
+	cinema.release()
+	blackout.clear()
 	Engine.time_scale = 1.0
 	for job: Dictionary in corpse_bakes.values():
 		WorkerThreadPool.wait_for_task_completion(job.task)
@@ -718,6 +748,11 @@ func _exit_tree() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	cinema.skip(event)
+	if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_H or event.physical_keycode == KEY_H):
+		if echo_trail.activate(self):
+			get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
 		# Precise wheels and touchpads report fractional notches in factor.
 		var notches: float = event.factor if event.factor > 0.0 else 1.0
@@ -764,12 +799,17 @@ func _physics_process(delta: float) -> void:
 		return
 	age += delta
 	immunity = maxf(0.0, immunity - delta)
+	revival_left = maxf(0.0, revival_left - delta)
 	adrenaline = maxf(0.0, adrenaline - delta)
 	if hud_fx != null:
 		hud_fx.adrenaline = clampf(adrenaline / 1.2, 0.0, 1.0)
 	recoil = move_toward(recoil, 0.0, delta * 5.8)
 	feedback_time = maxf(0.0, feedback_time - delta)
+	field_events.advance(self, delta)
+	blackout.advance(self, delta)
 	_move_player(delta)
+	if echo_trail.enabled:
+		echo_trail.advance(self, delta)
 	if world != null:
 		world.follow(player.position, _view_reach())
 		_tend_endless(delta)
@@ -785,7 +825,8 @@ func _physics_process(delta: float) -> void:
 	if ended:
 		return
 	if Input.is_action_just_pressed("interact"):
-		_interact()
+		if not blackout.interact(self):
+			_interact()
 		if ended: return
 	_process_weapon(delta)
 	_tend_ak_sound(delta)
@@ -807,6 +848,8 @@ func _physics_process(delta: float) -> void:
 	_process_burning(delta)
 	_bump_props()
 	music.advance(delta, wave, player.position, enemies)
+	if second_pulse.active:
+		second_pulse.hush(music.voices)
 	projectile_fx.advance(delta)
 	_update_hud()
 
@@ -815,6 +858,7 @@ func _process(delta: float) -> void:
 	if not pending_bodies.is_empty():
 		_finish_corpse_bakes()
 	if is_physics_processing():
+		cinema.advance(self, delta)
 		_follow_camera(delta)
 		if flashlight != null:
 			_aim_flashlight()
@@ -823,8 +867,13 @@ func _process(delta: float) -> void:
 # Follow where the player is drawn, so motion stays smooth at any frame rate.
 func _follow_camera(delta: float) -> void:
 	var blend := 1.0-exp(-delta*10.0)
-	camera.size = lerpf(camera.size,21.0*zoom_level,blend)
+	if cinema.time > 0.0:
+		blend = 1.0 - exp(-delta * 30.0)
+	var normal := 21.0 * zoom_level
+	var close_size := minf(normal, maxf(9.5, normal * 0.52))
+	camera.size = lerpf(camera.size, lerpf(normal, close_size, cinema.weight), blend)
 	var anchor := player.get_global_transform_interpolated().origin
+	anchor = anchor.lerp(cinema.focus, cinema.weight * 0.66)
 	# Follow from where the camera was left if something else placed it since the last frame.
 	if not camera_rest.is_finite() or not camera.global_position.is_equal_approx(camera_placed):
 		camera_rest = camera.global_position
@@ -947,9 +996,10 @@ func _cursor_aim_point(point: Vector2, muzzle_height: float, aim_along_path := f
 		var pixel_unit := pixel_start.distance_to(camera.unproject_position(muzzle+camera.global_basis.x.normalized()))
 		var screen_margin := pixel_unit*2.5
 		var foot_margin := pixel_unit*0.52
+		var reach_squared := (reach + 2.0) * (reach + 2.0)
 		if not screen_axis.is_zero_approx():
 			for enemy in enemies:
-				if muzzle.distance_squared_to(enemy.global_position) > (reach + 2.0) * (reach + 2.0):
+				if muzzle.distance_squared_to(enemy.global_position) > reach_squared:
 					continue
 				var rough := camera.unproject_position(enemy.position+Vector3.UP)
 				var projected := rough-pixel_start
@@ -978,7 +1028,7 @@ func _cursor_aim_point(point: Vector2, muzzle_height: float, aim_along_path := f
 						continue
 					var pixel := pixel_start + screen_axis * along
 					var sample_origin := camera.project_ray_origin(pixel)
-					var sample_ray := camera.project_ray_normal(pixel)
+					var sample_ray := ray if camera.projection == Camera3D.PROJECTION_ORTHOGONAL else camera.project_ray_normal(pixel)
 					var interval := _shot_interval(sample_origin, sample_ray, enemy)
 					if not is_finite(interval.x):
 						continue
@@ -1066,6 +1116,26 @@ func _slide_by_wagon(start: Vector3, goal: Vector3, clearance: float) -> Vector3
 	return goal
 
 
+## A short straight walk must reach the pickup before it disappears. Test only
+## when a token spawns, using the same clearance and obstacles as player movement.
+func can_reach_pickup(goal: Vector3) -> bool:
+	const RADIUS := 0.5
+	var start := player.position
+	if world == null:
+		if absf(goal.x) > ARENA.x - RADIUS or absf(goal.z) > ARENA.y - RADIUS:
+			return false
+		if goal.z < projectile_surfaces.shore_z + RADIUS:
+			return false
+		if wagon != null and _wagon_box(RADIUS).intersects_segment(start, goal) != null:
+			return false
+	else:
+		var steps := ceili(start.distance_to(goal) / 0.4)
+		for i in range(1, steps + 1):
+			if not world.clear_at(start.lerp(goal, float(i) / steps), RADIUS):
+				return false
+	return props.clear_at(goal, 1.2)
+
+
 func _wagon_waypoint(start: Vector3, goal: Vector3) -> Vector3:
 	var box := _wagon_box(0.40)
 	if box.intersects_segment(start, goal) == null:
@@ -1117,11 +1187,17 @@ func _process_weapon(delta: float) -> void:
 	# A click that picked a perk card does not also fire when the run resumes.
 	if fire_lock and not Input.is_action_pressed("fire"):
 		fire_lock = false
-	if Input.is_action_pressed("fire") and not fire_lock and fire_delay <= 0.000001 and reload_delay <= 0.0:
-		if ammo[loadout] == 0:
-			_start_reload()
-		else:
+	if Input.is_action_pressed("fire") and not fire_lock and reload_delay <= 0.0:
+		# A speed perk can put two actions in one 60 Hz tick. Consume their
+		# elapsed time while held, with a hard cap for very long ticks.
+		for _due in 4:
+			if fire_delay > 0.000001 or ended:
+				break
+			if ammo[loadout] <= 0:
+				_start_reload()
+				break
 			_fire()
+	# Never carry a backlog through release, a card choice or a reload.
 	fire_delay = maxf(0.0, fire_delay)
 	if perks != null and perks.rank("altweapon") > 0 and has_rifle and selected_weapon < 2 and not ended:
 		_reload_holstered(delta)
@@ -1135,8 +1211,11 @@ func _process_weapon(delta: float) -> void:
 	_process_grenade_input(delta)
 	if grenade_aiming:
 		rocket_fx.show_preview(_grenade_aim_point(), GRENADE_RADIUS, true)
+	elif loadout == Loadout.ROCKET and not ended and ammo[loadout] > 0 and reload_delay <= 0.0:
+		rocket_fx.show_preview(_rocket_aim_point(), ROCKET_RADIUS, true)
 	else:
-		rocket_fx.show_preview(_rocket_aim_point(), ROCKET_RADIUS, loadout == Loadout.ROCKET and not ended and ammo[loadout] > 0 and reload_delay <= 0.0)
+		# Computing the center would scan the entire crowd for a hidden preview.
+		rocket_fx.show_preview(Vector3.ZERO, ROCKET_RADIUS, false)
 
 
 func _start_reload() -> void:
@@ -1588,7 +1667,12 @@ func _advance_rocket(projectile: Projectile, delta: float) -> bool:
 
 func _detonate_rocket(projectile: Projectile) -> void:
 	rocket_fx.detonate(projectile.flight)
+	var kills_before := kill_count
 	_explode(projectile.position, ROCKET_RADIUS, FireFx.Blast.FUEL, ROCKET_LOOK)
+	# Each flight detonates once. Walkers and creatures both credit kill_count
+	# synchronously, so a multi-target blast contributes exactly one hit.
+	if kill_count > kills_before:
+		hits_landed += 1
 	rocket_fx.honeycomb(projectile.position, ROCKET_RADIUS)
 	camera_shake = maxf(camera_shake, 0.55)
 
@@ -1833,7 +1917,8 @@ func _fire_t40() -> void:
 	t40_delay = T40_INTERVAL
 	var mouth := rifle_node.get_node(^"LauncherMuzzle") as Node3D
 	var start := mouth.global_position
-	var target := _grenade_aim_point()
+	# Use the shared cursor point before applying this mode's own range.
+	var target := _rocket_aim_point()
 	var flat := Vector2(target.x - start.x, target.z - start.z)
 	if flat.length() > T40_RANGE:
 		flat = flat.normalized() * T40_RANGE
@@ -2366,6 +2451,8 @@ func _play_hit(fighter: Fighter) -> void:
 
 
 func _prepare_wave() -> void:
+	echo_trail.reset()
+	second_pulse.prepare(self)
 	# A stage brings every power-up once: each survival wave, each story chapter.
 	if power_ups != null and (mode == "survival" or wave == 1):
 		power_ups.begin_stage()
@@ -2403,7 +2490,10 @@ func _story_wave_size(chapters: Array) -> int:
 
 
 func _process_wave(delta: float) -> void:
-	if ended or waiting_relay or extracting:
+	if ended or waiting_relay or extracting or cinema.time > 0.0:
+		return
+	if second_pulse.active:
+		second_pulse.advance(self, delta)
 		return
 	if wave_delay > 0.0:
 		wave_delay -= delta
@@ -2414,11 +2504,15 @@ func _process_wave(delta: float) -> void:
 		# Drain the due queue over physics ticks, including after a crowded fight.
 		if wave_spawned < due and enemies.size()<LIVE_LIMIT:
 			_spawn_enemy()
+		# Both queues reach their final entry on the same tick. Saturating one
+		# queue must never suppress the other or silently complete a pending pack.
 		var packs_due := floori(wave_clock * Survival.animal_packs(wave) / Survival.SPAWN_SECONDS + 0.00001)
-		if packs_spawned < packs_due and wave_spawned < wave_quota and creatures.alive_count() < 16:
-			packs_spawned += 1
-			_spawn_pack()
-		if wave_clock < Survival.SPAWN_SECONDS or wave_spawned<wave_quota:
+		if not pack_kinds.is_empty() and packs_spawned < packs_due:
+			if _spawn_pack():
+				packs_spawned += 1
+			if packs_spawned < packs_due:
+				return
+		if wave_clock < Survival.SPAWN_SECONDS or wave_spawned < wave_quota:
 			return
 	elif wave_spawned < wave_quota:
 		spawn_delay -= delta
@@ -2426,7 +2520,9 @@ func _process_wave(delta: float) -> void:
 			_spawn_enemy()
 			spawn_delay = lerpf(0.78, 0.41, _infected_pressure())
 		return
-	if not enemies.is_empty() or creatures.alive_count() > 0:
+	if _living_threats() > 0:
+		return
+	if second_pulse.begin(self):
 		return
 	var bonus: int = Survival.wave_bonus(wave) if mode == "survival" else 150 * wave
 	score += bonus
@@ -2560,7 +2656,7 @@ func _create_flashlight() -> void:
 	flashlight.spot_angle = 30.0
 	flashlight.spot_angle_attenuation = 0.85
 	flashlight.spot_attenuation = 0.7
-	flashlight.shadow_enabled = true
+	flashlight.shadow_enabled = cinema.quality > 0
 	flashlight.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(flashlight)
 	var fill := OmniLight3D.new()
@@ -2584,6 +2680,8 @@ func _aim_flashlight() -> void:
 
 
 func _spawn_enemy() -> void:
+	if nemesis_enabled and nemesis.spawn_if_due(self):
+		return
 	var officer := wave == 1 and wave_spawned == 0
 	var enemy := _create_fighter(officer)
 	enemy.position = _offscreen_point()
@@ -2636,11 +2734,17 @@ func _giant_step(at: Vector3) -> void:
 
 # Packs of infected animals run in on their own schedule, on top of the walker quota.
 func _spawn_pack() -> bool:
+	var slots := ANIMAL_LIMIT - creatures.alive_count()
+	if slots <= 0 or pack_kinds.is_empty():
+		return false
 	var kind := &"wolf" if wave >= 4 and random.randf() < 0.35 else &"dog"
+	if not pack_kinds.has(kind):
+		kind = pack_kinds[0]
 	var at := _offscreen_point()
 	var toward := (player.position - at).slide(Vector3.UP).normalized()
 	var side := Vector3.UP.cross(toward)
 	var count := random.randi_range(1, 2) if kind == &"wolf" else random.randi_range(2, 3)
+	count = mini(count, slots)
 	var spawned := 0
 	for index in count:
 		var spot := at + side * (index - (count - 1) * 0.5) * 1.1 - toward * random.randf_range(0.0, 0.8)
@@ -2678,6 +2782,8 @@ func _creature_bite(damage: int) -> void:
 
 
 func _creature_killed(_kind: StringName, _at: Vector3, points: float) -> void:
+	if enemies.is_empty():
+		cinema.try_closeup(self, _at)
 	kill_count += 1
 	wave_kills += 1
 	var gained := roundi((Survival.kill_points(wave) if mode == "survival" else 100) * points)
@@ -2723,6 +2829,46 @@ func _infected_pressure() -> float:
 	return clampf((chapter_index + 0.55 * (wave - 1)) / 20.0, 0.0, 1.0)
 
 
+# Two of twelve spawn slots peel off in opposite directions. The offset
+# fades before melee so they always close the last few metres directly.
+func _flank_goal(enemy: Fighter, offset: Vector3, distance: float, goal: Vector3) -> Vector3:
+	if distance <= 3.2 or (enemy.pose_phase != 2 and enemy.pose_phase != 9):
+		return goal
+	if enemy.giant or enemy.leaper or enemy.crawling or enemy.officer:
+		return goal
+	var side := 1.0 if enemy.pose_phase == 2 else -1.0
+	var arc := minf(4.6, distance * 0.62) * smoothstep(3.2, 6.5, distance)
+	return goal + Vector3(-offset.z, 0, offset.x) * (side * arc / distance)
+
+
+# A giant parts its immediate neighbours only as far as it actually moves.
+# Use the existing one-metre hash and collision resolver, never a crowd scan.
+func _clear_giant_lane(at: Vector3, travel: Vector3) -> void:
+	var step := travel.length()
+	if step < 0.0001:
+		return
+	var forward := travel / step
+	var right := Vector3(-forward.z, 0, forward.x)
+	var key := Vector2i(floori(at.x), floori(at.z))
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			var bucket: Variant = enemy_cells.get(key + Vector2i(dx, dz))
+			if bucket == null:
+				continue
+			for other: Fighter in bucket:
+				if other.giant or other.crawling or other.swing_time >= 0.0 or paralysed.has(other):
+					continue
+				if other.leap_timer > 0.0 or other.leap_prep > 0.0:
+					continue
+				var offset := other.position - at
+				if offset.length_squared() >= 1.0 or forward.dot(offset) < 0.0:
+					continue
+				var lateral := right.dot(offset)
+				var side := signf(lateral) if absf(lateral) > 0.001 else (1.0 if other.pose_phase % 2 == 0 else -1.0)
+				var push := minf(step * 1.25, 0.09) * (1.0 - smoothstep(0.44, 1.0, absf(lateral)))
+				_move_in_arena(other, right * (side * push), 0.4)
+
+
 func _move_enemies(delta: float) -> void:
 	var pressure := _infected_pressure()
 	var intensity := _intensity()
@@ -2748,12 +2894,33 @@ func _move_enemies(delta: float) -> void:
 	crowd_ticks += 1
 	var behind := crowd_ticks_last >= 2
 	var pose_clock := drawn_frame if behind else frame
+	var chase_range := lerpf(7.0, 10.3, pressure) * intensity
+	var hunger_step := delta * lerpf(0.48, 1.24, pressure) * intensity
+	var gait_gain := 1.0 + 0.35 * log(intensity)
+	var walk_rate := lerpf(0.98, 1.25, pressure)
+	var crawl_rate := lerpf(0.84, 1.11, pressure)
+	var chase_rate := lerpf(0.88, 1.19, pressure)
+	var crowded := enemies.size() >= (24 if behind else 40)
+	var near_range := 6.0 if crowded else 10.0
+	var active_run := is_physics_processing()
+	var survival := mode == "survival"
+	var tactics := survival and crowd_tactics
+	var all_steer := enemies.size() < 45
+	var here := player.position
+	var bucket_count := 0
 	enemy_cells.clear()
 	for actor in enemies:
-		var key := Vector2i(floori(actor.position.x), floori(actor.position.z))
-		if not enemy_cells.has(key):
-			enemy_cells[key] = []
-		enemy_cells[key].append(actor)
+		var at := actor.position
+		var key := Vector2i(floori(at.x), floori(at.z))
+		var bucket: Variant = enemy_cells.get(key)
+		if bucket == null:
+			if bucket_count == _separation_buckets.size():
+				_separation_buckets.append([])
+			bucket = _separation_buckets[bucket_count]
+			bucket.clear()
+			bucket_count += 1
+			enemy_cells[key] = bucket
+		bucket.append(actor)
 	for enemy in enemies:
 		enemy.motion_velocity = Vector3.ZERO
 		if paralysed.has(enemy):
@@ -2761,18 +2928,18 @@ func _move_enemies(delta: float) -> void:
 			if paralysed[enemy] > 0.0:
 				continue
 			paralysed.erase(enemy)
-		var offset := player.position - enemy.position
+		var offset := here - enemy.position
 		var distance := offset.length()
 		enemy.stagger = maxf(0.0, enemy.stagger - delta)
 		if enemy.knock.length_squared() > 0.0001:
 			_move_in_arena(enemy, enemy.knock * delta, 0.4)
 			enemy.knock = enemy.knock.move_toward(Vector3.ZERO, delta * 30.0)
 		enemy.attack_cooldown = maxf(0.0, enemy.attack_cooldown - delta)
-		if distance < lerpf(7.0, 10.3, pressure) * intensity:
-			enemy.hunger = move_toward(enemy.hunger, 1.0, delta * lerpf(0.48, 1.24, pressure) * intensity)
+		if distance < chase_range:
+			enemy.hunger = move_toward(enemy.hunger, 1.0, hunger_step)
 		else:
 			enemy.hunger = move_toward(enemy.hunger, 0.0, delta * 0.34)
-		enemy.chasing = enemy.sprinter if mode == "survival" else enemy.hunger > (0.36 if enemy.chasing else 0.66)
+		enemy.chasing = enemy.sprinter if survival else enemy.hunger > (0.36 if enemy.chasing else 0.66)
 		if enemy.crawling and not enemy.crawl_applied:
 			_enter_enemy_crawl(enemy)
 		if enemy.swing_time >= 0.0:
@@ -2787,13 +2954,20 @@ func _move_enemies(delta: float) -> void:
 		var has_crawl_strike := enemy.crawling and enemy.zombie_rig != null and enemy.zombie_rig.has_crawl_strike
 		var attack_reach := (1.60 if has_crawl_strike else (1.05 if enemy.crawling else 0.96)) * enemy.bulk
 		var stop_distance := (1.38 * enemy.bulk) if has_crawl_strike else attack_reach * 0.81
-		if enemies.size()<45 or distance<4.0 or enemy.separation_heading.is_zero_approx() or (frame+enemy.pose_phase)%4==0:
-			var route := offset
+		if all_steer or distance<4.0 or enemy.separation_heading.is_zero_approx() or (frame+enemy.pose_phase)%4==0:
+			var goal := player.position
+			if echo_trail.active:
+				goal = echo_trail.goal(enemy.position, goal)
+			if tactics and goal == here and wagon == null:
+				goal = _flank_goal(enemy, offset, distance, goal)
+			var route := offset if goal == here else goal - enemy.position
 			if wagon != null:
-				route = _wagon_waypoint(enemy.position,player.position)-enemy.position
+				route = _wagon_waypoint(enemy.position,goal)-enemy.position
 			elif world != null:
-				route = world.detour(enemy.position, player.position, 0.4 * enemy.bulk)
+				route = world.detour(enemy.position, goal, 0.4 * enemy.bulk)
 			enemy.separation_heading = CrowdSteering.separate(enemy,route,enemy_cells)
+			if tactics and enemy.giant and not enemy.crawling:
+				enemy.separation_heading = enemy.separation_heading.lerp(route.normalized(), 0.7)
 		var steering := enemy.separation_heading
 		var target_direction := offset if distance <= attack_reach else steering
 		if enemy.leap_timer>0.0 or enemy.leap_prep>0.0: target_direction=enemy.leap_heading
@@ -2808,14 +2982,14 @@ func _move_enemies(delta: float) -> void:
 			continue
 
 		var animation: StringName = &"walk"
-		var playback_rate := lerpf(0.98, 1.25, pressure)
+		var playback_rate := walk_rate
 		if enemy.crawling:
 			animation = &"crawl"
-			playback_rate = lerpf(0.84, 1.11, pressure)
+			playback_rate = crawl_rate
 		elif enemy.chasing:
 			animation = &"chase_fast" if enemy.sprinter else &"chase"
-			playback_rate = lerpf(0.88, 1.19, pressure)
-		playback_rate *= (1.0 + 0.35 * log(intensity)) * enemy.pace * (0.22 if enemy.stagger > 0.0 else 1.0)
+			playback_rate = chase_rate
+		playback_rate *= gait_gain * enemy.pace * (0.22 if enemy.stagger > 0.0 else 1.0)
 		var pace := MocapZombie.ground_speed(animation, playback_rate) * enemy.bulk
 		var before := enemy.position
 		var rig_height := enemy.zombie_rig.position.y if enemy.zombie_rig != null else 0.0
@@ -2849,7 +3023,7 @@ func _move_enemies(delta: float) -> void:
 					casings.step_on(enemy.position,enemy.leap_heading)
 					enemy.attack_cooldown = 0.48
 					if enemy.position.distance_squared_to(player.position)<0.85*0.85:
-						_damage_player(16)
+						_damage_player(16, true, enemy)
 						if perks != null and perks.rank("coldblood") > 0 and not ended:
 							_paralyse(enemy)
 		if not jumping and distance > stop_distance and not steering.is_zero_approx():
@@ -2858,6 +3032,8 @@ func _move_enemies(delta: float) -> void:
 			var alignment := maxf(0.0, forward.dot(steering.normalized()))
 			var step := minf(pace * approach * alignment * delta, remaining)
 			_move_in_arena(enemy, steering * step, 0.4)
+			if tactics and enemy.giant and not enemy.crawling:
+				_clear_giant_lane(before, enemy.position - before)
 		enemy.motion_velocity = (enemy.position - before) / delta
 		var speed := enemy.motion_velocity.length()
 		if enemy.zombie_rig != null:
@@ -2874,13 +3050,15 @@ func _move_enemies(delta: float) -> void:
 			# Large crowds pose visible infected beyond 6 m on alternate ticks and beyond 14 m on
 			# every third; near ones below are posed on every rendered frame. Posing is the
 			# largest per-tick cost of a late wave (about 0.08 ms per infected).
-			var crowded := enemies.size() >= (24 if behind else 40)
 			var pose_stride := 1
 			if crowded and distance >= 4.0:
 				pose_stride = 18 if not visible_pose else (3 if distance >= 14.0 else (2 if distance >= 6.0 else 1))
+				# Preserve nearby motion and reactions. Only stagger distant walk cycles.
+				if visible_pose and distance >= 10.0 and cinema.quality < 2:
+					pose_stride = 4 if cinema.quality == 0 or distance > 16.0 else 3
 			var full_rate := pose_stride == 1 or (pose_stride < 18 and (pose_clock + enemy.pose_phase) % pose_stride == 0)
 			# Near, visible infected are posed on every rendered frame for smooth limbs above 60 fps.
-			var per_frame := visible_pose and distance < (6.0 if crowded else 10.0) and is_physics_processing()
+			var per_frame := visible_pose and distance < near_range and active_run
 			var due := per_frame or full_rate or (frame + enemy.pose_phase) % 18 == 0 or enemy.pose_elapsed >= 0.30
 			if due and (per_frame or enemy.posed_frame != drawn_frame):
 				enemy.zombie_rig.locomote(animation, speed / enemy.bulk, enemy.pose_elapsed, per_frame)
@@ -2975,14 +3153,15 @@ func _check_enemy_contact(enemy: Fighter, previous: float, hands_now: PackedVect
 		if nearest[0].distance_squared_to(nearest[1]) <= 0.47 * 0.47:
 			enemy.swing_connected = true
 			if immunity <= 0.0:
-				_damage_player(34 if enemy.giant else (12 if enemy.crawling else (27 if enemy.officer else 18)))
+				_damage_player(34 if enemy.giant else (12 if enemy.crawling else (27 if enemy.officer else 18)), true, enemy)
 				if perks != null and perks.rank("coldblood") > 0 and not ended:
 					_paralyse(enemy)
 			return
 
 
-func _damage_player(damage: int, paced := true) -> void:
-	if ended or damage<=0 or (paced and immunity>0.0): return
+func _damage_player(damage: int, paced := true, attacker: Fighter = null) -> void:
+	if ended or cinema.time > 0.0 or damage <= 0 or revival_left > 0.0 or (paced and immunity > 0.0):
+		return
 	# The shield bubble, and a tough reloader swapping magazines, take nothing.
 	if power_ups != null and power_ups.active(PowerUps.Kind.SHIELD):
 		return
@@ -3006,10 +3185,13 @@ func _damage_player(damage: int, paced := true) -> void:
 	if hud_fx != null:
 		hud_fx.hurt_from(_nearest_threat())
 	if player.hp == 0:
+		if nemesis_enabled and mode == "survival" and is_instance_valid(attacker):
+			nemesis.remember(self, attacker)
 		_finish(false)
 
 
 func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := false, severed := -1, split := false) -> void:
+	burning.erase(enemy)
 	poisoned.erase(enemy)
 	plagued.erase(enemy)
 	paralysed.erase(enemy)
@@ -3020,6 +3202,8 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 		return
 	if not split and enemy.leaper and enemy.zombie_rig != null: enemy.zombie_rig.position.y = 0.0
 	enemies.erase(enemy)
+	if enemies.is_empty():
+		cinema.try_closeup(self, enemy.position)
 	kill_count += 1
 	wave_kills += 1
 	if mode == "survival" and kill_count % 10 == 0:
@@ -3029,6 +3213,8 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 	if head:
 		headshots += 1
 	_reward_kill(8.0 if enemy.giant else (3.0 if enemy.officer else (2.0 if enemy.leaper else 1.0)), enemy.global_position)
+	if nemesis_enabled and nemesis.target == enemy and not ended:
+		nemesis.recover(self)
 	if hud_fx != null:
 		hud_fx.hit(true, head)
 		var tag := "KAFA +%d" if head else ("DEV +%d" if enemy.giant else "+%d")
@@ -3050,6 +3236,8 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 				projectile_fx.start_bleeding(patches[i],false)
 			if head or patches.is_empty(): projectile_fx.attach_bleeding(enemy.zombie_rig.skeleton,point)
 		corpse = DeathVisual.spawn(self, enemy, camera, enemy.officer, direction, point, severed, random, enemy.missing_leg, enemy.zombie_rig, head_center)
+		if not head and not enemy.giant and not enemy.officer and second_pulse.expected(self):
+			second_pulse.remember(corpse)
 	corpse.connect("piece_landed", projectile_fx.ground_splash)
 	corpse.connect("body_settled", _body_settled)
 	corpses.append(corpse)
@@ -3107,6 +3295,9 @@ func _finish(victory: bool) -> void:
 	if ended:
 		return
 	ended = true
+	cinema.stop()
+	blackout.clear()
+	field_events.clear()
 	finished.emit(victory, score, wave)
 
 
@@ -3415,7 +3606,7 @@ func _add_muzzle_marker(model: Node3D) -> void:
 	model.add_child(marker)
 
 
-func _create_fighter(officer: bool, is_player := false) -> Fighter:
+func _create_fighter(officer: bool, is_player := false, skin_override := -1) -> Fighter:
 	var fighter := Fighter.new()
 	fighter.officer = officer
 	fighter.hp = 100 if is_player else (140 if officer else _walker_health())
@@ -3424,8 +3615,11 @@ func _create_fighter(officer: bool, is_player := false) -> Fighter:
 	fighter.body.scale = Vector3.ONE * FIGHTER_MODEL_SCALE
 	fighter.add_child(fighter.body)
 	if not is_player:
-		fighter.zombie_rig = MocapZombie.attach(fighter, officer, (wave_spawned + wave) % 3) as MocapZombie
+		var skin_index := skin_override if skin_override >= 0 else (wave_spawned + wave) % 3
+		fighter.zombie_rig = MocapZombie.attach(fighter, officer, skin_index) as MocapZombie
 		if fighter.zombie_rig != null:
+			if cinema.quality < 2:
+				fighter.zombie_rig.outfit.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			fighter.zombie_rig.foot_planted.connect(_foot_contact.bind(false))
 			fighter.body.hide()
 			if officer:
@@ -3616,7 +3810,9 @@ func _add_sparks(origin: Vector3, direction: Vector3, count: int) -> void:
 		var velocity := direction.rotated(Vector3.UP, random.randf_range(-0.57, 0.57)) * random.randf_range(1.3, 6.2)
 		velocity.y = random.randf_range(-0.4, 2.6)
 		var spark := _mesh(self, box_geometry, origin, Vector3(0.028, 0.028, 0.15), _material(Color("#ffb965"), true))
-		spark.look_at(to_global(origin + velocity))
+		if velocity.length_squared() > 0.000001:
+			var up := Vector3.RIGHT if absf(velocity.normalized().y) > 0.99 else Vector3.UP
+			spark.look_at(to_global(origin + velocity), up)
 		spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		effects.append({"node": spark, "time": random.randf_range(0.09, 0.21), "kind": "spark", "velocity": velocity})
 
@@ -3733,20 +3929,28 @@ func _create_hud() -> void:
 		perk_picker.closed.connect(_perks_closed)
 
 
+func _living_threats() -> int:
+	return enemies.size() + creatures.alive_count()
+
+
 func _update_hunt_arrow() -> void:
 	hunt_arrow.hide()
-	if wave_spawned<wave_quota or enemies.is_empty() or enemies.size()>3: return
+	var count := _living_threats()
+	if wave_spawned < wave_quota or count == 0 or count > 3:
+		return
 	var screen := get_viewport().get_visible_rect().size
 	var center := screen*0.5
 	var best := INF
 	var chosen := Vector2.ZERO
-	for enemy in enemies:
-		var pixel := camera.unproject_position(enemy.position+Vector3.UP)
-		if Rect2(Vector2.ZERO,screen).has_point(pixel): continue
-		var distance := enemy.position.distance_squared_to(player.position)
-		if distance<best:
-			best=distance
-			chosen=pixel-center
+	for group in [enemies, creatures.living]:
+		for enemy: Node3D in group:
+			var pixel := camera.unproject_position(enemy.position + Vector3.UP)
+			if Rect2(Vector2.ZERO, screen).has_point(pixel):
+				continue
+			var distance := enemy.position.distance_squared_to(player.position)
+			if distance < best:
+				best = distance
+				chosen = pixel - center
 	if best==INF or chosen.is_zero_approx(): return
 	var inset := center-Vector2(34,100)
 	hunt_arrow.position = center+chosen/maxf(absf(chosen.x)/maxf(inset.x,1),absf(chosen.y)/maxf(inset.y,1))
@@ -3757,7 +3961,9 @@ func _update_hud() -> void:
 	crosshair.visible = using_pad
 	if using_pad:
 		crosshair.position = camera.unproject_position(weapon_target) - crosshair.size * 0.5
-	hit_vignette.color.a = immunity * 0.07
+	hit_vignette.visible = immunity > 0.0
+	if hit_vignette.visible:
+		hit_vignette.color.a = immunity * 0.07
 	if hud_fx != null:
 		hud_fx.set_score(score)
 	if age<hud_clock: return
@@ -3765,7 +3971,7 @@ func _update_hud() -> void:
 	_update_hunt_arrow()
 	if mode == "story":
 		stage_hud.text = "%s  /  BÖLÜM %02d  ·  %s" % [chapter.act, chapter_index + 1, str(chapter.title)]
-	var remaining := wave_quota - wave_spawned + enemies.size()
+	var remaining := maxi(0, wave_quota - wave_spawned) + _living_threats() + second_pulse.remaining
 	if mode == "story":
 		wave_hud.text = "DALGA %d/%d" % [wave, chapter.waves]
 		counter_hud.text = "KALAN %d" % remaining
@@ -3777,7 +3983,6 @@ func _update_hud() -> void:
 	health_fill.bg_color = Color("#e0402c").lerp(Color("#f2b04e"), clampf((player.hp - 15) / 30.0, 0.0, 1.0)).lerp(MINT, clampf((player.hp - 45) / 30.0, 0.0, 1.0))
 	if world != null:
 		world.set_vitality(player.hp / 100.0)
-	hit_vignette.color.a = immunity * 0.07
 	var weapon_name: String = LOADOUT_NAMES[loadout]
 	weapon_hud.text = weapon_name
 	ammo_hud.text = "%02d / %02d" % [ammo[loadout], rocket_stock if loadout == Loadout.ROCKET else _capacity(loadout)]
@@ -4137,7 +4342,8 @@ func _shockwave(center: Vector3, radius: float, wound: bool) -> void:
 func _second_wind() -> void:
 	second_wind_used = true
 	player.hp = 35
-	immunity = 2.0
+	revival_left = 2.0
+	immunity = revival_left
 	_shockwave(player.global_position, 5.5, true)
 	if hud_fx != null:
 		hud_fx.wave_banner("SON NEFES", "Bir şans daha", Color("#6fd6b0"))
@@ -4167,6 +4373,10 @@ func close_perks_now() -> void:
 
 func _perk_chosen(id: String) -> void:
 	perks.take(id)
+	_apply_perk_effect(id)
+
+
+func _apply_perk_effect(id: String) -> void:
 	match id:
 		"supply":
 			player.hp = mini(100, player.hp + 35)
@@ -4216,10 +4426,11 @@ func _tend_perk_effects(delta: float) -> void:
 
 # Poison eats a walker's remaining health evenly, so it falls when the five seconds run out.
 func _tend_poison(delta: float) -> void:
-	for enemy: Fighter in poisoned.keys():
-		if not is_instance_valid(enemy) or not enemies.has(enemy):
-			poisoned.erase(enemy)
+	for key in poisoned.keys():
+		if not is_instance_valid(key) or not enemies.has(key):
+			poisoned.erase(key)
 			continue
+		var enemy: Fighter = key
 		var state: Array = poisoned[enemy]
 		var step := minf(delta, state[0])
 		state[1] += float(maxi(enemy.hp, 0)) * step / maxf(state[0], 0.0001)
@@ -4255,14 +4466,15 @@ func _tend_plague(delta: float) -> void:
 			if Vector2(at.x - hero.x, at.z - hero.z).length() < PLAGUE_REACH:
 				_infect(enemy)
 				continue
-			for carrier: Fighter in sick:
+			for carrier in sick:
 				if is_instance_valid(carrier) and carrier.global_position.distance_to(at) < PLAGUE_SPREAD and random.randf() < 0.35:
 					_infect(enemy)
 					break
-	for enemy: Fighter in plagued.keys():
-		if not is_instance_valid(enemy) or not enemies.has(enemy):
-			plagued.erase(enemy)
+	for key in plagued.keys():
+		if not is_instance_valid(key) or not enemies.has(key):
+			plagued.erase(key)
 			continue
+		var enemy: Fighter = key
 		var state: Array = plagued[enemy]
 		state[0] += PLAGUE_DAMAGE * delta * (0.5 if enemy.giant else 1.0)
 		state[1] -= delta
@@ -4307,8 +4519,9 @@ func _power_up_started(kind: int) -> void:
 	camera_shake = maxf(camera_shake, 0.18)
 
 
-func _power_up_ended(_kind: int) -> void:
-	pass
+func _power_up_ended(kind: int) -> void:
+	if kind == PowerUps.Kind.BULLET_TIME:
+		echo_trail.offer(self)
 
 
 ## One AK round: the first of a pull is the single shot, the second starts the full-auto take.
@@ -4398,10 +4611,13 @@ func _process_burning(delta: float) -> void:
 					return
 	if burning.is_empty():
 		return
-	for enemy: Fighter in burning.keys():
-		if not is_instance_valid(enemy) or not enemies.has(enemy):
-			burning.erase(enemy)
+	# A despawn can leave a freed key. Validate before the Fighter cast,
+	# otherwise the typed loop itself aborts and retries on every tick.
+	for key in burning.keys():
+		if not is_instance_valid(key) or not enemies.has(key):
+			burning.erase(key)
 			continue
+		var enemy: Fighter = key
 		var state: Array = burning[enemy]
 		state[0] -= delta
 		state[1] += float(state[2]) * delta

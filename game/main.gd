@@ -45,7 +45,12 @@ var backdrop_camera: Camera3D
 var backdrop_world: EndlessWorld
 var backdrop_clock := 0.0
 var menu_music: AudioStreamPlayer
-var settings := {"fullscreen": false, "vsync": true, "fps": 0, "volume": 0.85}
+var music_fade: Tween
+var settings := {
+	"fullscreen": false, "vsync": true, "fps": 0, "volume": 0.85,
+	"quality": 1, "camera": true, "weather": true, "percussion": true,
+	"pulse": true, "blackout": true, "nemesis": false, "echo": false, "tactics": false,
+}
 var last_stats: Dictionary = {}
 var map_info_name: Label
 var map_info_tag: Label
@@ -54,6 +59,8 @@ var map_info_chips: HBoxContainer
 var map_cards := {}
 
 func _exit_tree() -> void:
+	if is_instance_valid(menu_music):
+		menu_music.stop()
 	Input.set_custom_mouse_cursor(null)
 
 func _ready() -> void:
@@ -258,14 +265,16 @@ func _free_backdrop() -> void:
 func _music(on: bool) -> void:
 	if menu_music == null or menu_music.stream == null:
 		return
-	var fade := create_tween()
+	if music_fade != null and music_fade.is_valid():
+		music_fade.kill()
+	music_fade = create_tween()
 	if on:
 		if not menu_music.playing:
 			menu_music.play()
-		fade.tween_property(menu_music, "volume_db", -15.0, 1.2)
+		music_fade.tween_property(menu_music, "volume_db", -15.0, 1.2)
 	else:
-		fade.tween_property(menu_music, "volume_db", -60.0, 0.5)
-		fade.tween_callback(menu_music.stop)
+		music_fade.tween_property(menu_music, "volume_db", -60.0, 0.5)
+		music_fade.tween_callback(menu_music.stop)
 
 
 # ---------------------------------------------------------------- pages
@@ -355,7 +364,7 @@ func _reveal() -> void:
 		if child is CanvasItem:
 			var item := child as CanvasItem
 			item.modulate.a = 0.0
-			var tween := create_tween()
+			var tween := item.create_tween()
 			tween.tween_interval(delay)
 			tween.tween_property(item, "modulate:a", 1.0, 0.28)
 			delay += 0.035
@@ -381,13 +390,14 @@ func _button(title: String, callback: Callable, disabled := false, parent: Contr
 	(parent if parent != null else column).add_child(button)
 	if not disabled and not is_instance_valid(first_button):
 		first_button = button
-		_focus_later.call_deferred(button)
+		_focus_later.call_deferred(button.get_instance_id())
 	return button
 
 
-func _focus_later(button: Button) -> void:
-	if is_instance_valid(button) and button.is_inside_tree():
-		button.grab_focus()
+func _focus_later(button_id: int) -> void:
+	# A quick page change may have already freed the original focus target.
+	if is_instance_valid(first_button) and first_button.get_instance_id() == button_id and first_button.is_inside_tree():
+		first_button.grab_focus()
 
 
 func _home() -> void:
@@ -720,6 +730,15 @@ func _start() -> void:
 	_free_backdrop()
 	_music(false)
 	run = Run.new()
+	run.cinema.quality = clampi(int(settings.quality), 0, 2)
+	run.cinema.enabled = bool(settings.camera)
+	run.weather_enabled = bool(settings.weather)
+	run.music.percussion_enabled = bool(settings.percussion)
+	run.second_pulse.enabled = bool(settings.pulse)
+	run.blackout.enabled = bool(settings.blackout)
+	run.nemesis_enabled = bool(settings.nemesis)
+	run.echo_trail.enabled = bool(settings.echo)
+	run.crowd_tactics = bool(settings.tactics)
 	run.mode = mode
 	if mode == "survival":
 		run.wave = start_wave
@@ -737,6 +756,8 @@ func _start() -> void:
 
 
 func _pause() -> void:
+	if is_instance_valid(run):
+		run.cinema.stop()
 	# Perk cards give way to the pause menu; the choice stays banked.
 	if is_instance_valid(run) and run.has_method("close_perks_now"):
 		run.call("close_perks_now")
@@ -793,7 +814,7 @@ func _finish(victory: bool, score: int, wave: int) -> void:
 	_page("result", "BRASSFALL  ·  " + str(last_stats.get("map", "")), "Alan temiz" if victory else "Koşu sona erdi")
 	var total := _text("0", 46, GOLD)
 	total.add_theme_font_override("font", title_font)
-	var count_up := create_tween()
+	var count_up := total.create_tween()
 	count_up.tween_method(func(value: float): total.text = "%d puan" % roundi(value), 0.0, float(score), 1.2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	if mode == "survival" and score > best and score > 0:
 		var record := _text("YENİ REKOR!", 22, Color("#ff7a52"))
@@ -862,8 +883,28 @@ func _scores() -> void:
 	_button("Ana menü", _home)
 
 
+func _switch(key: String, caption: String) -> void:
+	var toggle := CheckButton.new()
+	toggle.text = caption
+	toggle.button_pressed = bool(settings[key])
+	toggle.toggled.connect(func(on: bool):
+		settings[key] = on
+		_save_settings())
+	column.add_child(toggle)
+
+
 func _settings() -> void:
 	_page("settings", "BRASSFALL", "Ayarlar")
+	var presets := OptionButton.new()
+	for title in ["Performans", "Dengeli", "Sinematik  ·  2× MSAA"]:
+		presets.add_item(title)
+	presets.selected = clampi(int(settings.quality), 0, 2)
+	presets.item_selected.connect(func(index: int):
+		settings.quality = index
+		_save_settings())
+	_text("GÖRÜNTÜ", 16, GOLD)
+	column.add_child(presets)
+	_text("Performans modunda temas gölgeleri korunur. Dinamik gölgeler, renk filtresi ve hava geçişleri kapanır.", 14, MUTED)
 	var full := CheckButton.new()
 	full.text = "Tam ekran"
 	full.button_pressed = bool(settings.fullscreen)
@@ -913,7 +954,15 @@ func _settings() -> void:
 		_apply_settings())
 	volume.drag_ended.connect(func(_changed: bool): _save_settings())
 	volume_row.add_child(volume)
-	_text("120 Hz veya üstü bir ekranda VSync açıkken oyun ekranın hızında akar. Fizik saniyede 60 kez işlenir, aradaki kareler yumuşatılır.", 14, MUTED)
+	_switch("percussion", "Müzikte dinamik ritim")
+	_text("HAYATTA KALMA", 16, GOLD)
+	_switch("camera", "Son düşman kamerası  ·  Atlamak için bir tuşa bas")
+	_switch("weather", "Rüzgâr ve çevre olayları")
+	_switch("pulse", "İkinci Nabız  ·  Her 10 dalgada bir")
+	_switch("blackout", "Elektrik kesintisi  ·  Yağmurlu Banliyö")
+	_switch("nemesis", "İntikam  ·  Seni düşüren enfekte geri dönsün")
+	_switch("echo", "Hayalet  ·  Mermi zamanı bitince H")
+	_switch("tactics", "Sürü taktikleri  ·  Kuşatma ve devler")
 	_button("Geri", _home)
 
 func _credits() -> void:

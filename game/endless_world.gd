@@ -24,7 +24,7 @@ const TILE := 48.0
 const TILES := 5
 const CELL := 4.0
 const OBSTACLE_MARGIN := 1.0
-const BUILD_BUDGET_USEC := 2600
+const EMPTY_LIST := []
 const CLEAR_START := 9.0
 const LAMP_LIGHTS := 4
 const BLOCK := 48.0
@@ -38,6 +38,7 @@ uniform vec4 base_b : source_color;
 uniform vec4 accent : source_color;
 uniform int style = 0;
 uniform float wet = 0.0;
+uniform float grid_power = 1.0;
 uniform float detail = 0.6;
 // Photographed ground (ambientCG): albedo rgb = colour * occlusion, a = height;
 // surface rg = tangent normal, b = roughness. Up to three materials per map.
@@ -272,8 +273,17 @@ void fragment() {
 		rough = mix(rough, 0.03, puddle * wet);
 		spec = mix(spec, 0.75, wet);
 		bump = mix(bump, vec3(0.5, 0.5, 0.0), puddle * wet);
-		float ring = fract(length(fract(p * 1.7) - 0.5) * 3.0 - TIME * 1.3 + hash(floor(p * 1.7)) * 5.0);
-		color += puddle * wet * smoothstep(0.92, 1.0, ring) * 0.05;
+		// Cracked reflections and asynchronous ripples stay fixed in world space.
+		vec2 tile = p * 1.55;
+		float phase = fract(TIME * 1.27 + hash(floor(tile)) * 5.0);
+		float radius = length(fract(tile) - 0.5);
+		float ring = (1.0 - smoothstep(0.0, 0.039, abs(radius - phase * 0.46))) * (1.0 - phase);
+		float film = 0.28 + 0.72 * puddle;
+		float shine = 0.50 + (grain - 0.5) * 0.23 + (mid - 0.5) * 0.63;
+		float sheen = noise(vec2(dot(p, vec2(0.77,-0.64)) * 1.6, dot(p, vec2(0.64,0.77)) * 0.24));
+		emit += vec3(0.06, 0.116, 0.156) * (0.15 + film * (shine * 0.48 + sheen * 0.58) * (0.28 + grid_power * 0.72));
+		emit += vec3(0.062, 0.11, 0.15) * film * ring;
+		color += vec3(0.025, 0.065, 0.09) * shine;
 	}
 	ALBEDO = color;
 	ROUGHNESS = rough;
@@ -296,6 +306,8 @@ void fragment() {
 """
 
 class Obstacle:
+	var owner_key: Vector2i
+	var last_query := 0
 	var center: Vector2
 	var half: Vector2
 	var axis := Vector2.RIGHT
@@ -307,7 +319,7 @@ class Chunk:
 	var key: Vector2i
 	var node: Node3D
 	var obstacles: Array[Obstacle] = []
-	var cells: Array[Vector2i] = []
+	var cells := {}
 	var lamps := PackedVector3Array()
 	var spots := PackedVector3Array()
 	var bodies := {}
@@ -315,10 +327,12 @@ class Chunk:
 class Batch:
 	var parts := {}
 	func add(kind: StringName, pose: Transform3D, color: Color) -> void:
-		if not parts.has(kind):
-			parts[kind] = [[], PackedColorArray()]
-		parts[kind][0].append(pose)
-		parts[kind][1].append(color)
+		var group: Array = parts.get(kind, EMPTY_LIST)
+		if group.is_empty():
+			group = [[], PackedColorArray()]
+			parts[kind] = group
+		group[0].append(pose)
+		group[1].append(color)
 
 var map: Dictionary = {}
 var seed_value := 1
@@ -333,6 +347,8 @@ var ground_material: ShaderMaterial
 var environment: Environment
 var sun: DirectionalLight3D
 var lamp_lights: Array[OmniLight3D] = []
+var blackout_active := false
+var quality := 1
 var lamp_clock := 0.0
 var flicker := 0.0
 var flash := 0.0
@@ -352,7 +368,11 @@ var chunk_unloaded: Callable
 var audio := true
 var _center := Vector2i(2147483647, 2147483647)
 var _reach := -1
+var _build_frame := -1
+var _detour_query := 0
 var _shared := {}
+var _dry_keys: Array[StringName] = []
+var _green_keys: Array[StringName] = []
 static var _sounds := {}
 
 
@@ -371,13 +391,15 @@ func setup(entry: Dictionary, world_seed: int, with_audio := true) -> void:
 		for i in LAMP_LIGHTS:
 			var lamp := OmniLight3D.new()
 			lamp.light_color = Color("#ffc977")
-			lamp.light_energy = 1.7
+			lamp.light_energy = 3.2
 			lamp.omni_range = 12.0
 			lamp.omni_attenuation = 1.3
 			lamp.shadow_enabled = false
 			lamp.visible = false
 			lamp.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 			add_child(lamp)
+			if quality > 0:
+				_add_lamp_halo(lamp)
 			lamp_lights.append(lamp)
 	if audio:
 		_ambience()
@@ -397,12 +419,23 @@ func follow(point: Vector3, view: float) -> void:
 	var center := Vector2i(floori(point.x / CHUNK), floori(point.z / CHUNK))
 	var reach := ceili(view / CHUNK)
 	if center != _center or reach != _reach:
+		var zooming_out := _reach > 0 and reach > _reach and center == _center
 		_center = center
 		_reach = reach
-		_refresh()
-	var started := Time.get_ticks_usec()
-	while not queue.is_empty() and Time.get_ticks_usec() - started < BUILD_BUDGET_USEC:
-		_build_chunk(queue.pop_front())
+		_refresh(zooming_out)
+	# A slow render can run several physics steps. Give them ONE shared background
+	# build, not a fresh millisecond budget per step. Normal walking streams the
+	# outer ring, beyond the view's 10 m margin. An explicit jump into unloaded
+	# terrain needs the surrounding collision ring before the next movement query.
+	if not queue.is_empty():
+		var frame := Engine.get_process_frames()
+		if not chunks.has(center) or (reach >= 2 and (queue.front() - center).length_squared() <= 2):
+			while not queue.is_empty() and (queue.front() - center).length_squared() <= 2:
+				_build_chunk(queue.pop_front())
+			_build_frame = frame
+		elif frame != _build_frame:
+			_build_frame = frame
+			_build_chunk(queue.pop_front())
 	for emitter in emitters:
 		emitter.global_position = Vector3(point.x, emitter.global_position.y, point.z)
 
@@ -412,16 +445,24 @@ func _process(delta: float) -> void:
 	_update_lightning(delta)
 
 
-func _refresh() -> void:
-	var wanted := {}
+func _refresh(zooming_out := false) -> void:
 	var order: Array[Vector2i] = []
 	for dz in range(-_reach, _reach + 1):
 		for dx in range(-_reach, _reach + 1):
 			var key := _center + Vector2i(dx, dz)
-			wanted[key] = true
 			if not chunks.has(key):
 				order.append(key)
-	order.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return (a - _center).length_squared() < (b - _center).length_squared())
+	if zooming_out:
+		# When zoom expands the view all around us, stream the closest edges
+		# first. Near a corner they can be a whole chunk closer than opposite ones.
+		var distances := {}
+		var eye := Vector2(focus.x, focus.z)
+		for key in order:
+			var corner := Vector2(key) * CHUNK
+			distances[key] = eye.distance_squared_to(eye.clamp(corner, corner + Vector2.ONE * CHUNK))
+		order.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return distances[a] < distances[b])
+	else:
+		order.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return (a - _center).length_squared() < (b - _center).length_squared())
 	queue = order
 	for key: Vector2i in chunks.keys():
 		var gap: Vector2i = (key - _center).abs()
@@ -433,9 +474,11 @@ func _unload(key: Vector2i) -> void:
 	var chunk: Chunk = chunks[key]
 	chunks.erase(key)
 	for cell: Vector2i in chunk.cells:
-		var list: Array = cells.get(cell, [])
-		for obstacle in chunk.obstacles:
-			list.erase(obstacle)
+		var list: Array = cells[cell]
+		# A boundary cell can contain obstacles from several chunks.
+		for i in range(list.size() - 1, -1, -1):
+			if list[i].owner_key == key:
+				list.remove_at(i)
 		if list.is_empty():
 			cells.erase(cell)
 	if chunk_unloaded.is_valid():
@@ -447,7 +490,7 @@ func _unload(key: Vector2i) -> void:
 
 ## Push a mover of the given radius out of every landmark it would overlap.
 func resolve(from: Vector3, to: Vector3, radius: float) -> Vector3:
-	var list: Array = cells.get(Vector2i(floori(to.x / CELL), floori(to.z / CELL)), [])
+	var list: Array = cells.get(Vector2i(floori(to.x / CELL), floori(to.z / CELL)), EMPTY_LIST)
 	if list.is_empty():
 		return to
 	var point := Vector2(to.x, to.z)
@@ -487,15 +530,22 @@ func detour(from: Vector3, goal: Vector3, radius: float) -> Vector3:
 	var look := minf(length, 6.0)
 	var nearest: Obstacle = null
 	var nearest_t := INF
-	var seen := {}
+	# This movement query is synchronous on the main thread. Stamps prevent
+	# repeat visits to obstacles spanning cells without allocating a set per actor.
+	_detour_query += 1
+	var previous := Vector2i.ZERO
 	var probes := ceili(look / 2.0)
 	for probe in range(probes + 1):
 		var sample := start + heading * minf(probe * 2.0, look)
-		var list: Array = cells.get(Vector2i(floori(sample.x / CELL), floori(sample.y / CELL)), [])
+		var cell := Vector2i(floori(sample.x / CELL), floori(sample.y / CELL))
+		if probe > 0 and cell == previous:
+			continue
+		previous = cell
+		var list: Array = cells.get(cell, EMPTY_LIST)
 		for obstacle: Obstacle in list:
-			if seen.has(obstacle):
+			if obstacle.last_query == _detour_query:
 				continue
-			seen[obstacle] = true
+			obstacle.last_query = _detour_query
 			var relative := obstacle.center - start
 			var t := relative.dot(heading)
 			if t < -0.3 or t - obstacle.reach > look:
@@ -699,10 +749,11 @@ func _scatter_grass(batch: Batch, rng: RandomNumberGenerator, origin: Vector3) -
 			continue
 		var lush := grove_lush(at) + rng.randf_range(-0.45, 0.45)
 		# Dry stalks stand among the green too, as in any Mediterranean meadow by late spring.
-		var kind := "green" if lush > 0.6 and rng.randf() < 0.75 else "dry"
+		var keys := _green_keys if lush > 0.6 and rng.randf() < 0.75 else _dry_keys
 		var scale := rng.randf_range(0.75, 1.45)
 		var shade := Color.WHITE.darkened(rng.randf_range(0.0, 0.18))
-		batch.add(StringName("g_%s_%d" % [kind, rng.randi() % PlantKit.PATCH_VARIANTS]), Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(scale, scale * rng.randf_range(0.8, 1.2), scale)), at), shade)
+		var variant := keys[rng.randi() % PlantKit.PATCH_VARIANTS]
+		batch.add(variant, Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(scale, scale * rng.randf_range(0.8, 1.2), scale)), at), shade)
 	for i in int(map.get("bushes", 3)):
 		var at := origin + Vector3(rng.randf() * CHUNK, 0.0, rng.randf() * CHUNK)
 		if grove_path(at) < grove_path_width(at) + 0.3:
@@ -790,9 +841,15 @@ func _light() -> void:
 	sun.light_energy = light[1]
 	base_sun = light[1]
 	sun.rotation_degrees = Vector3(light[2], light[3], 0.0)
-	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 140.0
+	# A single orthogonal frustum covers this orthographic view. Don't draw the
+	# whole second cascade behind the floor or shadow geometry outside play.
+	sun.shadow_enabled = quality > 0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 112.0
+	sun.shadow_bias = 0.045
+	sun.shadow_normal_bias = 0.7
+	if quality == 0:
+		environment.glow_enabled = false
 	add_child(sun)
 
 
@@ -949,7 +1006,7 @@ func _weather(kind: String) -> void:
 		"snow":
 			_emitter(1700, 10.0, Vector2(0.09, 0.09), Color(1, 1, 1, 0.9), Vector2(1.4, 2.4), Vector3(0.3, -1, 0.1), 14.0, 17.0, 38.0)
 		"rain":
-			_emitter(2600, 0.95, Vector2(0.028, 0.85), Color(0.72, 0.8, 1.0, 0.38), Vector2(17.0, 20.0), Vector3(0.1, -1, 0.04), 2.0, 17.0, 38.0, true)
+			_emitter(1350 if quality == 0 else 2950, 0.95, Vector2(0.022, 0.62), Color(0.72, 0.86, 1.0, 0.27), Vector2(17.0, 20.0), Vector3(0.14, -1, 0.04), 2.0, 17.0, 38.0, true)
 			_emitter(380, 0.32, Vector2(0.22, 0.22), Color(0.8, 0.86, 1.0, 0.35), Vector2(0.0, 0.0), Vector3.UP, 0.0, 0.03, 26.0, false, false, true)
 		"ash":
 			_emitter(900, 11.0, Vector2(0.07, 0.07), Color(0.32, 0.30, 0.29, 0.85), Vector2(0.6, 1.4), Vector3(0.35, -1, 0.15), 25.0, 16.0, 38.0)
@@ -971,8 +1028,37 @@ func set_vitality(health: float) -> void:
 	environment.adjustment_saturation = float(adjust[2]) * lerpf(0.3, 1.0, smoothstep(0.08, 0.45, health))
 
 
+func _add_lamp_halo(lamp: OmniLight3D) -> void:
+	var quad := QuadMesh.new()
+	quad.size = Vector2(6.0, 7.5)
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://game/lamp_halo.gdshader")
+	quad.material = material
+	var halo := MeshInstance3D.new()
+	halo.mesh = quad
+	halo.position.y = -1.5
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lamp.add_child(halo)
+
+
+func set_blackout(on: bool) -> void:
+	if lamp_lights.is_empty() or blackout_active == on:
+		return
+	blackout_active = on
+	ground_material.set_shader_parameter("grid_power", 0.0 if on else 1.0)
+	_shared[&"glow"][1].set_shader_parameter("energy", 0.025 if on else 2.4)
+	for lamp in lamp_lights:
+		lamp.visible = false
+		lamp.light_energy = 3.2
+	lamp_clock = 0.0
+	# Parent _exit_tree runs after the children have left the scene. At that
+	# point resetting the state is enough. Lamp transforms need a live world.
+	if not on and is_inside_tree():
+		_update_lamps(0.0)
+
+
 func _update_lamps(delta: float) -> void:
-	if lamp_lights.is_empty():
+	if lamp_lights.is_empty() or blackout_active:
 		return
 	flicker -= delta
 	lamp_clock -= delta
@@ -1013,9 +1099,9 @@ func _update_lightning(delta: float) -> void:
 		if flash_pulse <= 0.0:
 			flash = maxf(flash, 0.8)
 	flash = move_toward(flash, 0.0, delta * 3.2)
-	var glare := flash * flash
+	var glare := 0.0 if blackout_active else flash * flash
 	sun.light_energy = base_sun + glare * 2.6
-	environment.ambient_light_energy = base_ambient + glare * 1.1
+	environment.ambient_light_energy = base_ambient * (0.48 if blackout_active else 1.0) + glare * 1.1
 	environment.background_color = base_sky.lerp(Color("#9fb4d8"), glare * 0.6)
 	if thunder_delay > 0.0:
 		thunder_delay -= delta
@@ -1196,8 +1282,13 @@ func _share_plants() -> void:
 			_shared[StringName("p_deadwood_%d" % i)] = [PlantKit.mesh_with_materials("deadwood_%d" % i), null, true]
 	var grass: Dictionary = map.get("grass_look", {})
 	for kind: String in ["green", "dry"]:
+		# Reuse these keys for hundreds of patches in every streamed chunk.
+		var keys := _green_keys if kind == "green" else _dry_keys
+		keys.clear()
 		for i in PlantKit.PATCH_VARIANTS:
-			_shared[StringName("g_%s_%d" % [kind, i])] = [PlantKit.grass_patch(kind, i, grass.get(kind, {})), null, false]
+			var key := StringName("g_%s_%d" % [kind, i])
+			keys.append(key)
+			_shared[key] = [PlantKit.grass_patch(kind, i, grass.get(kind, {})), null, false]
 
 
 func _plant(batch: Batch, name: String, at: Vector3, yaw: float, scale: float, color := Color.WHITE) -> void:
@@ -1596,6 +1687,7 @@ func _block_box(chunk: Chunk, at: Vector3, half: Vector2, yaw: float) -> void:
 
 
 func _register(chunk: Chunk, obstacle: Obstacle) -> void:
+	obstacle.owner_key = chunk.key
 	chunk.obstacles.append(obstacle)
 	var span := obstacle.reach + OBSTACLE_MARGIN
 	for cx in range(floori((obstacle.center.x - span) / CELL), floori((obstacle.center.x + span) / CELL) + 1):
@@ -1604,8 +1696,7 @@ func _register(chunk: Chunk, obstacle: Obstacle) -> void:
 			if not cells.has(cell):
 				cells[cell] = []
 			cells[cell].append(obstacle)
-			if not chunk.cells.has(cell):
-				chunk.cells.append(cell)
+			chunk.cells[cell] = true
 
 
 func _collider(chunk: Chunk, surface: StringName, shape: Shape3D, pose: Transform3D) -> void:

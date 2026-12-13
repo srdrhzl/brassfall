@@ -46,6 +46,8 @@ func verify():
 		actor.free()
 	for tick in r.LIVE_LIMIT: r._process_wave(1.0/60)
 	check(r.wave_spawned==r.LIVE_LIMIT*2 and r.enemies.size()==r.LIVE_LIMIT,"deferred spawn quota retained")
+	# Leave the next fixture's offscreen threat as the only living enemy.
+	r.creatures.clear_all()
 	for actor in r.enemies.duplicate():
 		r.enemies.erase(actor)
 		actor.free()
@@ -270,6 +272,7 @@ func verify():
 	r.wave=30
 	r._prepare_wave()
 	r.wave_spawned=r.wave_quota
+	r.packs_spawned=r.Survival.animal_packs(r.wave)
 	r.wave_delay=0
 	r.wave_clock=60
 	r._process_wave(0.016)

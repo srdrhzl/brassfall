@@ -63,18 +63,24 @@ func go() -> void:
 		e.pace = 0.05
 		e.sprinter = false
 	await get_tree().create_timer(0.5).timeout
-	var aim_before: int = r.aim_frame
 	counting = true
 	while frames < 120:
 		await get_tree().process_frame
 	counting = false
 	var per_frame := float(posed) / frames
-	print("CROWD frames %d ticks %d (%.2f per frame) posed per frame %.1f aims %d" % [frames, ticks, float(ticks) / frames, per_frame, aims])
-	check(float(ticks) / frames > 2.5, "the slow frames ran ~3 physics ticks each (%.2f)" % (float(ticks) / frames))
+	var steps := float(ticks) / frames
+	print("CROWD frames %d ticks %d (%.2f per frame) posed per frame %.1f aims %d" % [frames, ticks, steps, per_frame, aims])
+	check(Engine.max_physics_steps_per_frame == 3 and steps > 2.5 and steps <= 3.03, "slow-frame physics bound (%.2f, engine cap %d)" % [steps, Engine.max_physics_steps_per_frame])
 	check(per_frame < 60.0, "70 infected are posed ~40 times per slow frame, not ~100 (%.1f)" % per_frame)
 	check(aims <= frames + 1, "the cursor aim is worked out once per rendered frame (%d for %d frames)" % [aims, frames])
 	print("CROWD_LOAD_DONE checks %d fails=%d" % [checks, fails])
-	get_tree().quit()
+	r.set_physics_process(false)
+	await preload("res://tests/tur18/teardown.gd").silence(main)
+	main._remove_run()
+	main.queue_free()
+	for i in 5:
+		await get_tree().process_frame
+	get_tree().quit(1 if fails > 0 else 0)
 
 var last_aim := -1
 func _physics_process(_d: float) -> void:

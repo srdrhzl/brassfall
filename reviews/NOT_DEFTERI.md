@@ -629,3 +629,7 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 **Exe:** `Brassfall_tur17b.exe`.
 
 **Sıradaki öneri:** render tarafı. 70 zombide 1100-1700 çizim çağrısı var; uzak zombilerde gölge ve parça sayısı azaltılabilir.
+
+## Tur 18 · v19.0
+
+Tur 17b kod incelemesindeki 13 bulgu düzeltildi. Akıcılık çalışmaları, yeni görsel profiller, İkinci Nabız, elektrik kesintisi, son düşman kamerası ve isteğe bağlı kurallar [Tur 18 notlarında](TUR18.md) yer alıyor. Windows sürümünde 30. dalgada 70 enfektenin tamamı hareket etti. FBX okuma ve kapanış uyarıları sürüyor.

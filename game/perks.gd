@@ -59,6 +59,7 @@ var ranks := {}
 var taken: Array[String] = []
 ## How often each perk has been offered this run, so every one comes round.
 var shown := {}
+var _pending_offer: Array[String] = []
 
 
 ## Experience needed to go from this level to the next.
@@ -106,9 +107,14 @@ func offer_count() -> int:
 
 ## Different perks to choose from, spread over the groups where possible.
 func offer(rng: RandomNumberGenerator) -> Array[String]:
+	# A banked choice owns its offer, including when its picker is dismissed.
+	if pending > 0 and not _pending_offer.is_empty():
+		return _pending_offer.duplicate()
 	var picks := _offer_picks(rng)
 	for id in picks:
 		shown[id] = int(shown.get(id, 0)) + 1
+	if pending > 0:
+		_pending_offer = picks.duplicate()
 	return picks
 
 
@@ -146,7 +152,10 @@ func _offer_picks(rng: RandomNumberGenerator) -> Array[String]:
 func take(id: String) -> void:
 	if pending <= 0:
 		return
+	if not _pending_offer.is_empty() and not _pending_offer.has(id):
+		return
 	pending -= 1
+	_pending_offer.clear()
 	if id != SUPPLY.id:
 		ranks[id] = rank(id) + 1
 	taken.append(id)

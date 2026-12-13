@@ -267,6 +267,7 @@ func _vegetation(layout: int) -> void:
 	tufts.mesh = tuft_builder.commit()
 	tufts.instance_count = 720 if layout == 0 else (450 if layout < 5 or layout >= 15 else 280)
 	var grass := MultiMeshInstance3D.new()
+	grass.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	var stalk := StandardMaterial3D.new()
 	stalk.vertex_color_use_as_albedo = true
 	stalk.cull_mode = BaseMaterial3D.CULL_DISABLED

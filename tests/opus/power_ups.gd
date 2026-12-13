@@ -213,6 +213,13 @@ func _process(delta: float) -> void:
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_png(out + "/pu_" + name + ".png")
 			print("PU still ", name, " enemies ", r.enemies.size(), " kills ", r.kill_count, " hp ", r.player.hp)
-	if clock > 34.0:
-		print("PU done fails=", fails, " kills ", r.kill_count)
-		get_tree().quit()
+	if clock > 34.0 and started:
+		started = false
+		var kills: int = r.kill_count
+		r.set_physics_process(false)
+		await preload("res://tests/tur18/teardown.gd").silence(main)
+		main.queue_free()
+		await get_tree().process_frame
+		await get_tree().create_timer(0.4, true, false, true).timeout
+		print("PU done fails=", fails, " kills ", kills)
+		get_tree().quit(1 if fails > 0 else 0)

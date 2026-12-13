@@ -221,9 +221,10 @@ func _spawn_point() -> Vector3:
 		var angle := rng.randf_range(0.0, TAU)
 		var at := home + Vector3(cos(angle), 0.0, sin(angle)) * rng.randf_range(3.5, 8.0)
 		at.y = 0.0
-		if run.props == null or run.props.clear_at(at, 1.2):
+		if run.can_reach_pickup(at):
 			return at
-	return home + Vector3(4.0, 0.0, 0.0)
+	# If cornered by obstacles, give the token at the player's feet.
+	return home
 
 
 ## A token rises out of a flash at `at`.
@@ -719,5 +720,7 @@ const SICK_SHADER := preload("res://game/power_up_sick.gdshader")
 
 
 func _exit_tree() -> void:
+	# Global pitch outlives this node on a direct return to the map picker.
+	AudioServer.playback_speed_scale = 1.0
 	if RenderingServer.frame_post_draw.is_connected(_icon_frame_drawn):
 		RenderingServer.frame_post_draw.disconnect(_icon_frame_drawn)
