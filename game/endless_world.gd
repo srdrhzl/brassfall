@@ -10,6 +10,7 @@ extends Node3D
 const ProjectileSurfaces := preload("res://game/projectile_surfaces.gd")
 const GroundPhotos := preload("res://game/ground_photos.gd")
 const ModelKit := preload("res://game/model_kit.gd")
+const PlantKit := preload("res://game/plant_kit.gd")
 # Scanned models used as landmarks and litter, with how far each recolours to the
 # instance colour (rocks take the map's stone colours; the rest keep their photographed look).
 const MODEL_TINTS := {
@@ -53,6 +54,10 @@ uniform vec3 span = vec3(2.0, 2.0, 2.0);
 uniform vec3 mean_a = vec3(0.4);
 uniform vec3 mean_b = vec3(0.4);
 uniform vec3 mean_c = vec3(0.4);
+// Colour balance of each photo: lets photos shot in different light sit together.
+uniform vec3 gain_a = vec3(1.0);
+uniform vec3 gain_b = vec3(1.0);
+uniform vec3 gain_c = vec3(1.0);
 // 0 shows the photos as shot, 1 recolours them fully to the map palette.
 uniform float grade = 0.5;
 uniform float relief = 1.0;
@@ -131,28 +136,51 @@ void fragment() {
 	} else if (style == 5) {
 		crust = smoothstep(0.62, 0.86, fbm(p * 0.09 + 13.0));
 		mask_b = crust;
+	} else if (style == 6) {
+		// Olive grove: dry grass, greener hollows and a winding stony path every 70 m. The same
+		// curves are in endless_world.gd (grove_path, grove_lush), so grass and trees follow them.
+		float bend = 0.28 * p.x + 7.0 * sin(p.x * 0.045) + 3.0 * sin(p.x * 0.11 + 1.3);
+		float slope = 0.28 + 0.315 * cos(p.x * 0.045) + 0.33 * cos(p.x * 0.11 + 1.3);
+		road = (mod(p.y - bend + 35.0, 70.0) - 35.0) / sqrt(1.0 + slope * slope);
+		float width = 1.35 + 0.3 * sin(p.x * 0.07 + 0.6);
+		packed = 1.0 - smoothstep(width - 0.45, width + 0.35, abs(road) + 0.6 * (mid - 0.5));
+		float wx = p.x + 6.0 * sin(p.y * 0.061 + 1.0) + 3.0 * sin(p.y * 0.137 + p.x * 0.05);
+		float wz = p.y + 6.0 * sin(p.x * 0.057 + 2.0) + 3.0 * sin(p.x * 0.149 - p.y * 0.04);
+		float lush = sin(wx * 0.052 + wz * 0.031) + sin(wz * 0.067 - wx * 0.024 + 1.3) + 0.6 * sin(wx * 0.11 + wz * 0.09 + 0.4) + 0.4 * sin(wx * 0.19 - wz * 0.17);
+		mask_b = smoothstep(0.15, 1.1, lush + (broad - 0.5) * 0.9 + (fbm(p * 0.31 + 5.0) - 0.5) * 0.9) * (1.0 - packed);
+		// Bare earth shows through the dry grass in patches, as on a grazed hillside.
+		float bare = smoothstep(0.56, 0.78, fbm(p * 0.11 + 9.0) + (mid - 0.5) * 0.25) * (1.0 - mask_b) * 0.9;
+		mask_c = max(packed, bare);
 	}
 	if (textured) {
 		float swap = smoothstep(0.3, 0.7, noise(p * 0.13 + 31.0));
 		vec4 ca;
 		vec3 sa;
 		layer(albedo_a, surface_a, p, span.x, swap, ca, sa);
+		ca.rgb *= gain_a;
 		vec4 cb = ca;
 		vec3 sb = sa;
-		if (mask_b > 0.001) layer(albedo_b, surface_b, p, span.y, swap, cb, sb);
+		if (mask_b > 0.001) {
+			layer(albedo_b, surface_b, p, span.y, swap, cb, sb);
+			cb.rgb *= gain_b;
+		}
 		// A soft mask is sharpened by height: the higher material wins the border.
 		float mb = mask_b;
 		if (mb > 0.001 && mb < 0.999) mb = clamp((mb - 0.5) * 2.5 + (cb.a - ca.a) * 1.2 + 0.5, 0.0, 1.0);
 		vec3 photo = mix(ca.rgb, cb.rgb, mb);
-		vec3 mean = mix(mean_a, mean_b, mb);
+		vec3 mean = mix(mean_a * gain_a, mean_b * gain_b, mb);
 		bump = mix(sa, sb, mb);
 		if (mask_c > 0.001) {
 			vec4 cc;
 			vec3 sc;
 			layer(albedo_c, surface_c, p, span.z, swap, cc, sc);
-			photo = mix(photo, cc.rgb, mask_c);
-			mean = mix(mean, mean_c, mask_c);
-			bump = mix(bump, sc, mask_c);
+			cc.rgb *= gain_c;
+			// The path's stones win its ragged edge over the grass.
+			float mc = mask_c;
+			if (style == 6 && mc < 0.999) mc = clamp((mc - 0.5) * 2.2 + (cc.a - 0.5) * 0.9 + 0.5, 0.0, 1.0);
+			photo = mix(photo, cc.rgb, mc);
+			mean = mix(mean, mean_c * gain_c, mc);
+			bump = mix(bump, sc, mc);
 		}
 		// Keep the photo's detail around the map's palette, with a slow tone drift.
 		vec3 graded = photo / max(mean, vec3(0.03)) * palette;
@@ -221,6 +249,12 @@ void fragment() {
 		dash *= smoothstep(0.2, 0.5, grain + bump.z * 0.4);
 		color = mix(color, accent.rgb * 0.75, clamp(dash, 0.0, 1.0) * 0.85);
 		if (!textured) rough = mix(0.95, 0.55, road_mask + walk * 0.5);
+	} else if (style == 6) {
+		// Two worn wheel tracks along the path, and the dry grass bleached by the sun.
+		float rut = 1.0 - smoothstep(0.08, 0.3, abs(abs(road) - 0.55) + (grain - 0.5) * 0.14);
+		color *= 1.0 - rut * packed * 0.16;
+		// Broad light and dark drifts, as grass of different age and density gives from above.
+		color *= 0.84 + broad * 0.32;
 	} else if (style == 5) {
 		float ripple = sin(p.x * 1.6 + p.y * 0.55 + fbm(p * 0.25) * 7.0);
 		color *= 0.94 + 0.06 * ripple * (1.0 - crust);
@@ -493,7 +527,187 @@ func floor_at(point: Vector3) -> StringName:
 func step_at(point: Vector3) -> StringName:
 	if style == 4:
 		return &"stone" if _road_distance(point) < WALK_HALF else &"earth"
+	if style == 6 and grove_path(point) < grove_path_width(point):
+		return &"gravel"
 	return StringName(map.get("step", &"earth"))
+
+
+## Distance across the grove's nearest path (as the ground shader draws it).
+func grove_path(point: Vector3) -> float:
+	var x := point.x
+	var bend := 0.28 * x + 7.0 * sin(x * 0.045) + 3.0 * sin(x * 0.11 + 1.3)
+	var slope := 0.28 + 0.315 * cos(x * 0.045) + 0.33 * cos(x * 0.11 + 1.3)
+	return absf(fposmod(point.z - bend + 35.0, 70.0) - 35.0) / sqrt(1.0 + slope * slope)
+
+
+func grove_path_width(point: Vector3) -> float:
+	return 1.35 + 0.3 * sin(point.x * 0.07 + 0.6)
+
+
+## Above about 0.6 the ground shader shows green grass, below it dry grass (it adds noise).
+func grove_lush(point: Vector3) -> float:
+	var wx := point.x + 6.0 * sin(point.z * 0.061 + 1.0) + 3.0 * sin(point.z * 0.137 + point.x * 0.05)
+	var wz := point.z + 6.0 * sin(point.x * 0.057 + 2.0) + 3.0 * sin(point.x * 0.149 - point.z * 0.04)
+	return sin(wx * 0.052 + wz * 0.031) + sin(wz * 0.067 - wx * 0.024 + 1.3) + 0.6 * sin(wx * 0.11 + wz * 0.09 + 0.4) + 0.4 * sin(wx * 0.19 - wz * 0.17)
+
+
+# Olive trees stand in old orchard rows 8.5 m apart, with gaps where trees died; between the
+# orchards they grow alone. Dry-stone walls, boulders, shrubs and dead wood fill the rest.
+const GROVE_SPACING := 8.5
+
+
+func _populate_grove(chunk: Chunk, batch: Batch, rng: RandomNumberGenerator, origin: Vector3) -> void:
+	var trees := ["olive_a", "olive_b", "olive_c"]
+	for gx in range(ceili(origin.x / GROVE_SPACING), ceili((origin.x + CHUNK) / GROVE_SPACING)):
+		for gz in range(ceili(origin.z / GROVE_SPACING), ceili((origin.z + CHUNK) / GROVE_SPACING)):
+			# Each grid point decides for itself, so a tree does not depend on which chunk builds it.
+			var own := RandomNumberGenerator.new()
+			own.seed = hash([seed_value, gx, gz, 61])
+			var orchard := sin(gx * 0.19 + 1.7) + sin(gz * 0.23 + sin(gx * 0.11) * 1.5)
+			if own.randf() > (0.8 if orchard > -0.4 else 0.12):
+				continue
+			var at := Vector3(gx * GROVE_SPACING + own.randf_range(-0.9, 0.9), 0.0, gz * GROVE_SPACING + own.randf_range(-0.9, 0.9))
+			if at.x < origin.x or at.x >= origin.x + CHUNK or at.z < origin.z or at.z >= origin.z + CHUNK:
+				continue
+			if Vector2(at.x, at.z).length() < CLEAR_START + 2.0:
+				continue
+			if grove_path(at) < grove_path_width(at) + 2.2:
+				continue
+			var name: String = trees[own.randi() % trees.size()]
+			var scale := own.randf_range(0.78, 1.05)
+			var leaves := Color.WHITE.darkened(own.randf_range(0.0, 0.12))
+			_plant(batch, name, at, own.randf() * TAU, scale, leaves)
+			_block_circle(chunk, at, 0.55 * scale)
+			_post_collider(chunk, ProjectileSurfaces.EARTH, at, 0.32 * scale, 2.2 * scale)
+			chunk.spots.append(Vector3(at.x, 2.4, at.z))
+	_path_walls(chunk, batch, origin)
+	var weights: Dictionary = map.get("features", {})
+	var density := float(map.get("density", 2.0))
+	var count := floori(density) + (1 if rng.randf() < density - floorf(density) else 0)
+	for i in count:
+		var kind := _pick(rng, weights)
+		var size := _feature_size(kind)
+		var at := _free_spot(chunk, rng, origin, size)
+		if not at.is_finite():
+			continue
+		match kind:
+			"olive":
+				var scale := rng.randf_range(0.85, 1.12)
+				_plant(batch, trees[rng.randi() % trees.size()], at, rng.randf() * TAU, scale)
+				_block_circle(chunk, at, 0.55 * scale)
+				_post_collider(chunk, ProjectileSurfaces.EARTH, at, 0.32 * scale, 2.2 * scale)
+			"shrub":
+				var name := "shrub_%d" % rng.randi_range(0, 3)
+				_plant(batch, name, at, rng.randf() * TAU, rng.randf_range(0.8, 1.15), Color.WHITE.darkened(rng.randf_range(0.0, 0.15)))
+				_block_circle(chunk, at, 0.45)
+			"wall":
+				_dry_wall(chunk, batch, at, rng.randf() * TAU, rng.randf_range(6.0, 13.0), rng)
+			"deadwood":
+				_plant(batch, "deadwood_%d" % rng.randi_range(0, 2), at, rng.randf() * TAU, rng.randf_range(1.0, 1.6))
+			_:
+				_feature(kind, chunk, batch, rng, at)
+
+
+# Field walls follow the paths: a chain of short straight pieces a little off the path's edge,
+# on one side or the other, with stretches where the wall has fallen or was never built.
+const WALL_STEP := 3.0
+
+
+func _path_walls(chunk: Chunk, batch: Batch, origin: Vector3) -> void:
+	var x := origin.x + WALL_STEP * 0.5
+	while x < origin.x + CHUNK:
+		var bend := 0.28 * x + 7.0 * sin(x * 0.045) + 3.0 * sin(x * 0.11 + 1.3)
+		var slope := 0.28 + 0.315 * cos(x * 0.045) + 0.33 * cos(x * 0.11 + 1.3)
+		var across := Vector3(-slope, 0.0, 1.0).normalized()
+		var along := Vector3(1.0, 0.0, slope).normalized()
+		var k := ceili((origin.z - 6.0 - bend) / 70.0)
+		while bend + k * 70.0 < origin.z + CHUNK + 6.0:
+			# Each 24 m stretch of each path decides its walls for itself, whichever chunk builds it.
+			var own := RandomNumberGenerator.new()
+			own.seed = hash([seed_value, k, floori(x / 24.0), 83])
+			var plan := own.randf()
+			var piece := RandomNumberGenerator.new()
+			piece.seed = hash([seed_value, k, floori(x / WALL_STEP), 89])
+			for side: float in [-1.0, 1.0]:
+				if (side < 0.0 and plan > 0.45) or (side > 0.0 and (plan < 0.3 or plan > 0.75)):
+					continue
+				if piece.randf() < 0.12:
+					continue
+				var centre := Vector3(x, 0.0, bend + k * 70.0)
+				var at := centre + across * side * (1.35 + 0.3 * sin(x * 0.07 + 0.6) + 1.4)
+				if at.z < origin.z or at.z >= origin.z + CHUNK or Vector2(at.x, at.z).length() < CLEAR_START + 3.0:
+					continue
+				var length := WALL_STEP * sqrt(1.0 + slope * slope) + 0.1
+				_dry_wall(chunk, batch, at, atan2(-along.z, along.x), length, piece, false)
+			k += 1
+		x += WALL_STEP
+
+
+# A dry-stone wall: three staggered courses of scanned stones, each stretched into a rough
+# block, smaller towards the top, with the odd stone missing or fallen beside it.
+const WALL_COURSES := [[-0.05, 0.36, 0.82, 0.56], [0.25, 0.3, 0.7, 0.48], [0.5, 0.24, 0.56, 0.4]]
+
+
+func _dry_wall(chunk: Chunk, batch: Batch, at: Vector3, yaw: float, length: float, rng: RandomNumberGenerator, gaps := true) -> void:
+	if not _has_model("rock_a"):
+		return
+	var along := Vector3(cos(yaw), 0.0, -sin(yaw))
+	var across := Vector3(sin(yaw), 0.0, cos(yaw))
+	var tones: Array = map.get("wall_colors", [Color("#8c806b")])
+	var gap_from := rng.randf_range(-0.3, 0.3) * length if gaps and rng.randf() < 0.5 else INF
+	var gap_to := gap_from + rng.randf_range(0.8, 1.8)
+	for course in WALL_COURSES.size():
+		var spec: Array = WALL_COURSES[course]
+		var t := -length * 0.5 + (0.0 if course % 2 == 0 else -float(spec[2]) * 0.5)
+		while t < length * 0.5:
+			var long := float(spec[2]) * rng.randf_range(0.8, 1.15)
+			var middle := t + long * 0.5
+			t += long * 0.9
+			if middle < -length * 0.5 or middle > length * 0.5:
+				continue
+			if (middle > gap_from and middle < gap_to and course > 0) or (course == 2 and rng.randf() < 0.15):
+				if course == 2 and rng.randf() < 0.5:
+					# The stone fell off the top and lies beside the wall.
+					_wall_stone(batch, at + along * middle + across * rng.randf_range(0.5, 0.9) * (1.0 if rng.randf() < 0.5 else -1.0) - Vector3.UP * 0.05, yaw + rng.randf_range(-0.8, 0.8), Vector3(long * 0.8, float(spec[1]), float(spec[3])), tones[rng.randi() % tones.size()], rng)
+				continue
+			var spot := at + along * middle + across * rng.randf_range(-0.04, 0.04) + Vector3.UP * float(spec[0])
+			_wall_stone(batch, spot, yaw + rng.randf_range(-0.12, 0.12), Vector3(long, float(spec[1]) * rng.randf_range(0.9, 1.15), float(spec[3]) * rng.randf_range(0.9, 1.1)), tones[rng.randi() % tones.size()], rng)
+	_block_box(chunk, at, Vector2(length * 0.5, 0.35), yaw)
+	_box_collider(chunk, ProjectileSurfaces.STONE, at + Vector3.UP * 0.4, Vector3(length, 0.8, 0.6), yaw)
+	chunk.spots.append(Vector3(at.x, length * 0.5 + 0.3, at.z))
+
+
+func _wall_stone(batch: Batch, at: Vector3, yaw: float, extent: Vector3, color: Color, rng: RandomNumberGenerator) -> void:
+	var name := "rock_a" if rng.randf() < 0.7 or not _has_model("rock_c") else "rock_c"
+	var size := ModelKit.size(name)
+	var basis := Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), yaw, rng.randf_range(-0.08, 0.08)))
+	# Lay the model's longest side along the wall.
+	if size.z > size.x:
+		basis = basis * Basis(Vector3.UP, PI * 0.5)
+		size = Vector3(size.z, size.y, size.x)
+	basis = basis.scaled_local(Vector3(extent.x / maxf(size.x, 0.01), extent.y / maxf(size.y, 0.01), extent.z / maxf(size.z, 0.01)))
+	batch.add(StringName("m_" + name), Transform3D(basis, at), color.darkened(rng.randf_range(0.0, 0.12)))
+
+
+# Grass grows in patches: green where the ground is lush, dry elsewhere, thinning on the path.
+func _scatter_grass(batch: Batch, rng: RandomNumberGenerator, origin: Vector3) -> void:
+	var amount := int(map.get("grass", 200))
+	for i in amount:
+		var at := origin + Vector3(rng.randf() * CHUNK, 0.0, rng.randf() * CHUNK)
+		var path := grove_path(at) - grove_path_width(at)
+		if path < -0.3 or (path < 0.4 and rng.randf() < 0.7):
+			continue
+		var lush := grove_lush(at) + rng.randf_range(-0.45, 0.45)
+		# Dry stalks stand among the green too, as in any Mediterranean meadow by late spring.
+		var kind := "green" if lush > 0.6 and rng.randf() < 0.75 else "dry"
+		var scale := rng.randf_range(0.75, 1.45)
+		var shade := Color.WHITE.darkened(rng.randf_range(0.0, 0.18))
+		batch.add(StringName("g_%s_%d" % [kind, rng.randi() % PlantKit.PATCH_VARIANTS]), Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(scale, scale * rng.randf_range(0.8, 1.2), scale)), at), shade)
+	for i in int(map.get("bushes", 3)):
+		var at := origin + Vector3(rng.randf() * CHUNK, 0.0, rng.randf() * CHUNK)
+		if grove_path(at) < grove_path_width(at) + 0.3:
+			continue
+		_plant(batch, "bush_%d" % rng.randi_range(0, 4), at, rng.randf() * TAU, rng.randf_range(1.0, 1.8))
 
 
 func _road_distance(point: Vector3) -> float:
@@ -521,6 +735,23 @@ func _light() -> void:
 	environment.ambient_light_color = ambient[0]
 	environment.ambient_light_energy = ambient[1]
 	base_ambient = ambient[1]
+	# A photographed sky (Poly Haven HDRI, game/sky) lights the world: shade takes the sky's
+	# colour and shiny things reflect it. The ambient colour still sets how strong it is.
+	var hdri := str(map.get("hdri", ""))
+	if hdri != "":
+		var panorama := _sky_texture(hdri)
+		if panorama != null:
+			var sky_material := PanoramaSkyMaterial.new()
+			sky_material.panorama = panorama
+			sky_material.energy_multiplier = float(map.get("sky_energy", 1.0))
+			var sky := Sky.new()
+			sky.sky_material = sky_material
+			sky.radiance_size = Sky.RADIANCE_SIZE_64
+			environment.sky = sky
+			environment.background_mode = Environment.BG_SKY
+			environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+			environment.ambient_light_sky_contribution = float(map.get("sky_ambient", 0.7))
+			environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	var fog: Array = map.get("fog", [])
 	if not fog.is_empty():
 		environment.fog_enabled = true
@@ -528,6 +759,15 @@ func _light() -> void:
 		environment.fog_density = fog[1]
 		environment.fog_sky_affect = 0.0
 	environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	match str(map.get("tonemap", "")):
+		"filmic":
+			environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+		"aces":
+			environment.tonemap_mode = Environment.TONE_MAPPER_ACES
+		"agx":
+			environment.tonemap_mode = Environment.TONE_MAPPER_AGX
+	environment.tonemap_exposure = float(map.get("exposure", 1.0))
+	environment.tonemap_white = float(map.get("white", 1.0))
 	var adjust: Array = map.get("adjust", [])
 	if not adjust.is_empty():
 		environment.adjustment_enabled = true
@@ -556,6 +796,17 @@ func _light() -> void:
 	add_child(sun)
 
 
+static var _skies := {}
+
+
+static func _sky_texture(name: String) -> Texture2D:
+	if not _skies.has(name):
+		var path := "res://game/sky/" + name + ".hdr"
+		var image := Image.new()
+		_skies[name] = ImageTexture.create_from_image(image) if FileAccess.file_exists(path) and image.load(path) == OK else null
+	return _skies[name]
+
+
 func _ground() -> void:
 	var shader := Shader.new()
 	shader.code = GROUND_SHADER
@@ -571,6 +822,9 @@ func _ground() -> void:
 	var surface: Array = map.get("surface", [])
 	if not surface.is_empty():
 		var spans := Vector3.ONE * 2.0
+		# "balance" gives each photo the mean colour it should have (sRGB), so photos taken
+		# under different skies match each other and the map's light.
+		var balance: Array = map.get("balance", [])
 		for slot in range(0, mini(surface.size(), 6), 2):
 			var key: String = ["a", "b", "c"][slot / 2]
 			var maps := GroundPhotos.material(str(surface[slot]))
@@ -579,6 +833,11 @@ func _ground() -> void:
 			ground_material.set_shader_parameter("albedo_" + key, maps[0])
 			ground_material.set_shader_parameter("surface_" + key, maps[1])
 			ground_material.set_shader_parameter("mean_" + key, maps[2])
+			if slot / 2 < balance.size():
+				var mean: Vector3 = maps[2]
+				var target: Color = (balance[slot / 2] as Color).srgb_to_linear()
+				var gain := Vector3(target.r / maxf(mean.x, 0.005), target.g / maxf(mean.y, 0.005), target.b / maxf(mean.z, 0.005))
+				ground_material.set_shader_parameter("gain_" + key, gain.clamp(Vector3.ONE * 0.2, Vector3.ONE * 5.0))
 			spans[slot / 2] = float(surface[slot + 1])
 			if slot == 0:
 				ground_material.set_shader_parameter("textured", true)
@@ -696,6 +955,9 @@ func _weather(kind: String) -> void:
 			_emitter(900, 11.0, Vector2(0.07, 0.07), Color(0.32, 0.30, 0.29, 0.85), Vector2(0.6, 1.4), Vector3(0.35, -1, 0.15), 25.0, 16.0, 38.0)
 			var embers := _emitter(170, 6.0, Vector2(0.06, 0.06), Color(1.0, 0.45, 0.12, 1.0), Vector2(0.4, 1.0), Vector3(0.4, 1, 0.1), 30.0, 0.6, 30.0, false, true)
 			(embers.process_material as ParticleProcessMaterial).gravity = Vector3(0.25, 0.35, 0.0)
+		"motes":
+			# Seeds and dust drifting in the low sun.
+			_emitter(260, 9.0, Vector2(0.03, 0.03), Color(1.0, 0.93, 0.75, 0.6), Vector2(0.3, 0.9), Vector3(1, 0.1, 0.3), 30.0, 2.5, 36.0)
 		"dust":
 			_emitter(150, 9.0, Vector2(2.2, 2.2), Color(0.85, 0.72, 0.55, 0.07), Vector2(1.6, 3.0), Vector3(1, -0.05, 0.25), 8.0, 1.2, 36.0)
 			_emitter(420, 7.0, Vector2(0.035, 0.035), Color(1.0, 0.92, 0.78, 0.55), Vector2(2.5, 4.5), Vector3(1, -0.12, 0.3), 10.0, 5.0, 36.0)
@@ -911,6 +1173,37 @@ func _build_shared() -> void:
 		&"tuft": [tuft.commit(), grass, false], &"glow": [ball, glow, false], &"glowbox": [box, glow, false],
 	}
 	_shared.merge(scanned)
+	if style == 6:
+		_share_plants()
+
+
+## The grove's plants: three olive trees, shrubs, small bushes, dead wood and grass patches.
+## Each plant mesh carries its own materials, so the MultiMesh gets no override.
+func _share_plants() -> void:
+	var olive: Dictionary = map.get("olive_look", {"tint": Color("#a2aa92"), "tint_amount": 0.8, "sway": 0.035, "brightness": 1.1})
+	for name: String in ["olive_a", "olive_b", "olive_c"]:
+		if PlantKit.exists(name):
+			_shared[StringName("p_" + name)] = [PlantKit.mesh_with_materials(name, olive), null, true]
+	var shrub := {"tint": Color("#7d8559"), "tint_amount": 0.35, "sway": 0.03}
+	for i in 4:
+		if PlantKit.exists("shrub_%d" % i):
+			_shared[StringName("p_shrub_%d" % i)] = [PlantKit.mesh_with_materials("shrub_%d" % i, shrub), null, true]
+	for i in 5:
+		if PlantKit.exists("bush_%d" % i):
+			_shared[StringName("p_bush_%d" % i)] = [PlantKit.mesh_with_materials("bush_%d" % i, {"sway": 0.02}), null, true]
+	for i in 3:
+		if PlantKit.exists("deadwood_%d" % i):
+			_shared[StringName("p_deadwood_%d" % i)] = [PlantKit.mesh_with_materials("deadwood_%d" % i), null, true]
+	var grass: Dictionary = map.get("grass_look", {})
+	for kind: String in ["green", "dry"]:
+		for i in PlantKit.PATCH_VARIANTS:
+			_shared[StringName("g_%s_%d" % [kind, i])] = [PlantKit.grass_patch(kind, i, grass.get(kind, {})), null, false]
+
+
+func _plant(batch: Batch, name: String, at: Vector3, yaw: float, scale: float, color := Color.WHITE) -> void:
+	var kind := StringName("p_" + name)
+	if _shared.has(kind):
+		batch.add(kind, Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * scale), at), color)
 
 
 func _commit(batch: Batch, parent: Node3D) -> void:
@@ -947,6 +1240,8 @@ func _build_chunk(key: Vector2i) -> void:
 	var origin := Vector3(key.x * CHUNK, 0.0, key.y * CHUNK)
 	if style == 4:
 		_populate_city(chunk, batch, rng, origin)
+	elif style == 6:
+		_populate_grove(chunk, batch, rng, origin)
 	else:
 		_populate(chunk, batch, rng, origin)
 	_scatter(chunk, batch, rng, origin)
@@ -957,12 +1252,19 @@ func _build_chunk(key: Vector2i) -> void:
 
 
 func _scatter(chunk: Chunk, batch: Batch, rng: RandomNumberGenerator, origin: Vector3) -> void:
+	if style == 6:
+		_scatter_grass(batch, rng, origin)
 	var stones: Array = map.get("rock_colors", [Color("#776b57")])
 	for i in int(map.get("pebbles", 40)):
 		var at := origin + Vector3(rng.randf() * CHUNK, 0.0, rng.randf() * CHUNK)
 		if style == 4 and _road_distance(at) < WALK_HALF:
 			continue
 		var size := rng.randf_range(0.05, 0.2)
+		if style == 6 and _has_model("rock_a"):
+			# Photographed stones, not flat-coloured pebbles, on the photographed ground.
+			var stone := ModelKit.size("rock_a")
+			_model(batch, "rock_a", at - Vector3.UP * size * 0.15, rng.randf() * TAU, size * 1.6 / maxf(stone.x, stone.z), stones[rng.randi() % stones.size()].darkened(0.1), Vector2(rng.randf_range(-0.3, 0.3), rng.randf_range(-0.3, 0.3)))
+			continue
 		batch.add(&"pebble", Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(size * 1.45, size * 0.4, size)), at), stones[rng.randi() % stones.size()])
 	# Odd bits of litter: expected count per chunk for each scanned model.
 	var litter: Dictionary = map.get("litter", {})
@@ -1010,6 +1312,8 @@ func _free_spot(chunk: Chunk, rng: RandomNumberGenerator, origin: Vector3, clear
 			continue
 		if (style == 0 or style == 3) and _track_distance(at) < 4.2 + clearance:
 			continue
+		if style == 6 and grove_path(at) < grove_path_width(at) + 0.6 + clearance:
+			continue
 		var crowded := false
 		for spot in chunk.spots:
 			if Vector2(spot.x, spot.z).distance_to(Vector2(at.x, at.z)) < spot.y + clearance + 1.2:
@@ -1050,6 +1354,9 @@ func _feature_size(kind: String) -> float:
 		"log": return 2.4
 		"stump": return 1.4
 		"tyres": return 1.3
+		"olive": return 3.0
+		"wall": return 6.5
+		"shrub": return 1.0
 	return 1.2
 
 

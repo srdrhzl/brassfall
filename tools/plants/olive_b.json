@@ -1,0 +1,31 @@
+[
+  {
+    "out": "olive_b",
+    "gltf": "{src}/island_tree_02/island_tree_02_1k.gltf",
+    "height": 4.2,
+    "parts": {
+      "island_tree_02": {
+        "mode": "solid",
+        "tris": 2500,
+        "tex": "bark",
+        "size": 512,
+        "stem": "{src}/island_tree_02/textures/island_tree_02"
+      },
+      "island_tree_02_branches": {
+        "mode": "solid",
+        "tris": 4000,
+        "tex": "twig",
+        "size": 512,
+        "stem": "{src}/island_tree_02/textures/island_tree_02_branches"
+      },
+      "island_tree_02_leaves": {
+        "mode": "cluster",
+        "voxel": 0.38,
+        "tex": "leaf",
+        "size": 1024,
+        "stem": "{src}/island_tree_02/textures/island_tree_02_leaves",
+        "alpha": "{src}/island_tree_02/textures/island_tree_02_leaves_alpha_1k.png"
+      }
+    }
+  }
+]

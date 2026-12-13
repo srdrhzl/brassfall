@@ -1666,3 +1666,91 @@ Oynanabilir exe: `Brassfall_tur15.exe`. Elle oynayarak kontrol etmedim.
 - M4A1 modelinin lisansı.
 - Cyber Apps seslerinin "kaynak göstererek kullan" şartı (CREDITS'te gösterildi).
 - AK sesleri (önceki turdan, hâlâ açık).
+
+## Tur 16: Zeytinlik, fotoğraf gerçekliğinde ilk harita
+
+**İstek (kullanıcı):** "amacım farklı isimleri aynı vektörel çizim haritalar değil gerçeğimsi görüntüler oluşturmak". Örnek olarak altın saatte bir Akdeniz yamacı fotoğrafı verildi: yeşil ve kuru ot, kıvrılan toprak patika, zeytin ağaçları, taşlar. Bu tur pilot harita olarak "Zeytinlik" yapıldı. Aynı yol sonra öbür haritalara da uygulanabilir.
+
+### Haritalar neden "vektörel çizim" gibi görünüyordu
+
+- Yerdeki 512 px fotoğraf dokular haritanın renk paletine boyanıyordu; fotoğrafın kendi rengi kayboluyordu.
+- Gökyüzü düz bir renk, ışık doğrusal (linear) ton eşleme ile veriliyordu.
+- Yerde ot ve bitki yoktu; nirengi noktaları kutu ve silindirlerden oluşuyordu.
+
+### Yapılanlar
+
+**Zemin (`endless_world.gd`, `GROUND_SHADER`, stil 6):**
+- Üç Poly Haven fotoğrafı: kuru ot (`withered_grass`), yeşil ot (`sparse_grass`), taşlı toprak (`dry_ground_rocks`). 1024 px.
+- Her 70 m'de bir kıvrılan patika. Kenarı yükseklik haritasına göre tırtıklı, ortasında iki tekerlek izi var. Aynı eğri GDScript'te de var (`grove_path`), ağaçlar ve otlar patikadan uzak duruyor, patikada adım sesi çakıl.
+- Yeşil çukurlar: eğik ve bükülmüş sinüs alanı + gürültü (`grove_lush`). İlk denemede bir sinüs terimi neredeyse tek eksende kaldığı için ekranı ikiye bölen düz bir kenar çıkıyordu; alan döndürülüp bükülerek bu giderildi.
+- Kuru otun arasında yer yer çıplak toprak.
+- Yeni `balance` anahtarı: her fotoğrafa hedef ortalama renk veriliyor (`gain_a/b/c`). Farklı ışıkta çekilmiş fotoğraflar böylece birbirine uyuyor. İlk denemede yeşil ot fotoğrafı kuru otun üçte biri parlaklıktaydı ve gölge gibi görünüyordu; ortalama parlaklığa göre ölçekleyince kızıl kahverengi oldu; hedef renk (sRGB `#7f8c4c`) ile doğal yeşil çıktı.
+
+**Gökyüzü ve ışık:**
+- Haritaya `hdri` anahtarı eklendi: `game/sky/hilly_terrain_01.hdr` (Poly Haven, 1k) gökyüzü olarak çiziliyor, gölgeli yerleri ve yansımaları aydınlatıyor (`AMBIENT_SOURCE_SKY`, `REFLECTION_SOURCE_SKY`).
+- `tonemap` / `exposure` / `white` anahtarları: Zeytinlik'te filmic ton eşleme. Öbür haritalarda değer verilmediği için davranış aynı (linear, 1.0).
+- Güneş alçak ve sıcak (pitch −31°), uzun gölgeler.
+
+**Bitkiler (yeni `game/plant_kit.gd`, `game/plants/`):**
+- Zeytin: Poly Haven'da zeytin ağacı yok. Gövdesi budaklı Island Tree 01/02/03 kullanıldı, yaprakları gri-yeşile boyandı (`olive_look`).
+- Yapraklar: orijinal yaprak kartları vokselleştirildi; her dolu voksele, çevresindeki yapraklardan çizilmiş 4 karelik atlası gösteren iki çapraz kart konuldu. Ağaç başına yaprak üçgeni yüz binlerden yaklaşık 2 000'e indi.
+- Yaprak shader'ı: ışık sarma, yapraktan geçen ışık, gölge tabanı, rüzgârda salınma.
+- Ot: Grass Medium 01 dokusundaki gerçek ot kümesi fotoğrafları kartlara kesildi. Her öbek 5-8 tutam, her tutam 3 dışa eğik kart (yukarıdan bakınca ince çizgi değil öbek görünüyor). Yeşil ve kuru iki çeşit, chunk başına 230 öbek. Taranmış ot modelleri denendi; çok küçük ve ağır oldukları (10-40 cm, 400-2 600 üçgen) için bırakıldı.
+- Ayrıca çalılar (Shrub 02), küçük çalılar (Wild Rooibos), kuru dallar.
+- Yapılış araçları `tools/plants/` altında (oyuna girmiyor).
+
+**Yerleşim (`_populate_grove`, `_path_walls`, `_dry_wall`):**
+- Zeytinler 8,5 m aralıklı eski bahçe sıralarında, ölen ağaçların boşluklarıyla; bahçeler arasında tek tük ağaç. Her ızgara noktası kendi tohumuyla karar veriyor, chunk'ların hangi sırayla kurulduğundan bağımsız.
+- Taş duvarlar patikaların kenarında, eğriyi 3 m'lik düz parçalarla izleyerek, bazen bir bazen öbür tarafta, yer yer yıkık. Taranmış taşlar uzatılıp üç sıra halinde örüldü (yaklaşık 0,8 m). Duvar alçak siper: yürüyeni durduruyor, aşağıdan atılan mermiyi tutuyor (STONE), göğüs hizasındaki mermi üstünden geçiyor.
+- Gövdeler yürüyeni ve mermiyi durduruyor (yarıçap 0,55 m engel + silindir çarpıştırıcı).
+- Bu haritada düz renkli eski çakıllar yerine küçük taranmış taşlar.
+
+**Diğer:**
+- `export_presets.cfg` `include_filter`'a `*.json` eklendi (bitki bilgi dosyaları dışa aktarımda kalsın diye).
+- CREDITS: `game/plants/CREDITS.md` (yeni), `game/sky/CREDITS.md` (yeni), `game/ground/CREDITS.md` (Poly Haven bölümü). Hepsi CC0.
+
+### Testler
+
+Yeni `tests/opus/grove16.gd`, 18 kontrol:
+- Harita, gökyüzü ve filmic ton eşleme.
+- Bitkilerin varlığı.
+- 25 chunk'ta 125 ağaç ve 5 521 ot öbeği.
+- Patikada ağaç ve çalı yok (en yakını kenardan 1,9 m).
+- Çakıl adım sesi.
+- Gövdenin yürüyeni durdurması (ortasından 0,81 m'de).
+- Patika kenarından atılan 30 alçak ışının 30'u taş duvara çarpıyor, göğüs hizasındakilerin hiçbiri.
+- Başka noktadan kurulan dünyada ortak chunk'larda aynı ağaç ve taşlar (916 nesne).
+
+| Test | Sonuç |
+|---|---|
+| grove16 (yeni) | 18/18 |
+| opusmaps (bütün haritalarda gezinti) | 8 harita, hata yok. Zeytinlik ort. 9,15 ms/kare (öbürleri 8,2-9,8 ms) |
+| v17 | 65/65 |
+| wounds | 19/19 |
+| default_map | 18/18 |
+| matrix | 16/16 |
+| power_ups | 16/16 |
+| fire | 10/10 |
+| ak_sound | 13/13 |
+| opus_perks | 17/17 |
+| weapons15 | 35/35 |
+| bonus | 10 öldürme |
+| rpgfire | 16 öldürme |
+| pellet_align | Kararsız, aşağıya bak |
+| Derleme kontrolü (+ `plant_kit.gd`, `asset_io.gd`) | 0 betik hatası |
+| Oyun exe'si duman testi | `--quit-after 900`, çıkış 0, betik hatası yok |
+
+**pellet_align:** Bu tur 6 koşunun 4'ünde 1-2 kontrol düştü (namlu ucu alevden 2-12 px, açı 5-9°). Tur 15 commit'i (8ff1523) ayrı bir worktree'den derlenip aynı şekilde 6 kez koşuldu: 1 kez o da düştü. Yani test, kare zamanlamasına duyarlı ve önceden de kararsızdı. Düşen karelerde alev bir kare geride kalıyor. Bu tur silah koduna dokunulmadı. Liman haritasının (testin haritası) kare süresi bu turda yavaşlamadı (10,4-10,6 ms, tur 15'te 11,0-11,3 ms). Yine de bu turda daha sık düştü; ayrıca incelenmeli.
+
+### Oyun içi kontrol
+
+- Test derlemesinde oyun kamerasından, yakın açıdan, patika boyunca ve göz hizasından görüntüler alındı. 25 sn'lik video kaydedildi (patikada yürüme, ilk dalga).
+- Görüntüler fotoğrafla karşılaştırılarak ayarlandı: zemin renkleri, zeytin yaprağının rengi, duvar taşlarının rengi ve boyu, otun parlaklığı.
+- Bilinen bir şey: kamera çok alçaktan bakınca yakındaki zemin çizilmiyor. Bu oyunun kendi kamerasının ayarlarından geliyor, Toz Ovası'nda da aynı; oyun kamerası hep yukarıdan baktığı için oyunda görünmüyor.
+
+Oynanabilir exe: `Brassfall_tur16.exe`. Elle oynayarak kontrol etmedim.
+
+### Açık konular
+
+- **"Yedek Silah" yeteneği:** ağır makineli eldeyken pompalı saçmaları çıkıyor (kullanıcı ekran görüntüsüyle bildirdi). Sebep: yetenek, diğer yuvadaki silahı (pompalı, 8 saçma) aynı namludan ateşliyor; AK ile de önceden böyleydi. Seçenekler kullanıcıya soruldu, cevap bekleniyor. Bu turda değiştirilmedi.
+- pellet_align kararsızlığı (yukarıda).

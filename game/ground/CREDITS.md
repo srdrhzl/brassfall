@@ -22,3 +22,14 @@ Each comes from the material's "1K-JPG" download, packed into two 512 × 512 los
 
 - `<name>_albedo.webp`: rgb = Color × AmbientOcclusion, alpha = Displacement
 - `<name>_normal.webp`: rg = NormalGL x/y, blue = Roughness
+
+## Poly Haven grounds (Zeytinlik)
+
+From Poly Haven (https://polyhaven.com), CC0 1.0 (https://polyhaven.com/license). Packed the same
+way from the 2K maps (Diffuse × AO + Displacement, normal GL + Rough) into 1024 × 1024 WebP.
+
+| Files | Poly Haven texture | Map |
+|---|---|---|
+| withered_grass_* | [Withered Grass](https://polyhaven.com/a/withered_grass) | Zeytinlik: dry grass |
+| sparse_grass_* | [Sparse Grass](https://polyhaven.com/a/sparse_grass) | Zeytinlik: green hollows (recoloured by the map's `balance`) |
+| dry_ground_rocks_* | [Dry Ground Rocks](https://polyhaven.com/a/dry_ground_rocks) | Zeytinlik: stony paths, bare patches |

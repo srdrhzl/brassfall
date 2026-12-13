@@ -1,0 +1,18 @@
+{
+	"height": 5.29163551330566,
+	"parts": [
+		{
+			"kind": "solid",
+			"tex": "olive_a_bark"
+		},
+		{
+			"kind": "solid",
+			"tex": "olive_a_twig"
+		},
+		{
+			"kind": "leaf",
+			"tex": "olive_a_leaf"
+		}
+	],
+	"radius": 2.71871590614319
+}

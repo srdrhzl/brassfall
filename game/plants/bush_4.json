@@ -1,0 +1,18 @@
+{
+	"height": 0.30616420507431,
+	"parts": [
+		{
+			"kind": "solid",
+			"tex": "bush_stem"
+		},
+		{
+			"kind": "leaf",
+			"tex": "bush_twig"
+		},
+		{
+			"kind": "leaf",
+			"tex": "bush_leaf"
+		}
+	],
+	"radius": 0.143408536911011
+}

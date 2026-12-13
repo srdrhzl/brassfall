@@ -530,3 +530,31 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 **Onayın gereken:** M4A1 modelinin lisansı.
 
 **Sıradaki öneri:** fotoğraftaki gibi zeytinlik zemini olan "Zeytinlik" haritası.
+
+## Tur 16
+
+**İstenen:**
+- Haritalar "aynı vektörel çizimin farklı isimleri" gibi değil, fotoğraftaki gibi gerçeğimsi görünsün. Örnek: altın saatte Akdeniz yamacı, zeytinler, kuru ve yeşil ot, toprak patika.
+- Tur sırasında: ağır makineliden pompalı saçmaları çıkıyor.
+
+**Yapılan:**
+- **Yeni harita "Zeytinlik":**
+  - Poly Haven fotoğraf zeminleri: kuru ot, yeşil ot, taşlı patika.
+  - Fotoğraf gökyüzü (HDRI), gölgeleri ve yansımaları o aydınlatıyor; filmic ton eşleme; alçak sıcak güneş.
+  - Taranmış ağaçlardan zeytinler, sıra sıra bahçeler.
+  - Gerçek ot fotoğraflarından ot öbekleri, çalılar, kuru dallar.
+  - Patika kenarında örme taş duvarlar: alçak siper, mermiyi tutuyor.
+- **Öbür haritalar** değişmedi. Bu turda kurulan yol (fotoğraf zemin, renk dengesi, HDRI, bitki seti) onlara da uygulanabilir.
+- **Ağır makinedeki saçmalar:** sebep bulundu, "Yedek Silah" yeteneği öbür yuvadaki pompalıyı ateşliyor. Nasıl düzeltileceği soruldu, cevap bekleniyor.
+
+**Testler:**
+- Yeni grove16: 18/18.
+- Bütün haritalarda gezinti temiz; Zeytinlik öbür haritalar kadar hızlı.
+- Regresyonlar temiz. Tek istisna pellet_align: önceden de ara sıra düşen, zamanlamaya duyarlı bir test; bu tur daha sık düştü, not edildi.
+- Exe duman testi temiz.
+
+**Exe:** `Brassfall_tur16.exe`.
+
+**Onayın gereken:** Yedek Silah için seçenek (A: pompalı hasarı aynı kalır ama eldeki silahın mermisi gibi görünür, önerilen; B: yetenek yalnız AK ile çalışır; C: sol elde ekstra tabanca).
+
+**Sıradaki öneri:** aynı yolla Toz Ovası ve Kızıl Kanyon'u fotoğraf gerçekliğine taşımak.

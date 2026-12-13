@@ -1,0 +1,125 @@
+[
+  {
+    "out": "olive_a",
+    "gltf": "{src}/island_tree_01/island_tree_01_1k.gltf",
+    "height": 4.6,
+    "parts": {
+      "island_tree_01": {
+        "mode": "solid",
+        "tris": 2500,
+        "tex": "bark",
+        "size": 512,
+        "stem": "{src}/island_tree_01/textures/island_tree_01"
+      },
+      "island_tree_01_branches": {
+        "mode": "solid",
+        "tris": 4000,
+        "tex": "twig",
+        "size": 512,
+        "stem": "{src}/island_tree_01/textures/island_tree_01_branches"
+      },
+      "island_tree_01_leaves": {
+        "mode": "cluster",
+        "voxel": 0.38,
+        "tex": "leaf",
+        "size": 1024,
+        "stem": "{src}/island_tree_01/textures/island_tree_01_leaves",
+        "alpha": "{src}/island_tree_01/textures/island_tree_01_leaves_alpha_1k.png"
+      }
+    }
+  },
+  {
+    "out": "olive_c",
+    "gltf": "{src}/island_tree_03/island_tree_03_1k.gltf",
+    "height": 5.2,
+    "parts": {
+      "island_tree_03": {
+        "mode": "solid",
+        "tris": 2500,
+        "tex": "bark",
+        "size": 512,
+        "stem": "{src}/island_tree_03/textures/island_tree_03"
+      },
+      "island_tree_03_branches": {
+        "mode": "solid",
+        "tris": 4000,
+        "tex": "twig",
+        "size": 512,
+        "stem": "{src}/island_tree_03/textures/island_tree_03_branches"
+      },
+      "island_tree_03_leaves": {
+        "mode": "cluster",
+        "voxel": 0.4,
+        "tex": "leaf",
+        "size": 1024,
+        "stem": "{src}/island_tree_03/textures/island_tree_03_leaves",
+        "alpha": "{src}/island_tree_03/textures/island_tree_03_leaves_alpha_1k.png"
+      }
+    }
+  },
+  {
+    "out": "shrub",
+    "gltf": "{src}/shrub_02/shrub_02_1k.gltf",
+    "height": 0,
+    "split": true,
+    "parts": {
+      "shrub_02": {
+        "mode": "cards",
+        "keep": 0.5,
+        "widen": 1.25,
+        "tex": "blades",
+        "size": 512,
+        "stem": "{src}/shrub_02/textures/shrub_02",
+        "alpha": "{src}/shrub_02/textures/shrub_02_Alpha_1k.png"
+      }
+    }
+  },
+  {
+    "out": "bush",
+    "gltf": "{src}/wild_rooibos_bush/wild_rooibos_bush_1k.gltf",
+    "height": 0,
+    "split": true,
+    "parts": {
+      "wild_rooibos_bush": {
+        "mode": "solid",
+        "tris": 1200,
+        "tex": "stem",
+        "size": 512,
+        "stem": "{src}/wild_rooibos_bush/textures/wild_rooibos_bush"
+      },
+      "wild_rooibos_bush_twigs": {
+        "mode": "cards",
+        "keep": 1.0,
+        "widen": 1.0,
+        "tex": "twig",
+        "size": 512,
+        "stem": "{src}/wild_rooibos_bush/textures/wild_rooibos_bush",
+        "alpha": "{src}/wild_rooibos_bush/textures/wild_rooibos_bush_Alpha_1k.png"
+      },
+      "wild_rooibos_bush_leaves": {
+        "mode": "cards",
+        "keep": 0.8,
+        "widen": 1.15,
+        "tex": "leaf",
+        "size": 512,
+        "stem": "{src}/wild_rooibos_bush/textures/wild_rooibos_bush",
+        "alpha": "{src}/wild_rooibos_bush/textures/wild_rooibos_bush_Alpha_1k.png"
+      }
+    }
+  },
+  {
+    "out": "deadwood",
+    "gltf": "{src}/dry_branches_medium_01/dry_branches_medium_01_1k.gltf",
+    "height": 0,
+    "split": true,
+    "parts": {
+      "dry_branches_medium_01": {
+        "mode": "solid",
+        "tris": 900,
+        "tex": "bark",
+        "size": 512,
+        "stem": "{src}/dry_branches_medium_01/textures/dry_branches_medium_01"
+      }
+    }
+  }
+]
