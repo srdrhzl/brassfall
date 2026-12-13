@@ -1893,3 +1893,127 @@ Oynanabilir exe: `Brassfall_tur16.exe`. Elle oynayarak kontrol etmedim.
 - Çift Uzi: iki tek tetik, ardından 3 s seri; bırakınca temiz bitiş.
 - Ağır makineli: iki tek tetik, ardından 3.7 s seri; mermiler sesle tek tek eşleşiyor, sonunda yankı.
 - Video ve dalga biçimi incelendi.
+
+## Tur 17b: Uzi mix ve bırakınca kesilme; geç dalgada kasma; M4A1 sesi
+
+**İstek (kullanıcı):**
+- "uzinin sesini de güzelce mixle, mouse tuşunu bıraktığım anda ses kesiliyor".
+- Dalga 30 ekran görüntüsüyle: "deli gibi kasıyor oyun şu anda".
+- M4A1 için ses dosyaları verildi.
+
+### 1. Uzi: bırakınca kesilme ve mix
+
+**Sebep:**
+- "Micro Uzi" kaydı çok kuru, yakından çekilmiş. Son mermiden ~0.1 s sonra sessiz (son mermiden sonraki 50 ms'lik dilimler: 0.14, 0.07, 0.03, 0.02, 0.01).
+- Oyun tetiği bırakınca "yankıyı" son merminin 0.09 s sonrasından çalıyordu. Orada ses kalmadığı için kesilme duyuluyordu.
+
+**Mix (`tools/sfx/build_takes.py`):**
+- 70 Hz alçak kesme.
+- 160 Hz'de +3.5 dB gövde.
+- 3.4 kHz'de −3 dB: cızırtılı orta-tiz.
+- 9 kHz üstünde −3 dB raf.
+- 2.5:1 hafif sıkıştırma.
+- Açık hava yankısı:
+  - Kodda üretilen dürtü tepkisi: 9-74 ms arasında 6 erken yansıma, ardından tizi gittikçe kısılan sönümlü gürültü (RT60 1.25 s).
+  - ffmpeg `afir` ile katlandı; ıslak seviye 0.06.
+  - 0.10 ve 0.32 de denendi: 0.32'de kuyruk 300 ms'de seriden sadece 6 dB aşağıdaydı, seri yıkanmış gibiydi.
+  - 0.06'da kuyruk 200 ms'de −10 dB, 300 ms'de −17 dB, ~0.7 s'de −40 dB.
+
+**İki Uzi için ayrı dosyalar:**
+- `uzi_auto_r/_l`, `uzi_last_r/_l`.
+- Sabit güçte pan: 0.28 sağ ve sol. Stereo genişlik korundu.
+- Sol taraf hâlâ %3 pes ve döngüye 1.7 s ileriden başlıyor.
+
+**`gun_take.gd`:**
+- Yankının başladığı yer ve döngünün kısılma süresi artık her ses için ayrı ayarlanıyor.
+- Uzi'de yankı son mermiden 0.05 s sonra başlıyor; döngü 0.09 s'de kısılıyor.
+
+### 2. Geç dalgada kasma
+
+**Ölçüm:**
+- Konteyner Limanı, dalga 30, 45 s, 1080p, `tests/opus/stutter_probe.gd`.
+- Mevcut kod ve Tur 16 kodu aynı ölçüldü: 9-16 fps. Bu tur yeni bir yavaşlama getirmemiş.
+- Fizik adımı başına betik 11-16 ms sürüyordu. 60 Hz'de bir kare geç kalınca sonraki kare 2-3 adım koşuyor, o kare daha da uzuyor: sarmal.
+- `crowd17` ile parça parça ölçüldü:
+  - **Zombi pozlama:** zombi başına adımda 0.12-0.14 ms. Yavaş karede her adım bütün kalabalığı yeniden pozluyordu; ekrana sadece son poz çıkıyor.
+  - **İmleç nişanı (`_move_player` içinde `_cursor_aim_point`):** adımda 1.8-2.4 ms. İmleç ışını her adımda her zombiye karşı deneniyordu; fare ve kamera aynı karenin adımları arasında değişmiyor.
+  - **Silahlı zombi doğuşu:** 38-115 ms tek seferlik donma. Taşıdığı silah doğarken kodda kuruluyordu. İlk M4A1 77 ms, ilk Uzi 53 ms; RPG-7 her seferinde ~20 ms, ağır makineli ~7 ms, yelek ~2.5 ms.
+
+**Düzeltmeler:**
+- `run.gd::_move_enemies`: her zombi bir karede en çok bir kez pozlanıyor (`Fighter.posed_frame`). Kare başına bir adımda hiçbir şey değişmiyor.
+- Aynı yerde, oyun geride kalınca (önceki kare 2+ adım koştuysa):
+  - Kalabalık kuralları 40 yerine 24 zombiden başlıyor.
+  - 6 m ötesindeki görünen zombilerin poz aralığı adım değil kare sayıyor: 6-14 m iki karede bir, 14 m ötesi üç karede bir.
+  - Yakındakiler her karede pozlanmaya devam ediyor.
+- `run.gd::_move_player`: imleç nişanı karede bir kez hesaplanıyor (`aim_frame`).
+- `carrier_gear.gd`:
+  - Silahlar, yedek roket, el bombası, yelek, kask ve şapka bir kez kuruluyor; her taşıyıcıya kopyası veriliyor (`_copy`, `_templates`). Kopyalar mesh ve malzemeyi şablonla paylaşıyor.
+  - `prewarm()` koşu yüklenirken çağrılıyor, `release()` koşudan çıkarken.
+  - Kopyalanan düğümlerde betik yok, malzemeler zaten paylaşılıyordu.
+
+**Sonuç:**
+- Ölçüm sırasında sahibin kendi oyunu (Brassfall_tur17, %125-175 CPU), Chrome ve Cubase/EZdrummer açıktı. Duvar saatiyle fps aynı derlemede 12-24 arasında oynadı; fps karşılaştırması bu yüzden güvenilir değil.
+- Bunun yerine sayılan iş ölçüldü: 70 zombi, kare bilerek yavaşlatılmış (kare başına ~3 adım).
+
+| Derleme | Kare başına poz | Tahmini süre |
+|---|---|---|
+| Tur 16 | 99.6 | ~13 ms |
+| Yalnız kare kapısı | 71.9 | ~9.4 ms |
+| Kare kapısı + uyarlamalı aralık (yeni) | 40-44 | ~5.5 ms |
+
+- İmleç nişanı karede 3 yerine 1 kez.
+- En yavaş silahlı zombi doğuşu 115 ms → 3.6-8 ms.
+- Ölçümün ilk koşusunda dalga 30 fps 12 → 39 (≤20 zombi), 9 → 22 (~65 zombi). Aynı koşullarda tekrarı oynadığı için kesin sayı olarak verilmiyor.
+
+**Bedeli:** oyun geride kaldığında 6 m ötesindeki zombilerin animasyonu kare hızının yarısı ya da üçte biriyle güncelleniyor. Normal hızda (kare başına 1 adım) hiçbir şey değişmiyor.
+
+**Hâlâ büyük olanlar:**
+- 70 zombide render CPU 12-17 ms (1100-1700 çizim çağrısı).
+- Jolt adımı 2-3 ms.
+- Pompalıyla belden ayırma sıçraması (`projectiles` 26-58 ms).
+- Bunlar sonraki tura.
+
+### 3. M4A1 sesi (kullanılmadı)
+
+Verilen üç dosya:
+- **"M4A1 S Rifle Sound Effect CSGO Game SFX.mp3":** etiketi "M4A1-S (Rifle) - Sound Effect (CSGO Game SFX)", Bunksound. Counter-Strike: Global Offensive oyun sesi.
+- **"m4 Sesi Cubase_mixed.mp3":** aynı dosya. Süre birebir (6.548027 s), etiketler aynı. İlk dosya klasörde artık yok.
+- **"free M4A1 Carbine Gun Sounds in 90 Different Games.mp3":** 90 ticari oyundan M4 sesleri derlemesi ("PC Gaming Videos", 376 s).
+
+Hakları Valve'a ve o oyunların yapımcılarına ait. Call of Duty paketleriyle aynı kural nedeniyle repoya konmadı. Sahip ısrar etti; bu kararın sahibe ait olduğu ama bu commit'i benim yapmayacağım söylendi. M4A1 Cyber Apps sesiyle kaldı. Gerçek tüfek kaydı olan CC0 bir ses önerildi.
+
+### Testler
+
+| Test | Sonuç |
+|---|---|
+| crowd_load17 (yeni, `tests/opus/crowd_load17.gd`) | 9/9, iki koşu, aynı sayılar |
+| fire_modes17 | 47/47 |
+| weapons15 | 36/36 |
+| v17 | 65/65 |
+| wounds | 19/19 |
+| default_map | 18/18 |
+| matrix | 16/16 |
+| powerups | 16/16 |
+| fire | 10/10 |
+| ak_sound | 13/13 |
+| opus_perks | 17/17 |
+| grove16 | 18/18 |
+| bonus | 12 leş |
+| rpgfire | 16 leş |
+| compile | bad=0 |
+| pellet_align | 1 FAIL (bilinen zamanlama duyarlılığı) |
+
+**crowd_load17 neyi kontrol ediyor:**
+- Her silahlı zombi türünün silahını donmadan alması (en kötü < 30 ms; ölçülen 3.6-4.3).
+- Yavaş karede 70 zombinin ~40 kez pozlanması.
+- Nişanın karede bir kez hesaplanması.
+
+### Exe
+
+- `Brassfall_tur17b.exe` derlendi.
+- `--quit-after 900` ile açıldı: çıkış 0, betik hatası 0.
+
+**Uzi videosu (`--write-movie`, sesli):**
+- Üç tek tetik ve üç kısa seri çekildi.
+- Dalga biçiminde her bitiş yumuşak sönüyor, sert kesilme yok.
+- İki kanal ayrı: sağ ve sol Uzi.

@@ -8,9 +8,6 @@ extends Node
 
 ## Seconds over the gun's interval before the burst counts as stopped (one physics frame).
 const LATE := 1.0 / 60.0
-const FADE := 0.05
-## Where the echo begins in the last-round file: just past the round's crack.
-const ECHO_AT := 0.09
 
 var auto_voice: AudioStreamPlayer
 var last_voice: AudioStreamPlayer
@@ -20,9 +17,16 @@ var burst := 0
 var quiet := 0.0
 var volume_db := 0.0
 var fade: Tween
+## How long the loop takes to fade when the rounds stop.
+var fade_time := 0.05
+## Where the echo begins in the last-round file: just past the round's crack.
+var echo_at := 0.09
 
 
-func setup(auto_stream: AudioStream, loop_offset: float, last_stream: AudioStream, interval: float, level_db: float, pitch := 1.0) -> void:
+func setup(auto_stream: AudioStream, loop_offset: float, last_stream: AudioStream, interval: float, level_db: float, pitch := 1.0,
+		echo := 0.09, fade_out := 0.05) -> void:
+	echo_at = echo
+	fade_time = fade_out
 	if auto_stream is AudioStreamOggVorbis:
 		(auto_stream as AudioStreamOggVorbis).loop = true
 		(auto_stream as AudioStreamOggVorbis).loop_offset = loop_offset
@@ -66,9 +70,9 @@ func tend(delta: float) -> void:
 		return
 	_stop_fade()
 	fade = create_tween()
-	fade.tween_property(auto_voice, "volume_db", volume_db - 40.0, FADE)
+	fade.tween_property(auto_voice, "volume_db", volume_db - 40.0, fade_time)
 	fade.tween_callback(_faded)
-	last_voice.play(ECHO_AT)
+	last_voice.play(echo_at)
 
 
 func silence() -> void:

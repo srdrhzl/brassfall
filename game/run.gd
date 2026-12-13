@@ -161,6 +161,8 @@ class Fighter extends Node3D:
 	var stride := 0.0
 	var pose_elapsed := 0.0
 	var pose_phase := 0
+	## The rendered frame this infected was last posed in (Engine.get_process_frames()).
+	var posed_frame := -1
 	var leap_timer := 0.0
 	var leap_prep := 0.0
 	var leap_heading := Vector3.ZERO
@@ -297,6 +299,12 @@ var using_pad := false
 var aiming_at_empty_space := false
 var aiming_at_cursor := false
 var cursor_target := Vector3.ZERO
+## The rendered frame cursor_target was last found in.
+var aim_frame := -1
+## Physics ticks per rendered frame, counted in _move_enemies (see there).
+var crowd_tick_frame := -1
+var crowd_ticks := 0
+var crowd_ticks_last := 0
 var weapon_target := Vector3.ZERO
 var last_mouse_aim := -MOUSE_AIM_GRACE
 var salvo := 0
@@ -423,7 +431,7 @@ var ak_auto_voice: AudioStreamPlayer
 ## Heavy MG and Micro Uzi: the player's recordings cut into takes (game/sfx/*_auto.ogg loops from
 ## the offset to its end; *_last.ogg is the take's last round and echo). See gun_take.gd.
 const HMG_LOOP_OFFSET := 0.876
-const UZI_LOOP_OFFSET := 0.0519
+const UZI_LOOP_OFFSET := 0.0539
 ## The left Uzi's take starts further into the loop, so the pair never rattles in unison.
 const LEFT_UZI_START := 1.7
 var hmg_take: GunTake
@@ -534,6 +542,7 @@ func _ready() -> void:
 	add_child(power_ups)
 	power_ups.setup(self, random, hit_vignette.get_parent())
 	_create_audio()
+	CarrierGear.prewarm()
 	_prepare_wave()
 	_update_hud()
 	_warm_effects()
@@ -699,6 +708,7 @@ func _exit_tree() -> void:
 		WorkerThreadPool.wait_for_task_completion(job.task)
 	corpse_bakes.clear()
 	InfectedCreatures.release()
+	CarrierGear.release()
 	for voice in shot_voices:
 		voice.stop()
 	_silence_bursts()
@@ -876,8 +886,13 @@ func _move_player(delta: float) -> void:
 		aim = _screen_direction(Vector2(aim_stick.x, aim_stick.y / pitch)).normalized()
 	elif not using_pad:
 		aiming_at_cursor = true
-		var target_height := player.global_position.y + BULLET_HEIGHT
-		cursor_target = _cursor_aim_point(get_viewport().get_mouse_position(), target_height, true)
+		# The cursor and camera only change between rendered frames: when a slow frame runs two or
+		# three physics ticks, the aim (a ray against every infected) is found once.
+		var drawn := Engine.get_process_frames()
+		if aim_frame != drawn:
+			aim_frame = drawn
+			var target_height := player.global_position.y + BULLET_HEIGHT
+			cursor_target = _cursor_aim_point(get_viewport().get_mouse_position(), target_height, true)
 		var offset := cursor_target - player.global_position
 		offset.y = 0.0
 		if offset.length_squared() > 0.09:
@@ -2717,6 +2732,22 @@ func _move_enemies(delta: float) -> void:
 	var half_height := camera.size * 0.5
 	var half_width := half_height * get_viewport().get_visible_rect().size.aspect()
 	var view := camera.global_transform.affine_inverse()
+	# Only the last pose before a frame is drawn is ever seen. When a slow frame runs two or
+	# three physics ticks to catch up, each infected is posed on the first of them only, so a
+	# late wave does not pose the crowd three times per frame (the spiral that drops a 60-strong
+	# crowd to ~12 fps). With one tick per frame nothing changes.
+	var drawn_frame := Engine.get_process_frames()
+	# Count the physics ticks of each rendered frame. Two or more mean the game is behind: the
+	# crowd rules below then start at a smaller crowd, and the stride for far infected counts
+	# rendered frames instead of ticks (else, posed once per frame, they would all pose every
+	# frame however far behind the game is).
+	if drawn_frame != crowd_tick_frame:
+		crowd_tick_frame = drawn_frame
+		crowd_ticks_last = crowd_ticks
+		crowd_ticks = 0
+	crowd_ticks += 1
+	var behind := crowd_ticks_last >= 2
+	var pose_clock := drawn_frame if behind else frame
 	enemy_cells.clear()
 	for actor in enemies:
 		var key := Vector2i(floori(actor.position.x), floori(actor.position.z))
@@ -2843,16 +2874,18 @@ func _move_enemies(delta: float) -> void:
 			# Large crowds pose visible infected beyond 6 m on alternate ticks and beyond 14 m on
 			# every third; near ones below are posed on every rendered frame. Posing is the
 			# largest per-tick cost of a late wave (about 0.08 ms per infected).
-			var crowded := enemies.size() >= 40
+			var crowded := enemies.size() >= (24 if behind else 40)
 			var pose_stride := 1
 			if crowded and distance >= 4.0:
 				pose_stride = 18 if not visible_pose else (3 if distance >= 14.0 else (2 if distance >= 6.0 else 1))
-			var full_rate := pose_stride == 1 or (pose_stride < 18 and (frame + enemy.pose_phase) % pose_stride == 0)
+			var full_rate := pose_stride == 1 or (pose_stride < 18 and (pose_clock + enemy.pose_phase) % pose_stride == 0)
 			# Near, visible infected are posed on every rendered frame for smooth limbs above 60 fps.
 			var per_frame := visible_pose and distance < (6.0 if crowded else 10.0) and is_physics_processing()
-			if per_frame or full_rate or (frame + enemy.pose_phase) % 18 == 0 or enemy.pose_elapsed >= 0.30:
+			var due := per_frame or full_rate or (frame + enemy.pose_phase) % 18 == 0 or enemy.pose_elapsed >= 0.30
+			if due and (per_frame or enemy.posed_frame != drawn_frame):
 				enemy.zombie_rig.locomote(animation, speed / enemy.bulk, enemy.pose_elapsed, per_frame)
 				enemy.pose_elapsed = 0.0
+				enemy.posed_frame = drawn_frame
 		else:
 			var cycle_distance := FALLBACK_CHASE_CYCLE if animation == &"chase" else FALLBACK_WALK_CYCLE
 			var stride := cycle_distance * 0.48 * minf(speed / 0.12, 1.0)
@@ -3816,11 +3849,14 @@ func _create_audio() -> void:
 	hmg_take.setup(Assets.sound("res://game/sfx/hmg_auto.ogg"), HMG_LOOP_OFFSET, Assets.sound("res://game/sfx/hmg_last.ogg"),
 			rifle_interval / float(RATE_FACTOR[Loadout.HEAVY_MG]), 0.0)
 	for side in 2:
-		# Each Uzi fires every other round of the pair; the left one a shade lower.
+		# Each Uzi fires every other round of the pair: the right one a little to the right, the left
+		# one a little to the left and a shade lower. The mix carries an outdoor echo, so letting go
+		# leaves the burst ringing out instead of stopping dead.
+		var hand := "l" if side == 1 else "r"
 		var take := GunTake.new()
 		add_child(take)
-		take.setup(Assets.sound("res://game/sfx/uzi_auto.ogg"), UZI_LOOP_OFFSET, Assets.sound("res://game/sfx/uzi_last.ogg"),
-				2.0 * rifle_interval / float(RATE_FACTOR[Loadout.DUAL_UZI]), -3.0, 0.97 if side == 1 else 1.0)
+		take.setup(Assets.sound("res://game/sfx/uzi_auto_%s.ogg" % hand), UZI_LOOP_OFFSET, Assets.sound("res://game/sfx/uzi_last_%s.ogg" % hand),
+				2.0 * rifle_interval / float(RATE_FACTOR[Loadout.DUAL_UZI]), -3.0, 0.97 if side == 1 else 1.0, 0.05, 0.09)
 		uzi_takes.append(take)
 	for kind: int in [Loadout.M4A1]:
 		var takes := AudioStreamRandomizer.new()

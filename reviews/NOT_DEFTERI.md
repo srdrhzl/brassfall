@@ -598,3 +598,34 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 **Sıradaki öneri:**
 - M4A1 için de senin vereceğin bir kayıtla aynı yöntem.
 - AK'nın ses kodunu da yeni ortak `gun_take.gd`'ye taşımak.
+
+## Tur 17b
+
+**İstenen:**
+- Uzi sesi güzelce mixlensin; tetiği bırakınca ses kesiliyor.
+- Dalga 30'da oyun çok kasıyor.
+- M4A1 için verilen sesler kullanılsın.
+
+**Yapılan:**
+- **Uzi:**
+  - Kayıt çok kuru olduğu için bırakınca ses kesiliyordu. Doğal bir açık hava yankısı eklendi; artık seri bitince ~0.7 s'de sönüyor.
+  - Bas, tiz ve sıkıştırma ile mixlendi.
+  - Sağ Uzi sağdan, sol Uzi soldan duyuluyor.
+- **Kasma (eski kodda da vardı):**
+  - Yavaş karede her fizik adımı bütün zombileri yeniden pozluyordu. Artık karede en çok bir kez; oyun geride kalınca uzaktakiler daha seyrek.
+  - İmleç nişanı karede 3 kez yerine 1 kez hesaplanıyor.
+  - Silahlı zombi doğarken silahı sıfırdan kuruluyordu (115 ms'ye kadar donma). Artık oyun yüklenirken bir kez kuruluyor; doğuş 4-8 ms.
+  - 70 zombide kare başına pozlama ~%57 azaldı.
+- **M4A1:** verilen üç dosya da oyun seslerinden (CS:GO ve "90 farklı oyun" derlemesi). Telif yüzünden konmadı; M4A1 eski sesiyle kaldı.
+
+**Not:** ölçüm sırasında senin oyunun, Chrome ve Cubase açıktı. fps sayıları bu yüzden oynak; sayılan iş üzerinden doğrulandı.
+
+**Testler:**
+- Yeni crowd_load17: 9/9.
+- Öbür testler temiz; pellet_align bilinen sorun.
+
+**Video:** Tur17/uzi_yeni_mix.mp4 (sesli).
+
+**Exe:** `Brassfall_tur17b.exe`.
+
+**Sıradaki öneri:** render tarafı. 70 zombide 1100-1700 çizim çağrısı var; uzak zombilerde gölge ve parça sayısı azaltılabilir.

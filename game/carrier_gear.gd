@@ -37,6 +37,10 @@ static var hold_grenade := Transform3D(Basis.IDENTITY, Vector3(-0.055, 0.0, 0.02
 
 static var _materials := {}
 static var _fits := {}
+## Built kit and weapons, copied for each carrier: building a weapon in code took 5-115 ms
+## (the RPG-7 ~20 ms every time) and froze the game for a frame whenever a carrier arrived.
+## Copies share meshes and materials with the template.
+static var _templates := {}
 
 
 ## Dresses the zombie for its weapon and returns the weapon node, held in its right hand.
@@ -54,22 +58,23 @@ static func equip(rig: Node3D, kind: int) -> Node3D:
 	var back: float = torso.back
 	var middle: Vector3 = torso.center
 	var soldier := kind in [Kind.ROCKET, Kind.M4A1, Kind.HMG]
+	var style := int(rig.get("body_type"))
 	if soldier:
-		_place(head, _helmet(skull.radii), skull.center, BODY_SCALE)
-		_place(chest, _vest(torso, true), Vector3.ZERO, BODY_SCALE)
+		_place(head, _copy("helmet %d" % style, _helmet.bind(skull.radii)), skull.center, BODY_SCALE)
+		_place(chest, _copy("soldier vest %d" % style, _vest.bind(torso, true)), Vector3.ZERO, BODY_SCALE)
 	if kind == Kind.ROCKET:
 		var spare := Node3D.new()
 		spare.name = "Spare rocket"
-		var round := RPG7.rocket(true)
+		var round := _copy("spare rocket", RPG7.rocket.bind(true))
 		round.position.z = 0.54
 		spare.add_child(round)
 		_settle(chest, spare, Transform3D(UPRIGHT * Basis(Vector3.FORWARD, 0.5) * Basis(Vector3.RIGHT, PI * 0.5), UPRIGHT * Vector3(middle.x - 0.03, 0.02, middle.z + back + 0.06)), BODY_SCALE)
 	if not soldier:
-		_place(head, _cap(skull.radii), skull.center, BODY_SCALE)
-		_place(chest, _vest(torso, false), Vector3.ZERO, BODY_SCALE)
+		_place(head, _copy("cap %d" % style, _cap.bind(skull.radii)), skull.center, BODY_SCALE)
+		_place(chest, _copy("guard vest %d" % style, _vest.bind(torso, false)), Vector3.ZERO, BODY_SCALE)
 	if kind == Kind.GRENADE:
 		for x in [-0.065, 0.06]:
-			var spare := Grenade.build()
+			var spare := _copy("grenade", Grenade.build)
 			_settle(chest, spare, Transform3D(UPRIGHT, UPRIGHT * Vector3(middle.x + x, -0.2, middle.z - front - 0.045)), BODY_SCALE)
 	var weapon := build_weapon(kind)
 	weapon.name = "Carried"
@@ -79,6 +84,32 @@ static func equip(rig: Node3D, kind: int) -> Node3D:
 
 ## The bonus weapon itself, as a carrier holds it and as it lies when dropped.
 static func build_weapon(kind: int) -> Node3D:
+	return _copy("weapon %d" % kind, _make_weapon.bind(kind))
+
+
+## Builds every carried weapon once, while the run loads, so no carrier pays for it in a fight.
+static func prewarm() -> void:
+	for kind in ORDER:
+		_copy("weapon %d" % kind, _make_weapon.bind(kind)).free()
+	_copy("spare rocket", RPG7.rocket.bind(true)).free()
+	_copy("grenade", Grenade.build).free()
+
+
+## Frees the templates (on leaving a run).
+static func release() -> void:
+	for template: Node in _templates.values():
+		if is_instance_valid(template):
+			template.free()
+	_templates.clear()
+
+
+static func _copy(key: String, make: Callable) -> Node3D:
+	if not _templates.has(key) or not is_instance_valid(_templates[key]):
+		_templates[key] = make.call()
+	return (_templates[key] as Node3D).duplicate()
+
+
+static func _make_weapon(kind: int) -> Node3D:
 	match kind:
 		Kind.ROCKET:
 			return RPG7.build()
