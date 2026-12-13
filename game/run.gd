@@ -33,6 +33,7 @@ const RPG7 := preload("res://game/rpg7.gd")
 const RocketFx := preload("res://game/rocket_fx.gd")
 const CarrierGear := preload("res://game/carrier_gear.gd")
 const Grenade := preload("res://game/grenade.gd")
+const HeavyWeapons := preload("res://game/heavy_weapons.gd")
 const CORPSE_LIMIT := 16
 enum HitRegion { LEFT_CALF = -1, TORSO = 0, RIGHT_CALF = 1, HEAD = 2, LEFT_FOREARM = 3, RIGHT_FOREARM = 4, LEFT_UPPER_ARM = 5, RIGHT_UPPER_ARM = 6, LEFT_THIGH = 7, RIGHT_THIGH = 8 }
 
@@ -53,12 +54,32 @@ const FALLBACK_WALK_CYCLE := 0.42
 const FALLBACK_CHASE_CYCLE := 0.70
 const RELAY_LOCATIONS := [Vector3(-5.0, 0, -2.1), Vector3(0, 0, 1.3), Vector3(5.4, 0, -2.8), Vector3(-0.9, 0, -4.5)]
 const EXTRACTION := Vector3(8.4, 0, 4.7)
-enum Loadout { HEAVY_SHOTGUN, AR, MICRO_SMG, SMG, SCOPED_AR, MG, ROCKET, TURRET, G18, DESERT_EAGLE, DOUBLE_BARREL, PUMP }
-const LOADOUT_NAMES := ["SPAS-12", "AK-47", "MAC-10", "PP-19-01 Vityaz", "Dürbünlü AR", "SAKIN MG38", "RPG-7", "Sabit taret", "G18", "Desert Eagle", "Çift namlulu", "Av tüfeği"]
-const CAPACITY := [8, 24, 32, 30, 24, 60, 1, 60, 17, 7, 2, 5]
-const DAMAGE_POINTS := [10, 5, 2, 4, 6, 6, 10, 10, 5, 5, 10, 10]
+enum Loadout { HEAVY_SHOTGUN, AR, MICRO_SMG, SMG, SCOPED_AR, MG, ROCKET, TURRET, G18, DESERT_EAGLE, DOUBLE_BARREL, PUMP, M4A1, DUAL_UZI, HEAVY_MG }
+const LOADOUT_NAMES := ["SPAS-12", "AK-47", "MAC-10", "PP-19-01 Vityaz", "Dürbünlü AR", "Hafif makineli", "RPG-7", "Sabit taret", "G18", "Desert Eagle", "Çift namlulu", "Av tüfeği", "M4A1 · T40", "Çift Uzi", "Ağır makineli"]
+const CAPACITY := [8, 24, 32, 30, 24, 60, 1, 60, 17, 7, 2, 5, 24, 64, 100]
+## Points per hit out of 10 for a full walker. The M4A1 matches the AK-47; each Uzi does half of
+## it and the heavy machine gun half again more.
+const DAMAGE_POINTS := [10, 5, 2, 4, 6, 6, 10, 10, 5, 5, 10, 10, 5, 2.5, 7.5]
 ## The AK-47 (AR) fires at the tempo of its recording, one round every 0.0936 s (about 640 a minute).
-const RATE_FACTOR := [1.0, 1.175, 3.0, 2.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0]
+## The M4A1 and the heavy machine gun keep that tempo. Each Uzi fires at twice it and the two
+## take turns, so the pair puts out four rounds for every AK-47 round.
+const RATE_FACTOR := [1.0, 1.175, 3.0, 2.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.175, 4.7, 1.175]
+## The guns that can sit in the rifle slot: the AK-47 and the three bonus weapons.
+const RIFLE_LOADOUTS := [Loadout.AR, Loadout.M4A1, Loadout.DUAL_UZI, Loadout.HEAVY_MG]
+## Where the bore leaves each rifle-slot gun, from the right hand's weapon mount.
+const RIFLE_MUZZLES := {Loadout.AR: Vector3(0, 0.075, -0.68), Loadout.M4A1: Vector3(0, 0.075, -0.60), Loadout.HEAVY_MG: Vector3(0, 0.075, -0.68), Loadout.DUAL_UZI: Vector3(0, 0.06, -0.156)}
+## The heavy machine gun slows its carrier, walking and running alike.
+const HEAVY_MG_PACE := 0.72
+const HEAVY_MG_RELOAD := 1.9
+const UZI_RELOAD := 1.2
+## T40: the M4A1's under-barrel launcher. Right click fires one 40 mm round, which bursts on
+## contact like a hand grenade.
+const T40_PICKUP := 6
+const T40_INTERVAL := 1.0
+const T40_SPEED := 30.0
+const T40_GRAVITY := 12.0
+const T40_RANGE := 26.0
+const T40_SCALE := 2.4
 const BLAST_RADIUS := 5.0
 # RPG-7: the blast covers one circle of 20 honeycomb cells; the fireball is a fuel barrel's.
 const ROCKET_RADIUS := 4.2
@@ -292,6 +313,16 @@ var rocket_fx := RocketFx.new()
 # The RPG-7 on the hero; shown while it is the selected weapon.
 var launcher: Node3D
 var has_launcher := false
+## The gun in the rifle slot (slot 1): the AK-47 until a bonus weapon replaces it.
+var rifle_loadout := Loadout.AR
+var rifle_models := {}
+var left_uzi: Node3D
+var uzi_left := false
+var t40_rounds := 0
+var t40_delay := 0.0
+var t40_flying: Array[Dictionary] = []
+var rifle_voices := {}
+var t40_voice: AudioStreamPlayer
 ## Rockets beyond the one in the tube, and grenades in hand.
 var rocket_stock := 0
 var grenades := 0
@@ -724,6 +755,7 @@ func _physics_process(delta: float) -> void:
 	_process_effects(delta)
 	_process_projectiles(delta)
 	_process_thrown(delta)
+	_process_t40(delta)
 	_tend_bonus_drops(delta)
 	power_ups.advance(delta)
 	_tend_perk_effects(delta)
@@ -809,7 +841,7 @@ func _move_player(delta: float) -> void:
 		player_velocity = Vector3.ZERO
 	if Input.is_action_pressed("crouch"):
 		max_speed = WALK_SPEED * 0.55
-	max_speed *= _speed_scale()
+	max_speed *= _speed_scale() * _carry_pace()
 	var target_velocity := _screen_direction(movement) * max_speed
 	var rate := PLAYER_ACCELERATION
 	if target_velocity.length_squared() < player_velocity.length_squared() or target_velocity.dot(player_velocity) < 0.0:
@@ -1085,6 +1117,10 @@ func _start_reload() -> void:
 	var quicker := perks.reload_scale() if perks != null else 1.0
 	var rocket := loadout == Loadout.ROCKET
 	reload_delay = (ROCKET_RELOAD if rocket else CombatAudio.RELOAD_TIMES[selected_weapon]) * quicker
+	if loadout == Loadout.HEAVY_MG:
+		reload_delay *= HEAVY_MG_RELOAD
+	elif loadout == Loadout.DUAL_UZI:
+		reload_delay *= UZI_RELOAD
 	reload_sound.stream = CombatAudio.reload_clip(selected_weapon == 1)
 	# Quick hands also hurry the sound, but only so far before it turns comic.
 	reload_sound.pitch_scale = minf(1.3, 1.0 / quicker) * (0.72 if rocket else 1.0)
@@ -1103,9 +1139,17 @@ func _fire() -> void:
 	var rifle := selected_weapon == 1
 	combat_glow.shot_fired(rifle)
 	fire_delay += (0.90 if loadout == Loadout.ROCKET else float(SHOT_INTERVALS[selected_weapon])) / float(RATE_FACTOR[loadout]) / _rate_scale()
-	recoil = 0.46 if rifle else 1.0
-	if rifle:
+	recoil = (0.62 if loadout == Loadout.HEAVY_MG else (0.26 if loadout == Loadout.DUAL_UZI else 0.46)) if rifle else 1.0
+	# The Uzis take turns: this round leaves from the left one when it is its go.
+	var right_muzzle := muzzle_marker
+	if rifle and loadout == Loadout.DUAL_UZI:
+		uzi_left = not uzi_left
+		if uzi_left and is_instance_valid(left_uzi) and left_uzi.visible:
+			muzzle_marker = left_uzi.get_node(^"Muzzle")
+	if rifle and loadout == Loadout.AR:
 		_ak_round()
+	elif rifle and rifle_voices.has(loadout):
+		(rifle_voices[loadout] as AudioStreamPlayer).play()
 	else:
 		shot_voices[selected_weapon].play()
 	var muzzle := _weapon_muzzle()
@@ -1137,12 +1181,13 @@ func _fire() -> void:
 	if is_instance_valid(player.mocap):
 		player.mocap.play_shot(rifle)
 	_muzzle_flash(muzzle, shot_direction, rifle)
+	muzzle_marker = right_muzzle
 
 
 ## The second weapon slot: the gun not in hand fires alongside from the same muzzle.
 func _fire_alt() -> void:
 	var slot := 0 if selected_weapon == 1 else 1
-	var other: int = WEAPON_LOADOUTS[slot]
+	var other: int = _slot_loadout(slot)
 	var rifle := slot == 1
 	alt_fire_delay = float(SHOT_INTERVALS[slot]) / float(RATE_FACTOR[other]) / _rate_scale()
 	var muzzle := _weapon_muzzle()
@@ -1164,6 +1209,12 @@ func _fire_alt() -> void:
 func _ejection_port(rifle: bool) -> Transform3D:
 	# Offset in barrel coordinates so the port stays on the receiver while aiming up or down.
 	var offset := Vector3(0.071, -0.044, 0.48) if rifle else Vector3(0.062, -0.019, 0.56)
+	if rifle and loadout == Loadout.DUAL_UZI:
+		offset = Vector3(0.024, 0.004, 0.085)
+	elif rifle and loadout == Loadout.M4A1:
+		offset = Vector3(0.050, -0.010, 0.44)
+	elif rifle and loadout == Loadout.HEAVY_MG:
+		offset = Vector3(0.046, -0.010, 0.74)
 	return Transform3D(muzzle_marker.global_basis.orthonormalized(), muzzle_marker.to_global(offset))
 
 
@@ -1257,11 +1308,11 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 		projectile.tracer = projectile_fx.add_tracer(muzzle, false, index == 0)
 		projectile.tracer.anchor = muzzle_marker
 		projectile.tracer.anchor_left = GunVfx.FLASH_FOLLOW
-		if _is_shotgun(loadout) or loadout == Loadout.AR:
+		if _is_shotgun(loadout) or _is_rifle(loadout):
 			projectile.tracer.max_tail = PELLET_TRACE_LENGTH
 		if projectile.dragon:
 			projectile_fx.ignite(projectile.tracer)
-	if index == 0 and not (_is_shotgun(loadout) or loadout == Loadout.AR):
+	if index == 0 and not (_is_shotgun(loadout) or _is_rifle(loadout)):
 		combat_glow.begin_projectile(projectile.tracer.get_instance_id(), muzzle, direction, rifle, true)
 	projectiles.append(projectile)
 
@@ -1351,7 +1402,7 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 		if projectile.anchor_time > 0.0 and not projectile.ricocheted and is_instance_valid(projectile.anchor):
 			projectile.segment_origin = projectile.anchor.global_position
 		var tail := projectile.segment_origin
-		if _is_shotgun(projectile.loadout) or projectile.loadout == Loadout.AR:
+		if _is_shotgun(projectile.loadout) or _is_rifle(projectile.loadout):
 			tail = projectile.position.move_toward(tail, PELLET_TRACE_LENGTH)
 		projectile.tracer.draw_segment(tail, projectile.position)
 		combat_glow.move_projectile(projectile.tracer.get_instance_id(), projectile.position, direction)
@@ -1522,8 +1573,8 @@ func _arm_carrier(enemy: Fighter, kind: int) -> void:
 	enemy.bonus = kind
 	enemy.bonus_model = weapon
 	carriers_spawned += 1
-	_world_label(enemy, CarrierGear.NAMES[kind], 2.72, Color("#f2b04e") if kind == CarrierGear.Kind.ROCKET else Color("#d9e04a"))
-	_show_feedback("Dönüşmüş asker yaklaşıyor · RPG-7" if kind == CarrierGear.Kind.ROCKET else "Dönüşmüş güvenlik görevlisi · el bombası")
+	_world_label(enemy, CarrierGear.NAMES[kind], 2.72, CarrierGear.COLORS[kind])
+	_show_feedback(CarrierGear.ARRIVALS[kind])
 
 
 ## The carrier's weapon falls where it died and waits on a ring to be walked over.
@@ -1535,7 +1586,7 @@ func _spawn_bonus(kind: int, location: Vector3, carried: Node3D) -> void:
 	if is_instance_valid(model):
 		model.reparent(drop, true)
 	else:
-		model = RPG7.build() if kind == CarrierGear.Kind.ROCKET else Grenade.build()
+		model = CarrierGear.build_weapon(kind)
 		drop.add_child(model)
 		model.scale = Vector3.ONE * CarrierGear.WEAPON_SCALE
 		model.position.y = 1.4
@@ -1544,11 +1595,12 @@ func _spawn_bonus(kind: int, location: Vector3, carried: Node3D) -> void:
 	model.global_transform = release
 	# Fall flat: the tube on its side, the grenade on its flank.
 	var start_rotation := model.quaternion
-	var length := -model.basis.z if kind == CarrierGear.Kind.ROCKET else model.basis.y
+	var long_gun := kind != CarrierGear.Kind.GRENADE
+	var length := -model.basis.z if long_gun else model.basis.y
 	if Vector2(length.x, length.z).length_squared() < 0.001:
 		length = model.basis.x
 	var yaw := atan2(-length.x, -length.z)
-	var rest_rotation := Quaternion(Vector3.UP, yaw) * (Quaternion(Vector3.BACK, PI * 0.5) if kind == CarrierGear.Kind.ROCKET else Quaternion(Vector3.RIGHT, -PI * 0.5))
+	var rest_rotation := Quaternion(Vector3.UP, yaw) * (Quaternion(Vector3.BACK, PI * 0.5) if long_gun else Quaternion(Vector3.RIGHT, -PI * 0.5))
 	var start_y := model.position.y
 	var model_scale := model.scale
 	var settle := func(progress: float) -> void:
@@ -1560,14 +1612,15 @@ func _spawn_bonus(kind: int, location: Vector3, carried: Node3D) -> void:
 	var fall := model.create_tween()
 	fall.set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
 	fall.tween_method(settle, 0.0, 1.0, drop_time)
-	var color := Color("#f2b04e") if kind == CarrierGear.Kind.ROCKET else Color("#d9e04a")
+	var color: Color = CarrierGear.COLORS[kind]
 	var ring := TorusMesh.new()
 	ring.inner_radius = 0.62
 	ring.outer_radius = 0.69
 	var glow := _mesh(drop, ring, Vector3(0, 0.04, 0), Vector3.ONE, _material(color, true))
-	_world_label(drop, "RPG-7  +%d ROKET" % ROCKET_PICKUP if kind == CarrierGear.Kind.ROCKET else "EL BOMBASI  +%d" % GRENADE_PICKUP, 1.2, color)
+	var tag: String = "RPG-7  +%d ROKET" % ROCKET_PICKUP if kind == CarrierGear.Kind.ROCKET else ("EL BOMBASI  +%d" % GRENADE_PICKUP if kind == CarrierGear.Kind.GRENADE else CarrierGear.DROP_TAGS[kind])
+	_world_label(drop, tag, 1.2, color)
 	bonus_drops.append({"node": drop, "kind": kind, "ring": glow, "age": 0.0})
-	_show_feedback("RPG-7 düştü · üstünden geçip al" if kind == CarrierGear.Kind.ROCKET else "El bombaları düştü · üstünden geçip al")
+	_show_feedback(CarrierGear.DROP_NOTES[kind])
 
 
 # How far below its origin a model reaches, in its parent's frame: what it rests on.
@@ -1602,7 +1655,17 @@ func _tend_bonus_drops(delta: float) -> void:
 
 
 func _collect_bonus(kind: int, at: Vector3) -> void:
-	var color := Color("#f2b04e") if kind == CarrierGear.Kind.ROCKET else Color("#d9e04a")
+	var color: Color = CarrierGear.COLORS[kind]
+	if kind in [CarrierGear.Kind.M4A1, CarrierGear.Kind.UZI, CarrierGear.Kind.HMG]:
+		_take_rifle(kind)
+		_show_feedback(CarrierGear.TAKE_NOTES[kind])
+		if hud_fx != null:
+			hud_fx.popup(at + Vector3.UP * 1.6, LOADOUT_NAMES[rifle_loadout], color, true)
+		if is_instance_valid(reload_sound):
+			reload_sound.stream = CombatAudio.reload_clip(true)
+			reload_sound.pitch_scale = 1.15
+			reload_sound.play()
+		return
 	if kind == CarrierGear.Kind.ROCKET:
 		rocket_stock += ROCKET_PICKUP
 		if ammo[Loadout.ROCKET] == 0 and rocket_stock > 0:
@@ -1629,7 +1692,15 @@ func _process_grenade_input(delta: float) -> void:
 	grenade_delay = maxf(0.0, grenade_delay - delta)
 	if not InputMap.has_action("throw_grenade"):
 		return
-	var held := Input.is_action_pressed("throw_grenade") and grenades > 0 and not ended
+	t40_delay = maxf(0.0, t40_delay - delta)
+	var launcher_up := selected_weapon == 1 and loadout == Loadout.M4A1 and not ended
+	if launcher_up and InputMap.has_action("underbarrel") and Input.is_action_just_pressed("underbarrel"):
+		_fire_t40()
+	var throwing := Input.is_action_pressed("throw_grenade")
+	if launcher_up and InputMap.has_action("underbarrel") and Input.is_action_pressed("underbarrel"):
+		# The right button belongs to the launcher now: only the grenade key throws.
+		throwing = Input.is_physical_key_pressed(KEY_G) or _pad_throw_held()
+	var held := throwing and grenades > 0 and not ended
 	if held:
 		grenade_aiming = true
 	elif grenade_aiming:
@@ -1709,6 +1780,155 @@ func _detonate_grenade(at: Vector3, node: Node3D) -> void:
 	_explode(center, GRENADE_RADIUS, FireFx.Blast.FUEL, GRENADE_LOOK)
 	rocket_fx.honeycomb(center, GRENADE_RADIUS)
 	camera_shake = maxf(camera_shake, 0.42)
+
+
+func _pad_throw_held() -> bool:
+	for pad in Input.get_connected_joypads():
+		if Input.is_joy_button_pressed(pad, JOY_BUTTON_DPAD_DOWN):
+			return true
+	return false
+
+
+## The T40 fires one 40 mm round from under the M4A1's barrel toward the aim point, in a flat arc.
+func _fire_t40() -> void:
+	if t40_rounds <= 0 or t40_delay > 0.0 or reload_delay > 0.0:
+		return
+	var rifle_node: Node3D = rifle_models.get(Loadout.M4A1)
+	if not is_instance_valid(rifle_node):
+		return
+	t40_rounds -= 1
+	t40_delay = T40_INTERVAL
+	var mouth := rifle_node.get_node(^"LauncherMuzzle") as Node3D
+	var start := mouth.global_position
+	var target := _grenade_aim_point()
+	var flat := Vector2(target.x - start.x, target.z - start.z)
+	if flat.length() > T40_RANGE:
+		flat = flat.normalized() * T40_RANGE
+	elif flat.length() < ROCKET_MIN_RANGE:
+		var ahead := -muzzle_marker.global_basis.z
+		flat = (flat.normalized() if flat.length() > 0.2 else Vector2(ahead.x, ahead.z).normalized()) * ROCKET_MIN_RANGE
+	target = Vector3(start.x + flat.x, ProjectileFX.FLOOR_Y, start.z + flat.y)
+	var time := maxf(0.12, flat.length() / T40_SPEED)
+	var velocity := (target - start) / time
+	velocity.y += 0.5 * T40_GRAVITY * time
+	var round := HeavyWeapons.t40_round()
+	round.scale = Vector3.ONE * T40_SCALE
+	add_child(round)
+	round.global_position = start
+	round.look_at(start + velocity, Vector3.UP)
+	t40_flying.append({"node": round, "velocity": velocity, "age": 0.0, "wisp": 0.0})
+	if is_instance_valid(t40_voice):
+		t40_voice.pitch_scale = random.randf_range(0.95, 1.05)
+		t40_voice.play()
+	combat_glow.shot_fired(false)
+	gun_vfx.fire_muzzle(start, velocity.normalized(), false, mouth, false)
+	if is_instance_valid(player.mocap):
+		player.mocap.kick = minf(player.mocap.kick + 0.3, 0.32)
+	recoil = 1.0
+	camera_shake = maxf(camera_shake, 0.12)
+
+
+# Rounds in flight burst on the first walker or animal they reach, or on the ground.
+func _process_t40(delta: float) -> void:
+	for entry in t40_flying.duplicate():
+		var node: Node3D = entry.node
+		if not is_instance_valid(node):
+			t40_flying.erase(entry)
+			continue
+		var velocity: Vector3 = entry.velocity
+		velocity.y -= T40_GRAVITY * delta * (power_ups.projectile_time(velocity.length(), true) if power_ups != null else 1.0)
+		var step: float = delta * (power_ups.projectile_time(velocity.length(), true) if power_ups != null else 1.0)
+		var from := node.global_position
+		var at: Vector3 = from + velocity * step
+		entry.velocity = velocity
+		entry.age = float(entry.age) + step
+		node.global_position = at
+		if velocity.length_squared() > 0.01:
+			node.look_at(at + velocity, Vector3.UP)
+		entry.wisp = float(entry.wisp) + step
+		if entry.wisp > 0.03:
+			entry.wisp = 0.0
+			rocket_fx.fuse_wisp(at, 0.9)
+		var struck: bool = at.y <= ProjectileFX.FLOOR_Y + 0.05 or float(entry.age) > 3.0
+		if not struck and float(entry.age) > 0.05:
+			for enemy: Fighter in enemies:
+				var body := enemy.global_position
+				if at.y < body.y + 2.4 and Vector2(at.x - body.x, at.z - body.z).length() < HIT_RADIUS + 0.12:
+					struck = true
+					break
+		if struck:
+			t40_flying.erase(entry)
+			_detonate_grenade(Vector3(at.x, maxf(at.y, ProjectileFX.FLOOR_Y), at.z), node)
+
+
+## Shows the gun that sits in the rifle slot: the AK-47, the M4A1 with its T40, the heavy machine
+## gun, or a pair of Uzis held out at arm's length, one in each hand.
+func _show_rifle_model() -> void:
+	var mocap := player.mocap
+	if not is_instance_valid(mocap):
+		return
+	var holder := mocap.rifle_muzzle
+	var wanted := rifle_loadout
+	if wanted != Loadout.AR and not rifle_models.has(wanted):
+		var made: Node3D
+		match wanted:
+			Loadout.M4A1:
+				made = HeavyWeapons.m4a1()
+				holder.add_child(made)
+			Loadout.HEAVY_MG:
+				made = HeavyWeapons.heavy_mg()
+				holder.add_child(made)
+			_:
+				made = _uzi_frame(mocap, false)
+				left_uzi = _uzi_frame(mocap, true)
+		rifle_models[wanted] = made
+	for kind in rifle_models:
+		(rifle_models[kind] as Node3D).visible = kind == wanted and (kind != Loadout.DUAL_UZI or selected_weapon == 1)
+	var ak := holder.get_node_or_null(^"AK47") as Node3D
+	if ak != null:
+		ak.visible = wanted == Loadout.AR
+	var dual := wanted == Loadout.DUAL_UZI and selected_weapon == 1
+	if is_instance_valid(left_uzi):
+		left_uzi.visible = dual
+	if dual:
+		mocap.hold_dual(rifle_models[Loadout.DUAL_UZI], left_uzi)
+		muzzle_marker = (rifle_models[Loadout.DUAL_UZI] as Node3D).get_node(^"Muzzle")
+	else:
+		mocap.hold_dual(null, null)
+
+
+# One Uzi in a frame whose origin is the wrist, laid out as the right hand holds the rifle (from
+# the weapon mount); the left one is the mirror image.
+func _uzi_frame(mocap: MocapHero, left: bool) -> Node3D:
+	var mount: Node3D = mocap.weapon_mount
+	var frame := Node3D.new()
+	frame.name = "LeftUzi" if left else "RightUzi"
+	mount.add_child(frame)
+	var wrist := mount.transform.affine_inverse() * Vector3.ZERO
+	if left:
+		wrist.x = -wrist.x
+	var muzzle_at: Vector3 = RIFLE_MUZZLES[Loadout.DUAL_UZI] - wrist
+	var gun := HeavyWeapons.uzi()
+	gun.position = muzzle_at
+	frame.add_child(gun)
+	var muzzle := Node3D.new()
+	muzzle.name = "Muzzle"
+	muzzle.position = muzzle_at
+	frame.add_child(muzzle)
+	return frame
+
+
+## Picking up a rifle-slot bonus weapon: it replaces the gun in that slot, comes loaded and goes
+## straight into the hands. The M4A1 brings T40 rounds with it.
+func _take_rifle(kind: int) -> void:
+	var gun: int = {CarrierGear.Kind.M4A1: Loadout.M4A1, CarrierGear.Kind.UZI: Loadout.DUAL_UZI, CarrierGear.Kind.HMG: Loadout.HEAVY_MG}[kind]
+	rifle_loadout = gun
+	has_rifle = true
+	ammo[gun] = _capacity(gun)
+	if gun == Loadout.M4A1:
+		t40_rounds += T40_PICKUP
+	_silence_ak()
+	_set_weapon(1)
 
 
 # Rockets and barrels: kills walkers and animals in reach, hurts the player, throws props.
@@ -1793,7 +2013,7 @@ func _strike_surface(projectile: Projectile, normal: Vector3, surface: StringNam
 	projectile.segment_origin = projectile.position
 	if had_tracer:
 		projectile.tracer = projectile_fx.add_tracer(projectile.position, false, false)
-		if projectile.pellet == 0 and not (_is_shotgun(projectile.loadout) or projectile.loadout == Loadout.AR):
+		if projectile.pellet == 0 and not (_is_shotgun(projectile.loadout) or _is_rifle(projectile.loadout)):
 			combat_glow.begin_projectile(projectile.tracer.get_instance_id(), projectile.position, outgoing, projectile.pellet_count == 1, false)
 	return true
 
@@ -1801,7 +2021,7 @@ func _strike_surface(projectile: Projectile, normal: Vector3, surface: StringNam
 func _finish_tracer(projectile: Projectile) -> void:
 	if projectile.tracer != null:
 		combat_glow.end_projectile(projectile.tracer.get_instance_id())
-		var fade := 0.115 if _is_shotgun(projectile.loadout) or projectile.loadout == Loadout.AR else ProjectileFX.TRACER_FADE
+		var fade := 0.115 if _is_shotgun(projectile.loadout) or _is_rifle(projectile.loadout) else ProjectileFX.TRACER_FADE
 		effects.append({"node": projectile.tracer, "time": fade, "duration": fade, "kind": "tracer"})
 		projectile.tracer = null
 
@@ -1943,7 +2163,7 @@ func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, 
 	var points := float(DAMAGE_POINTS[projectile.loadout])
 	if _is_shotgun(projectile.loadout):
 		points = 10.0 if distance <= SHOTGUN_FULL_RANGE else (7.0 if distance <= SHOTGUN_FULL_RANGE + 2.0 else 5.0)
-	elif projectile.loadout == Loadout.AR:
+	elif _is_rifle(projectile.loadout):
 		points *= _range_points(distance) / 10.0
 	var count := projectile.pellet_count
 	var share := _walker_health() * points / (10.0 * count) * projectile.power * (perks.damage_scale() if perks != null else 1.0)
@@ -2349,7 +2569,7 @@ func _spawn_enemy() -> void:
 			carrier_wait -= 1
 		if not officer and not enemy.sprinter and carrier_wait <= 0:
 			carrier_wait = CARRIER_EVERY
-			_arm_carrier(enemy, CarrierGear.Kind.ROCKET if carriers_spawned % 2 == 0 else CarrierGear.Kind.GRENADE)
+			_arm_carrier(enemy, CarrierGear.ORDER[carriers_spawned % CarrierGear.ORDER.size()])
 		enemy.leaper = wave >= 3 and enemy.sprinter and floori((wave_spawned+1)*Survival.composition(wave).y/float(maxi(1,wave_quota))) % 3 == 1
 		if enemy.leaper: enemy.zombie_rig.make_leaper()
 		if mode == "survival" and not officer and enemy.bonus == 0 and not enemy.leaper and not enemy.sprinter and random.randf() < Survival.giant_share(wave):
@@ -2445,7 +2665,7 @@ func _creature_shot(projectile: Projectile, hit: Dictionary) -> void:
 	var points := float(DAMAGE_POINTS[projectile.loadout])
 	if _is_shotgun(projectile.loadout):
 		points = 10.0 if distance <= SHOTGUN_FULL_RANGE else (7.0 if distance <= SHOTGUN_FULL_RANGE + 2.0 else 5.0)
-	elif projectile.loadout == Loadout.AR:
+	elif _is_rifle(projectile.loadout):
 		points *= _range_points(distance) / 10.0
 	var fraction := points / (10.0 * projectile.pellet_count) * projectile.power * (perks.damage_scale() if perks != null else 1.0)
 	if projectile.ricocheted:
@@ -2849,6 +3069,7 @@ func _interact() -> void:
 		rifle_drop.queue_free()
 		rifle_drop = null
 		has_rifle = true
+		rifle_loadout = Loadout.AR
 		_set_weapon(1)
 	elif waiting_relay and not relays.is_empty() and player.position.distance_to(_relay_for_wave())<1.5:
 		_activate_relay()
@@ -3027,8 +3248,16 @@ func _attach_ak(holder: Node3D) -> void:
 	model.material_override = material
 	muzzle_marker.add_child(model)
 
+func _slot_loadout(index: int) -> int:
+	return rifle_loadout if index == 1 else int(WEAPON_LOADOUTS[index])
+
+
+func _is_rifle(slot: int) -> bool:
+	return slot in RIFLE_LOADOUTS
+
+
 func _set_weapon(index: int, profile := -1) -> void:
-	loadout = WEAPON_LOADOUTS[index] if profile < 0 else profile
+	loadout = _slot_loadout(index) if profile < 0 else profile
 	selected_weapon = index
 	if reload_delay > 0.0 and is_instance_valid(reload_sound):
 		reload_sound.stop()
@@ -3045,6 +3274,7 @@ func _set_weapon(index: int, profile := -1) -> void:
 		launcher.visible = index == 2
 		_show_loaded_round()
 		player.mocap.equip_rifle(index == 1)
+		_show_rifle_model()
 		if index == 2:
 			muzzle_marker = launcher.get_node(^"Muzzle")
 			return
@@ -3054,8 +3284,9 @@ func _set_weapon(index: int, profile := -1) -> void:
 		if index == 1:
 			var mount := player.mocap.weapon_mount
 			player.mocap.rifle.global_transform = mount.global_transform
-			muzzle_marker.global_transform = mount.global_transform * Transform3D(Basis.IDENTITY, Vector3(0,0.075,-0.68))
+			muzzle_marker.global_transform = mount.global_transform * Transform3D(Basis.IDENTITY, RIFLE_MUZZLES.get(rifle_loadout, Vector3(0,0.075,-0.68)))
 			_attach_ak(player.mocap.rifle)
+			_show_rifle_model()
 		else:
 			_attach_trial_mesh(weapon)
 		return
@@ -3501,7 +3732,7 @@ func _update_hud() -> void:
 	ammo_hud.text = "%02d / %02d" % [ammo[loadout], rocket_stock if loadout == Loadout.ROCKET else _capacity(loadout)]
 	if reload_delay > 0.0:
 		ammo_hud.text = "Doluyor"
-	grenade_hud.text = "BOMBA ×%d" % grenades if grenades > 0 else ""
+	grenade_hud.text = "  ·  ".join(PackedStringArray(([("BOMBA ×%d" % grenades)] if grenades > 0 else []) + ([("T40 ×%d" % t40_rounds)] if rifle_loadout == Loadout.M4A1 and has_rifle else [])))
 	var interact_key := "A / Çarpı" if using_pad else "F"
 	if is_instance_valid(rifle_drop) and player.position.distance_to(rifle_drop.position) < 1.65:
 		goal_hud.text = "%s  ·  Otomatik tüfeği al" % interact_key
@@ -3561,6 +3792,24 @@ func _create_audio() -> void:
 		voice.max_polyphony = 4
 		add_child(voice)
 		shot_voices.append(voice)
+	for kind: int in [Loadout.M4A1, Loadout.DUAL_UZI, Loadout.HEAVY_MG]:
+		var takes := AudioStreamRandomizer.new()
+		takes.playback_mode = AudioStreamRandomizer.PLAYBACK_RANDOM_NO_REPEATS
+		takes.random_pitch = 1.04
+		var stem: String = {Loadout.M4A1: "m4a1", Loadout.DUAL_UZI: "uzi", Loadout.HEAVY_MG: "hmg"}[kind]
+		for take in 3:
+			takes.add_stream(take, Assets.sound("res://game/sfx/%s_shot_%d.ogg" % [stem, take + 1]))
+		var report := AudioStreamPlayer.new()
+		report.stream = takes
+		report.volume_db = {Loadout.M4A1: -2.0, Loadout.DUAL_UZI: -5.0, Loadout.HEAVY_MG: 0.0}[kind]
+		report.max_polyphony = 8 if kind == Loadout.DUAL_UZI else 6
+		add_child(report)
+		rifle_voices[kind] = report
+	t40_voice = AudioStreamPlayer.new()
+	t40_voice.stream = Synth.whomp()
+	t40_voice.volume_db = -2.0
+	t40_voice.max_polyphony = 2
+	add_child(t40_voice)
 	ak_auto_voice = AudioStreamPlayer.new()
 	ak_auto_voice.stream = Assets.sound(AK_AUTO)
 	ak_auto_voice.volume_db = 0.0
@@ -3647,6 +3896,11 @@ func _make_sound(duration: float, frequency: float, decay: float, noise_level: f
 
 func _rate_scale() -> float:
 	return (perks.rate_scale() if perks != null else 1.0) * (1.25 if adrenaline > 0.0 else 1.0)
+
+
+## Walking and running pace for the gun in hand: the heavy machine gun weighs the carrier down.
+func _carry_pace() -> float:
+	return HEAVY_MG_PACE if selected_weapon == 1 and rifle_loadout == Loadout.HEAVY_MG else 1.0
 
 
 func _speed_scale() -> float:
@@ -3853,7 +4107,7 @@ func _perk_chosen(id: String) -> void:
 			score += 500
 		"mag":
 			# A bigger magazine arrives full.
-			for slot in [Loadout.HEAVY_SHOTGUN, Loadout.AR]:
+			for slot in [Loadout.HEAVY_SHOTGUN, rifle_loadout]:
 				ammo[slot] = _capacity(slot)
 		"bandage":
 			player.hp = 100

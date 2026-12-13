@@ -123,6 +123,12 @@ func _bind_inputs() -> void:
 	var lob := InputEventMouseButton.new()
 	lob.button_index = MOUSE_BUTTON_RIGHT
 	InputMap.action_add_event("throw_grenade", lob)
+	# With the M4A1 in hand the same button fires its T40 launcher instead (run.gd decides).
+	if not InputMap.has_action("underbarrel"):
+		InputMap.add_action("underbarrel", 0.18)
+	var launcher_click := InputEventMouseButton.new()
+	launcher_click.button_index = MOUSE_BUTTON_RIGHT
+	InputMap.action_add_event("underbarrel", launcher_click)
 	var axes := {
 		"move_left": [JOY_AXIS_LEFT_X,-1], "move_right": [JOY_AXIS_LEFT_X,1],
 		"move_up": [JOY_AXIS_LEFT_Y,-1], "move_down": [JOY_AXIS_LEFT_Y,1],

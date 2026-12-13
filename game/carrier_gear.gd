@@ -6,10 +6,24 @@ extends RefCounted
 
 const RPG7 := preload("res://game/rpg7.gd")
 const Grenade := preload("res://game/grenade.gd")
+const HeavyWeapons := preload("res://game/heavy_weapons.gd")
 
-enum Kind { NONE, ROCKET, GRENADE }
+enum Kind { NONE, ROCKET, GRENADE, M4A1, UZI, HMG }
 
-const NAMES := ["", "ASKER · RPG-7", "GÜVENLİK · EL BOMBASI"]
+const NAMES := ["", "ASKER · RPG-7", "GÜVENLİK · EL BOMBASI", "ASKER · M4A1 + T40", "GÜVENLİK · ÇİFT UZİ", "ASKER · AĞIR MAKİNELİ"]
+const COLORS := [Color.WHITE, Color("#f2b04e"), Color("#d9e04a"), Color("#7fd0ff"), Color("#ff8a5c"), Color("#c58cff")]
+const ARRIVALS := ["", "Dönüşmüş asker yaklaşıyor · RPG-7", "Dönüşmüş güvenlik görevlisi · el bombası",
+	"Dönüşmüş asker yaklaşıyor · M4A1 + T40", "Dönüşmüş güvenlik görevlisi · çift Uzi", "Dönüşmüş asker yaklaşıyor · ağır makineli"]
+const DROP_TAGS := ["", "", "", "M4A1 + T40", "ÇİFT UZİ", "AĞIR MAKİNELİ  ·  100"]
+const DROP_NOTES := ["", "RPG-7 düştü · üstünden geçip al", "El bombaları düştü · üstünden geçip al",
+	"M4A1 düştü · üstünden geçip al", "Çift Uzi düştü · üstünden geçip al", "Ağır makineli düştü · üstünden geçip al"]
+const TAKE_NOTES := ["", "", "", "M4A1 alındı · sağ tık T40 bombaatar", "Çift Uzi alındı · iki elde", "Ağır makineli alındı · 100 mermi, ağır adım"]
+## Carriers come in this order, one in every CARRIER_EVERY infected.
+const ORDER := [Kind.M4A1, Kind.ROCKET, Kind.UZI, Kind.GRENADE, Kind.HMG]
+## Where each rifle-slot gun's pistol grip is in its muzzle frame; the carried gun is shifted so the
+## grip lands where the RPG-7's does, and is held the same way.
+const GRIPS := {Kind.M4A1: Vector3(0.0, -0.10, 0.60), Kind.HMG: Vector3(0.0, -0.105, 0.712), Kind.UZI: Vector3(0.0, -0.0596, 0.156)}
+const RPG_GRIP := Vector3(0.0, -0.092, -0.092)
 ## The cast is drawn about 1.77 times life size; the weapons match the hero's at 1.9.
 const BODY_SCALE := 1.77
 const WEAPON_SCALE := 1.9
@@ -39,25 +53,47 @@ static func equip(rig: Node3D, kind: int) -> Node3D:
 	var front: float = torso.front
 	var back: float = torso.back
 	var middle: Vector3 = torso.center
-	if kind == Kind.ROCKET:
+	var soldier := kind in [Kind.ROCKET, Kind.M4A1, Kind.HMG]
+	if soldier:
 		_place(head, _helmet(skull.radii), skull.center, BODY_SCALE)
 		_place(chest, _vest(torso, true), Vector3.ZERO, BODY_SCALE)
+	if kind == Kind.ROCKET:
 		var spare := Node3D.new()
 		spare.name = "Spare rocket"
 		var round := RPG7.rocket(true)
 		round.position.z = 0.54
 		spare.add_child(round)
 		_settle(chest, spare, Transform3D(UPRIGHT * Basis(Vector3.FORWARD, 0.5) * Basis(Vector3.RIGHT, PI * 0.5), UPRIGHT * Vector3(middle.x - 0.03, 0.02, middle.z + back + 0.06)), BODY_SCALE)
-	else:
+	if not soldier:
 		_place(head, _cap(skull.radii), skull.center, BODY_SCALE)
 		_place(chest, _vest(torso, false), Vector3.ZERO, BODY_SCALE)
+	if kind == Kind.GRENADE:
 		for x in [-0.065, 0.06]:
 			var spare := Grenade.build()
 			_settle(chest, spare, Transform3D(UPRIGHT, UPRIGHT * Vector3(middle.x + x, -0.2, middle.z - front - 0.045)), BODY_SCALE)
-	var weapon := RPG7.build() if kind == Kind.ROCKET else Grenade.build()
+	var weapon := build_weapon(kind)
 	weapon.name = "Carried"
-	_settle(hand, weapon, hold_rocket if kind == Kind.ROCKET else hold_grenade, WEAPON_SCALE)
+	_settle(hand, weapon, hold_grenade if kind == Kind.GRENADE else hold_rocket, WEAPON_SCALE)
 	return weapon
+
+
+## The bonus weapon itself, as a carrier holds it and as it lies when dropped.
+static func build_weapon(kind: int) -> Node3D:
+	match kind:
+		Kind.ROCKET:
+			return RPG7.build()
+		Kind.GRENADE:
+			return Grenade.build()
+	var holder := Node3D.new()
+	var gun: Node3D = HeavyWeapons.m4a1() if kind == Kind.M4A1 else (HeavyWeapons.heavy_mg() if kind == Kind.HMG else HeavyWeapons.uzi())
+	gun.position = RPG_GRIP - GRIPS[kind]
+	holder.add_child(gun)
+	if kind == Kind.UZI:
+		var second := HeavyWeapons.uzi()
+		second.position = gun.position + Vector3(-0.06, -0.03, 0.03)
+		second.rotation = Vector3(0.0, 0.25, 1.4)
+		holder.add_child(second)
+	return holder
 
 
 ## Measures the body's own surface around the chest and skull, in each bone's upright frame

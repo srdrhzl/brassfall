@@ -502,3 +502,31 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 **Testler:** yeni `pellet_align` testi geçti; regresyonlar temiz. rpgfire bir kez tek seferlik bozuldu, iki yeniden koşuda 16/16.
 
 **Exe:** `Brassfall_tur14d.exe`.
+
+## Tur 15
+
+**İstenen:**
+- M4A1 ve altında T40 bomba atar: AK ile aynı özellikler, sağ tıkla bomba, etkisi el bombası gibi.
+- Klasördeki yeni ses ve silahlar incelensin.
+- Çift Uzi: hasar AK / 2, her biri AK × 2 hız.
+- Ağır makineli: 100 mermi, hasar AK × 1,5, hız AK, koşma yavaş.
+- Tur sırasında:
+  - Çift Uzide kollar öne uzansın.
+  - Kahramanın çenesi aşağı uzamış görünüyor.
+
+**Yapılan:**
+- **M4A1 · T40:** sahibin modeli. Sağ tıkla 40 mm bomba atıyor (6 adet, el bombası patlaması). M4A1 eldeyken el bombası `G` ile atılıyor.
+- **Çift Uzi:** CC0 Mac-10 modeliyle, iki elde. Sırayla ateş ediyor; iki kol öne uzanmış.
+- **Ağır makineli:** kodla çizildi, 100 mermi, hareket hızı %72.
+- **Silah sesleri:** üç yeni silaha Cyber Apps paketinden (kaynak gösterildi).
+- **Taşıyıcı zombiler:** yeni silahları taşıyıp düşürüyor.
+- **Çene:** baş dikleştirmesinin büyük kısmı artık boyunda; çene doğal duruyor.
+- **Reddedilen:** Negev/MG38 zip'i Call of Duty'den sökülmüş, kullanılmadı. Oyundaki "SAKIN MG38" adı "Hafif makineli" oldu.
+
+**Testler:** yeni weapons15 35/35, bütün regresyonlar temiz, exe duman testi temiz.
+
+**Exe:** `Brassfall_tur15.exe`.
+
+**Onayın gereken:** M4A1 modelinin lisansı.
+
+**Sıradaki öneri:** fotoğraftaki gibi zeytinlik zemini olan "Zeytinlik" haritası.

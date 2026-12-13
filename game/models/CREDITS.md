@@ -22,3 +22,13 @@ into two WebP textures: `_albedo` (diffuse × ambient occlusion, metallic in alp
 | utility_b | [Utility Box 02](https://polyhaven.com/a/utility_box_02) | 6268 → 720 |
 | hydrant | [Fire Hydrant](https://polyhaven.com/a/fire_hydrant) (aged variant) | 22888 → 1430 |
 | lpg | [Small LPG Tank](https://polyhaven.com/a/small_lpg_tank) | 15042 → 938 |
+
+# Weapons
+
+| File | Source | Licence | Triangles (source → game) |
+|---|---|---|---|
+| m4a1 | "M4A1 pack.zip" supplied by the project owner (`М4А1 texture.fbx` and `Image_0.png`, made in Blender 4.2; the single `Mesh_0`/`Material_0` layout looks like an AI-generated model). Turned to face -Z, scaled to 0.84 m, reduced with meshoptimizer; no normal or roughness map was supplied, so the surface map is flat at roughness 0.55 | Owner-supplied; licence to be confirmed by the owner before release | 183404 → 11462 |
+| uzi | Mac-10 (`SM_MAC10.fbx` and its PBR maps) from "Classic Weapons Pack" v1.3 by Stein Games, `license.txt`: "The license is CC0 1.0". Used for both of the "Çift Uzi" pistols: no CC0 Uzi model was found, and the Mac-10 has the same compact machine-pistol shape | CC0 1.0 | 12694 → 6346 |
+
+The heavy machine gun, the T40 launcher and its 40 mm round are built in code (`game/heavy_weapons.gd`).
+The "MG-negev-ng7.zip" model in the owner's folder was not used: it contains a model ripped from a commercial game.

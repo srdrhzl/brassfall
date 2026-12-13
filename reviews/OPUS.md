@@ -1553,3 +1553,116 @@ Oynanabilir exe: `Brassfall_tur14b_ak640.exe`. Elle oynayarak kontrol etmedim.
 **Oyun içi kontrol:** liman haritasında ateşten 2 kare sonraki görüntüler incelendi (`4_sacma_hizasi_pompali.png`, `5_mermi_hizasi_ak.png`). Pompalı saçmaları alevin ortasından yelpaze halinde çıkıyor.
 
 Oynanabilir exe: `Brassfall_tur14d.exe`. Elle oynayarak kontrol etmedim.
+
+## Tur 15: M4A1 + T40 bomba atar, Çift Uzi, Ağır makineli; çift Uzi duruşu; kahramanın çenesi
+
+**İstek (kullanıcının sözleri):**
+- "indirilenlerde brasfall isim li oyunun kalsörü var. silahlar klasorünün içinde m4a1 var onuda ekleyelim ama altına t40 bomba atarda ekle onun. ak 47 ile aynı özelliklerie sahip olsun. sadece sağ tusla t40 moba atabilsin .el bombası gibi olsun etkileri"
+- "brassfall kalsoründe yeni sesler ve silahlar koydum . bak bakalım işine yarayan bişi varmı"
+- "yeni silahta koyalım çift silah gelsin double uzi iki elinde uzi olsun . damage - ak47 /2 fire rate - ak 47 x2 (iki adet uzi olacak her biri için)"
+- "brassfall kalsöründe bir de ağır makineli olacaktıç. onuda kontrol edelim. 100 mermili olsun oda damage - ak 47 *1.5 firerate - ak 47 ağır bir silah olduğu için kosma hızı düşsün"
+- Tur sırasında: "çift uzilerde eller vücudun içine cekilmesin karsıya uzatılmış sekilde dursun eller."
+- Tur sırasında, ekran görüntüsüyle: "adamın yüzü ceneye doğru çok uzun cenesi erişiyim asağıya büzülmüş gibi duruyor."
+
+### Klasördeki dosyaların incelemesi
+
+| Dosya | Karar | Neden |
+|---|---|---|
+| `M4A1 pack.zip` (М4А1 texture.fbx, Image_0.png) | Kullanıldı (`m4a1`) | Sahibin verdiği model. Lisansı belirtilmemiş, büyük ihtimalle yapay zekâ ile üretilmiş. **Sahibin onayı gerekiyor**; CREDITS'e yazıldı. |
+| `MG-negev-ng7.zip` | **Kullanılmadı** | İçinde `call-of-duty-mwii-2022-sakin-mg38.zip` var: oyundan sökülmüş, telif hakkı korumalı. Aynı sebeple eski "SAKIN MG38" adı da oyundan çıkarıldı ("Hafif makineli"). |
+| Stein Games Classic Weapons Pack v1.3 | Mac-10 kullanıldı (`uzi`) | CC0. Pakette Uzi yok; iki Uzi için en yakın CC0 makineli tabanca Mac-10. |
+| Cyber Apps "SFX Packs" Gun Pack v1 (https://cyberofficial.itch.io/sfx-pack) | M4A1, Uzi, ağır makineli sesleri | "free to use where ever, just give credit". Resmî lisans metni yok; `game/sfx/CREDITS.md`'ye kaynak ve şart yazıldı. |
+| `sounds.zip` | Kullanılmadı | CC0, ama işe yarar silah sesi yok. |
+| `audio.zip` | Kullanılmadı | Lisans bilgisi yok. |
+
+Ağır makineli, T40 ve 40 mm mermi için CC0 model bulunamadı (Poly Pizza seçenekleri CC-BY 3.0). Bu üçü kodla çizildi (`game/heavy_weapons.gd`).
+
+### Silahlar
+
+Hepsi tüfek yuvasında (2. silah) AK-47'nin yerini alıyor. Yerden alınıyor: yeni taşıyıcı zombiler bu silahları elinde taşıyor ve ölünce düşürüyor (`CarrierGear.ORDER = M4A1, RPG, Uzi, el bombası, ağır makineli`).
+
+| Silah | Şarjör | Hasar | Atış hızı | Diğer |
+|---|---|---|---|---|
+| AK-47 (karşılaştırma) | 24 | 5 | 1,175 | |
+| M4A1 · T40 | 24 | 5 (= AK) | 1,175 (= AK) | Sağ tık: T40 40 mm bomba. Alınca 6 bomba, 1 sn aralık. Balistik uçuş, yere ya da düşmana çarpınca el bombası patlaması. |
+| Çift Uzi | 64 | 2,5 (= AK / 2) | 4,7: her Uzi AK × 2, iki Uzi sırayla, toplam AK × 4 | Sağ ve sol namludan sırayla ateş. Doldurma × 1,2. |
+| Ağır makineli | 100 | 7,5 (= AK × 1,5) | 1,175 (= AK) | Elindeyken hareket hızı × 0,72 (koşma dahil). Doldurma × 1,9. |
+
+- **T40 ve el bombası çakışması:** sağ tık eskiden el bombası atıyordu. M4A1 eldeyken sağ tık yalnızca T40 atıyor; el bombası `G` tuşu ya da gamepad'de yön tuşu aşağı ile atılıyor. Diğer silahlarda sağ tık eskisi gibi el bombası.
+- **HUD:** "BOMBA ×n · T40 ×n".
+- **Modeller:**
+  - M4A1: 183 bin üçgenden 11,5 bine indirildi, 1024 piksel doku.
+  - Mac-10: 6,3 bin üçgen.
+  - Ağır makineli, kodla çizildi:
+    - namlu, alev gizleyici, gaz borusu, ısı kalkanı
+    - katlı iki ayak, taşıma kolu
+    - kutu, mermi kuşağı, dipçik
+
+### Çift Uzi duruşu (kullanıcı isteği)
+
+- **Önce:** sağ Uzi tüfek animasyonundaki sağ elde, göğsün önündeydi; sol Uzi onun 30 cm solunda duruyordu. Eller vücuda yakındı.
+- **Şimdi (`MocapHero.hold_dual`):**
+  - İki Uzi de bileğe oturan birer çerçeve. Çerçeveler göğüs kemiğine bağlı, üst gövde ile nişan alıyor.
+  - Her bilek kendi omzunun önüne, kol boyunun %90'ı kadar ileri yerleştiriliyor (biraz aşağı, biraz içe).
+  - İki kol için iki kemik IK. Dirsek aşağı ve dışa bakıyor.
+  - Sol el, sağ elin tutuşunun aynası.
+- **Ölçüm:** sağ kol boyunun %95'i, sol kol %88'i kadar uzanmış. Bilekler Uzi kabzasında (fark < kol boyunun %2'si).
+
+### Kahramanın çenesi (kullanıcı isteği)
+
+- **Sebep:** `_level_head`, koşu ve nişan animasyonunda öne eğilen başı dikleştirmek için bütün dönüşü baş kemiğine veriyordu. Çene ve boyun derisi kısmen boyun kemiğine bağlı. Baş dönünce bu deri geride kalıyor, çene aşağı ve öne doğru uzamış gibi görünüyordu.
+- **Düzeltme:** aynı düzeltme artık boyun ve baş arasında paylaştırılıyor: %85 boyun, %15 baş (`NECK_SHARE`). Çene ve boyun derisi yüzle birlikte dönüyor.
+- **Karşılaştırma:** `9_yuz_once_sonra.png` (üstte yandan, altta 3/4 açı; solda önce, sağda sonra).
+  - 0,6 ve 0,85 oranları denendi. 0,85'te yan profil doğal.
+  - Doku ve model değişmedi.
+
+### Testler
+
+Yeni `tests/opus/weapons15.gd`, 35 kontrol:
+- İstatistiklerin AK'ye oranı.
+- M4A1'in yerden alınması ve 6 T40 bombası.
+- Sağ tık: T40 ateşleniyor, el bombası atılmıyor. T40, 10 m'deki zombiyi öldürüyor.
+- Uzi: 0,5 sn'de 21 mermi; sol 11, sağ 10 namludan, sırayla.
+- Kolların uzanma oranı.
+- Ağır makineli:
+  - 100 mermi.
+  - Hız 3,74 m/sn (AK ile 4,97).
+  - Doldurma 2,62 sn.
+- M4A1 yokken T40 atılmıyor.
+- 3 taşıyıcının silahı.
+
+| Test | Sonuç |
+|---|---|
+| weapons15 (yeni) | 35/35 |
+| v17 | 65/65 |
+| wounds | 19/19 |
+| default_map | 18/18 |
+| matrix | 16/16 |
+| power_ups | 16/16 |
+| fire | 10/10 |
+| ak_sound | 13/13 |
+| opus_perks | 17/17 |
+| bonus | 10 öldürme |
+| rpgfire | 16 öldürme |
+| pellet_align | 2/2 |
+| Derleme kontrolü (run, heavy_weapons, carrier_gear, mocap_hero, main) | 0 hata |
+| Oyun exe'si duman testi | `--quit-after 900`, çıkış 0, betik hatası yok |
+
+Regresyonların tamamı son kodla (çift Uzi duruşu ve boyun düzeltmesi dahil) yeniden koşuldu.
+
+### Oyun içi kontrol
+
+- Liman haritasında yakın çekimler incelendi:
+  - M4A1 elde.
+  - Çift Uzi önden ve üstten: kollar uzanmış.
+  - Ağır makineli elde.
+  - Taşıyıcılar ve düşen silahlar.
+- 26 sn'lik video kaydedildi (`--write-movie`): M4A1'i alma, ateş, sürüye iki T40, Çift Uzi ile sıralı ateş, ağır makineli ile koşarken ateş.
+
+Oynanabilir exe: `Brassfall_tur15.exe`. Elle oynayarak kontrol etmedim.
+
+### Sahibin onayı gereken konular
+
+- M4A1 modelinin lisansı.
+- Cyber Apps seslerinin "kaynak göstererek kullan" şartı (CREDITS'te gösterildi).
+- AK sesleri (önceki turdan, hâlâ açık).

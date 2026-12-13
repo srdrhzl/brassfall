@@ -31,6 +31,11 @@ var head_index := -1
 var head_bind := Basis.IDENTITY
 var head_original := Quaternion.IDENTITY
 var head_adjusted := false
+## The neck above the chest: it takes NECK_SHARE of the head-levelling turn, so the jaw and chin
+## skin (bound partly to the neck) turn with the face instead of being dragged into a long snout.
+var neck_index := -1
+var neck_original := Quaternion.IDENTITY
+const NECK_SHARE := 0.85
 var feet := PackedInt32Array()
 var foot_down := PackedByteArray([0, 0])
 var backpedaling := false
@@ -50,6 +55,12 @@ var launcher_basis := Basis.IDENTITY
 var arm_bones := PackedInt32Array()
 var arm_saved: Array[Quaternion] = []
 var arms_posed := false
+## The dual pistols [right, left], held out at arm's length (see hold_dual).
+var dual_guns: Array = []
+var dual_basis := Basis.IDENTITY
+var grip_turn := Basis.IDENTITY
+## How far out the wrists go, as a share of the arm's length: nearly straight arms.
+const DUAL_REACH := 0.9
 const LAUNCHER_REST := Vector3(0.0, 0.0, 0.10)
 const SHOULDER_LIFT := 0.10
 const SHOULDER_SIDE := 0.035
@@ -96,6 +107,8 @@ static func attach(actor: Node3D) -> Node3D:
 		return null
 	hero.head_index = outfit.skin.get_bind_bone(5)
 	hero.head_bind = outfit.skin.get_bind_pose(5).basis
+	if hero.head_index >= 0:
+		hero.neck_index = hero.skeleton.get_bone_parent(hero.head_index)
 	hero._build_animation(source)
 	hero.left_arm = hero.skeleton.find_bone("LeftArm")
 	hero.left_elbow = hero.skeleton.find_bone("LeftForeArm")
@@ -234,6 +247,7 @@ func move(step: Vector3, jogging: bool, delta: float, yaw_rate := 0.0) -> void:
 	_level_head()
 	_sync_weapon_mount()
 	_hold_launcher()
+	_hold_dual()
 	_step_contacts(speed)
 
 
@@ -260,7 +274,7 @@ func rotate_upper_body(swing: Basis) -> void:
 	_rotate_bone(upper_spine, delta_rotation)
 	if is_instance_valid(held_mag):
 		held_mag.visible = rifle.visible and reach>0.18
-	if reach>0.0 and not reload_applied and left_arm>=0 and left_elbow>=0 and not _carrying():
+	if reach>0.0 and not reload_applied and left_arm>=0 and left_elbow>=0 and not _carrying() and not _dual_held():
 		arm_rest = skeleton.get_bone_pose_rotation(left_arm)
 		elbow_rest = skeleton.get_bone_pose_rotation(left_elbow)
 		var across := (skeleton_axes.inverse()*shoulder_axis).normalized()
@@ -270,11 +284,14 @@ func rotate_upper_body(swing: Basis) -> void:
 	_level_head()
 	_sync_weapon_mount()
 	_hold_launcher(reach)
+	_hold_dual()
 
 
 func _restore_head() -> void:
 	if head_adjusted:
 		skeleton.set_bone_pose_rotation(head_index, head_original)
+		if neck_index >= 0:
+			skeleton.set_bone_pose_rotation(neck_index, neck_original)
 		head_adjusted = false
 
 
@@ -283,9 +300,16 @@ func _level_head() -> void:
 		return
 	_restore_head()
 	head_original = skeleton.get_bone_pose_rotation(head_index)
+	if neck_index >= 0:
+		neck_original = skeleton.get_bone_pose_rotation(neck_index)
 	var up := (skeleton.get_bone_global_pose(head_index).basis * head_bind).y.normalized()
 	var vertical := (skeleton.global_basis.inverse() * Vector3.UP).normalized()
-	_rotate_bone(head_index, Quaternion.IDENTITY.slerp(Quaternion(up, vertical), 0.78))
+	var turn := Quaternion.IDENTITY.slerp(Quaternion(up, vertical), 0.78)
+	if neck_index >= 0:
+		var neck_turn := Quaternion.IDENTITY.slerp(turn, NECK_SHARE)
+		_rotate_bone(neck_index, neck_turn)
+		turn = turn * neck_turn.inverse()
+	_rotate_bone(head_index, turn)
 	head_adjusted = true
 
 
@@ -338,6 +362,76 @@ func carry_launcher(node: Node3D) -> void:
 		for name in ["RightArm", "RightForeArm", "RightHand", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder"]:
 			arm_bones.append(skeleton.find_bone(name))
 	_hold_launcher()
+
+
+## Dual pistols: both guns ride the chest like the launcher does, aimed with the upper body, and
+## both arms reach out almost straight to them. `right` and `left` are frames whose origin is the
+## wrist; pass null to put them away.
+func hold_dual(right: Node3D, left: Node3D) -> void:
+	if right == null or left == null:
+		if not dual_guns.is_empty():
+			_release_arms()
+		dual_guns.clear()
+		return
+	if arm_bones.is_empty():
+		for name in ["RightArm", "RightForeArm", "RightHand", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder"]:
+			arm_bones.append(skeleton.find_bone(name))
+	if dual_guns.is_empty() or dual_guns[0] != right:
+		var chest := _chest_basis()
+		var held := (skeleton.global_transform.affine_inverse() * weapon_mount.global_transform).basis.orthonormalized()
+		dual_basis = chest.inverse() * held
+		# The hand's turn relative to the gun, as the right hand holds the rifle.
+		grip_turn = (held.inverse() * skeleton.get_bone_global_pose(arm_bones[2]).basis.orthonormalized()).orthonormalized()
+	for gun in [right, left]:
+		if gun.get_parent() != skeleton:
+			gun.reparent(skeleton, false)
+	dual_guns = [right, left]
+	_hold_dual()
+
+
+func _dual_held() -> bool:
+	return dual_guns.size() == 2 and is_instance_valid(dual_guns[0]) and dual_guns[0].visible and arm_bones.size() == 7 and not arm_bones.has(-1)
+
+
+func _chest_basis() -> Basis:
+	if upper_spine >= 0:
+		return skeleton.get_bone_global_pose(upper_spine).basis.orthonormalized()
+	return Basis.IDENTITY
+
+
+# Each wrist goes out in front of its shoulder at DUAL_REACH of the arm's length, a little low and
+# a little toward the middle; the gun's frame sits on the wrist and the elbow points down and out.
+func _hold_dual() -> void:
+	if not _dual_held() or _carrying():
+		return
+	_release_arms()
+	arm_saved.clear()
+	for bone in arm_bones:
+		arm_saved.append(skeleton.get_bone_pose_rotation(bone))
+	arms_posed = true
+	var axes := (_chest_basis() * dual_basis).orthonormalized()
+	var forward := -axes.z
+	var down := -axes.y
+	var mirror := Basis(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, 1))
+	for side in 2:
+		var upper: int = arm_bones[0 + side * 3]
+		var lower: int = arm_bones[1 + side * 3]
+		var hand: int = arm_bones[2 + side * 3]
+		var shoulder := skeleton.get_bone_global_pose(upper).origin
+		var other := skeleton.get_bone_global_pose(arm_bones[3 - side * 3]).origin
+		var inward := (other - shoulder).normalized()
+		var elbow_at := skeleton.get_bone_global_pose(lower).origin
+		var length := shoulder.distance_to(elbow_at) + elbow_at.distance_to(skeleton.get_bone_global_pose(hand).origin)
+		var wrist := shoulder + forward * length * DUAL_REACH + down * length * 0.14 + inward * length * 0.10
+		var gun: Node3D = dual_guns[side]
+		gun.transform = Transform3D(axes, wrist)
+		_reach(upper, lower, hand, wrist, shoulder - inward * length * 0.35 + down * length * 0.6)
+		# Close the hand on the grip: the right hand as on the rifle, the left one mirrored.
+		var wanted := axes * grip_turn
+		if side == 1:
+			wanted = (axes * mirror * axes.inverse()) * wanted * mirror
+		var now := skeleton.get_bone_global_pose(hand).basis.orthonormalized()
+		_rotate_bone(hand, (wanted.orthonormalized() * now.inverse()).get_rotation_quaternion())
 
 
 func _carrying() -> bool:
