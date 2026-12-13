@@ -18,7 +18,8 @@ func verify():
 	main._start()
 	var r=main.run
 	r.set_physics_process(false)
-	check(is_equal_approx(r.RATE_FACTOR[r.Loadout.AR]/2.0, 0.8),"AK rate 80 percent")
+	# Round 14: the owner asked for the AK to fire at its recording's tempo (0.0936 s a round, was 1.6).
+	check(is_equal_approx(r.RATE_FACTOR[r.Loadout.AR], 1.175),"AK rate matches its recording")
 	check(r.final_wave==30,"last selectable wave")
 	var hero=r.player.mocap
 	hero.move(Vector3.ZERO,false,1.0/60,2.0)

@@ -57,7 +57,8 @@ enum Loadout { HEAVY_SHOTGUN, AR, MICRO_SMG, SMG, SCOPED_AR, MG, ROCKET, TURRET,
 const LOADOUT_NAMES := ["SPAS-12", "AK-47", "MAC-10", "PP-19-01 Vityaz", "Dürbünlü AR", "SAKIN MG38", "RPG-7", "Sabit taret", "G18", "Desert Eagle", "Çift namlulu", "Av tüfeği"]
 const CAPACITY := [8, 24, 32, 30, 24, 60, 1, 60, 17, 7, 2, 5]
 const DAMAGE_POINTS := [10, 5, 2, 4, 6, 6, 10, 10, 5, 5, 10, 10]
-const RATE_FACTOR := [1.0, 1.6, 3.0, 2.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0]
+## The AK-47 (AR) fires at the tempo of its recording, one round every 0.0936 s (about 640 a minute).
+const RATE_FACTOR := [1.0, 1.175, 3.0, 2.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0]
 const BLAST_RADIUS := 5.0
 # RPG-7: the blast covers one circle of 20 honeycomb cells; the fireball is a fuel barrel's.
 const ROCKET_RADIUS := 4.2

@@ -10,6 +10,7 @@ var fails := 0
 var events := {}
 var max_hold_position := 0.0
 var tail_seen := false
+var hold_shots := 0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -68,6 +69,11 @@ func _process(delta: float) -> void:
 		Input.action_press("fire")
 	if clock > 2.3 and clock < 4.5 and r.ak_auto_voice.playing:
 		max_hold_position = maxf(max_hold_position, r.ak_auto_voice.get_playback_position())
+	if _once("rate_a", 2.5):
+		hold_shots = r.shots_fired
+	if _once("rate_b", 4.0):
+		var per_round := 1.5 / float(r.shots_fired - hold_shots)
+		check(absf(per_round - 0.0936) < 0.006, "the AK fires at the recording's tempo (%.4f s a round)" % per_round)
 	if _once("hold_check", 2.4):
 		check(r.ak_auto_voice.playing, "held fire runs the full-auto take")
 	if _once("release", 4.5):

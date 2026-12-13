@@ -460,3 +460,15 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 **Exe:** `Brassfall_tur14_matrix_ak.exe`.
 
 **Teyit gerekiyor:** AK ses dosyalarının lisansı. `CREDITS.md`'de "proje sahibi tarafından verildi" yazıyor.
+
+## Tur 14b
+
+**İstenen:** AK'nin atış hızını ses kaydının temposuna düşür.
+
+**Yapılan:**
+- AK artık dakikada yaklaşık 640 atış yapıyor (önce yaklaşık 870). Ses ve namlu ateşi aynı tempoda; AK'nin saniyedeki hasarı yaklaşık %26 azaldı.
+- v16 ve v17 testlerindeki eski "AK rate 80 percent" kontrolü yeni değere güncellendi.
+
+**Testler:** hepsi temiz.
+
+**Exe:** `Brassfall_tur14b_ak640.exe`.

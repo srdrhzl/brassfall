@@ -1470,3 +1470,24 @@ Yeni senaryolar:
 - AK ses videosu sesli kaydedildi.
 
 Oynanabilir exe: `Brassfall_tur14_matrix_ak.exe`. Elle oynayarak kontrol etmedim.
+
+## Tur 14b: AK atış hızı kayıttaki tempoya indirildi
+
+**İstek:** "Evet, düşür". Bu, AK'nin atış hızını ses kaydının temposuna indirme önerisine verilen cevap.
+
+**Değişiklik:** `run.gd` içinde `RATE_FACTOR[AR]` 1.6'dan 1.175'e indi. Bir mermi artık 0,0936 sn'de çıkıyor (dakikada yaklaşık 640), önceden 0,069 sn'deydi (dakikada yaklaşık 870). Bu aralık, `ak47_auto.mp3` kaydındaki atış arası boşluklardan ölçüldü: (0,795 − 0,14) / 7 = 0,0936 sn. Ses ve namlu ateşi artık aynı tempoda. Saniyedeki AK hasarı yaklaşık %26 düştü.
+
+Diğer bonus silahlar (SMG, Mikro SMG ve benzerleri) kendi hızlarında kaldı.
+
+**Test güncellemesi:** `tests/v16_verify.gd` ve `tests/v17_verify.gd` içindeki "AK rate 80 percent" kontrolü eski tasarımı (1.6) sabitliyordu. İstek bunu değiştirdiği için kontrol yeni değere (1.175) güncellendi ve gerekçesi yorum olarak yazıldı.
+
+| Test | Sonuç |
+|---|---|
+| ak_sound | 13/13. Yeni kontrol: basılı tutunca mermi başına 0,0938 sn. |
+| Kaydedilen ses izi | Darbe periyodu 0,095 sn (5 ms çözünürlükle), oyundaki tempoyla eşleşiyor. Basılı tutarken seviyede boşluk yok. |
+| v17 | 65/65 (güncellenen kontrolle) |
+| opus_perks, default_map, wounds, matrix, power_ups, fire | hepsi fails=0 |
+| bonus | 12 öldürme |
+| Oyun exe'si duman testi | `--quit-after 900`, çıkış 0, betik hatası yok |
+
+Oynanabilir exe: `Brassfall_tur14b_ak640.exe`. Elle oynayarak kontrol etmedim.
