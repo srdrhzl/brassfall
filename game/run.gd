@@ -364,6 +364,23 @@ var footsteps := preload("res://game/footsteps.gd").new()
 var rifle_drop_model: Node3D
 var extraction_marker: Node3D
 var shot_voices: Array[AudioStreamPlayer] = []
+## AK-47: the player's own recordings, played as they are. A single pull plays the single shot;
+## held fire runs the full-auto take, looping its steady middle between shots, and letting go
+## jumps at the next gap between shots to the take's own last round and echo.
+const AK_SINGLE := "res://game/sfx/ak47_single.mp3"
+const AK_AUTO := "res://game/sfx/ak47_auto.mp3"
+## Gaps between rounds in ak47_auto.mp3 (seconds), measured from the recording.
+const AK_GAPS := [0.14, 0.23, 0.325, 0.42, 0.515, 0.61, 0.70, 0.795]
+const AK_ENTRY := 0.14
+const AK_LOOP_START := 0.23
+const AK_LOOP_END := 0.795
+const AK_TAIL := 0.89
+## No round for this long ends the burst.
+const AK_BURST_GAP := 0.16
+var ak_auto_voice: AudioStreamPlayer
+var ak_burst := 0
+var ak_quiet := 0.0
+var ak_end_at := -1.0
 var impact_voice: AudioStreamPlayer2D
 var splash_voice: AudioStreamPlayer2D
 var reload_sound: AudioStreamPlayer
@@ -604,6 +621,7 @@ func _warm_effects() -> void:
 	combat_glow.set("_pressure", kept_heat)
 	for voice in shot_voices:
 		voice.stop()
+	_silence_ak()
 	ammo = kept_ammo
 	salvo = kept_salvo
 	shots_fired = kept_shots
@@ -633,6 +651,7 @@ func _exit_tree() -> void:
 	InfectedCreatures.release()
 	for voice in shot_voices:
 		voice.stop()
+	_silence_ak()
 	for voice in [reload_sound, relay_sound, impact_voice, splash_voice]:
 		if is_instance_valid(voice):
 			voice.stop()
@@ -708,6 +727,7 @@ func _physics_process(delta: float) -> void:
 		_interact()
 		if ended: return
 	_process_weapon(delta)
+	_tend_ak_sound(delta)
 	if ended:
 		return
 	_process_wave(delta)
@@ -1078,7 +1098,10 @@ func _fire() -> void:
 	combat_glow.shot_fired(rifle)
 	fire_delay += (0.90 if loadout == Loadout.ROCKET else float(SHOT_INTERVALS[selected_weapon])) / float(RATE_FACTOR[loadout]) / _rate_scale()
 	recoil = 0.46 if rifle else 1.0
-	shot_voices[selected_weapon].play()
+	if rifle:
+		_ak_round()
+	else:
+		shot_voices[selected_weapon].play()
 	var muzzle := _weapon_muzzle()
 	var shot_direction := muzzle.direction_to(weapon_target) if aiming_at_cursor else -muzzle_marker.global_basis.z.normalized()
 	if aiming_at_cursor and aiming_at_empty_space:
@@ -1234,16 +1257,18 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 func _process_projectiles(delta: float) -> void:
 	for index in range(projectiles.size() - 1, -1, -1):
 		var projectile := projectiles[index]
+		# Bullet time slows every round in flight to a crawl the eye can follow.
+		var flight: float = delta * power_ups.projectile_time(projectile.speed, projectile.loadout == Loadout.ROCKET)
 		if projectile.loadout == Loadout.ROCKET:
-			if not _advance_rocket(projectile, delta):
+			if not _advance_rocket(projectile, flight):
 				projectiles.remove_at(index)
 			continue
 		if projectile.dragon:
-			projectile.flame_clock -= delta
+			projectile.flame_clock -= flight
 			if projectile.flame_clock <= 0.0:
 				projectile.flame_clock = 0.03 if projectile.pellet_count == 1 else 0.06
 				rocket_fx.flame_lick(projectile.position, projectile.direction)
-		var remaining_time := delta
+		var remaining_time := flight
 		while remaining_time > 0.0:
 			var speed := projectile.speed
 			var previous_distance := projectile.traveled
@@ -1313,6 +1338,9 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 		var tail := projectile.segment_origin
 		if _is_shotgun(projectile.loadout) or projectile.loadout == Loadout.AR:
 			tail = projectile.position.move_toward(tail, PELLET_TRACE_LENGTH)
+		if power_ups.slow_blend > 0.5:
+			# In bullet time the streak is a short wake behind the slug, not a line from the muzzle.
+			tail = projectile.position.move_toward(tail, PowerUps.TAIL)
 		projectile.tracer.draw_segment(tail, projectile.position)
 		combat_glow.move_projectile(projectile.tracer.get_instance_id(), projectile.position, direction)
 	if not beast.is_empty():
@@ -2073,6 +2101,9 @@ func _play_hit(fighter: Fighter) -> void:
 
 
 func _prepare_wave() -> void:
+	# A stage brings every power-up once: each survival wave, each story chapter.
+	if power_ups != null and (mode == "survival" or wave == 1):
+		power_ups.begin_stage()
 	wave_spawned = 0
 	packs_spawned = 0
 	wave_kills = 0
@@ -3513,11 +3544,15 @@ func _create_audio() -> void:
 	pump_voice.volume_db = -7
 	for rifle: bool in [false, true]:
 		var voice := AudioStreamPlayer.new()
-		voice.stream = Assets.sound("res://game/art/pump_trial/ak_acik_alan.wav") if rifle else Assets.sound("res://game/art/pump_trial/shot.mp3")
-		voice.volume_db = -9.5 if rifle else -7.0
+		voice.stream = Assets.sound(AK_SINGLE) if rifle else Assets.sound("res://game/art/pump_trial/shot.mp3")
+		voice.volume_db = 0.0 if rifle else -7.0
 		voice.max_polyphony = 4
 		add_child(voice)
 		shot_voices.append(voice)
+	ak_auto_voice = AudioStreamPlayer.new()
+	ak_auto_voice.stream = Assets.sound(AK_AUTO)
+	ak_auto_voice.volume_db = 0.0
+	add_child(ak_auto_voice)
 	var launch_voice := AudioStreamPlayer.new()
 	launch_voice.stream = Synth.rocket_launch()
 	launch_voice.volume_db = -4.0
@@ -3942,6 +3977,55 @@ func _power_up_started(kind: int) -> void:
 
 func _power_up_ended(_kind: int) -> void:
 	pass
+
+
+## One AK round: the first of a pull is the single shot, the second starts the full-auto take.
+func _ak_round() -> void:
+	ak_burst += 1
+	ak_quiet = 0.0
+	if ak_burst == 1:
+		shot_voices[1].play()
+	elif ak_burst == 2 or not ak_auto_voice.playing or ak_end_at >= 0.0:
+		ak_end_at = -1.0
+		ak_auto_voice.play(AK_ENTRY)
+
+
+func _tend_ak_sound(delta: float) -> void:
+	if ak_burst == 0 and ak_end_at < 0.0:
+		return
+	ak_quiet += delta
+	var at := ak_auto_voice.get_playback_position() if ak_auto_voice.playing else 0.0
+	if ak_burst > 0 and ak_quiet > AK_BURST_GAP:
+		# Fire stopped: finish at the next gap between rounds with the take's own ending.
+		ak_burst = 0
+		ak_end_at = -1.0
+		if ak_auto_voice.playing and at < AK_TAIL:
+			ak_end_at = AK_TAIL
+			for gap: float in AK_GAPS:
+				if gap >= at:
+					ak_end_at = gap
+					break
+	if not ak_auto_voice.playing:
+		ak_end_at = -1.0
+		return
+	if ak_end_at >= 0.0:
+		if at >= ak_end_at:
+			ak_end_at = -1.0
+			if at < AK_TAIL:
+				ak_auto_voice.play(AK_TAIL)
+	elif ak_burst > 0 and at >= AK_LOOP_END:
+		ak_auto_voice.play(AK_LOOP_START)
+
+
+func _silence_ak() -> void:
+	ak_burst = 0
+	ak_end_at = -1.0
+	if is_instance_valid(ak_auto_voice):
+		ak_auto_voice.stop()
+
+
+func is_rocket_round(projectile: Projectile) -> bool:
+	return projectile.loadout == Loadout.ROCKET
 
 
 ## An artillery shell lands on a smoke marker.

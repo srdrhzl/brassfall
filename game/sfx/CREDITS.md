@@ -1,6 +1,6 @@
 # Sound credits
 
-All files in this folder are CC0 1.0 (public domain). Attribution is not required; sources
+All files in this folder except ak47_* are CC0 1.0 (public domain). Attribution is not required; sources
 are listed so they can be checked. Files were trimmed, converted to mono 44.1 kHz Ogg Vorbis
 and loudness-normalised.
 
@@ -10,3 +10,4 @@ and loudness-normalised.
 | step_blood_* | "25 CC0 mud SFX", https://opengameart.org/content/25-cc0-mud-sfx | CC0 1.0 |
 | step_body_* | "Squish sounds effects", https://opengameart.org/content/squish-sounds-effects | CC0 1.0 |
 | stomp_body_* | "8 wet squish, slurp impacts", https://opengameart.org/content/8-wet-squish-slurp-impacts | CC0 1.0 |
+| ak47_single.mp3, ak47_auto.mp3 | Supplied by the project owner (files "ak 47 sh.mp3" and "ak 47 FS.mp3"), copied byte for byte: no trimming, conversion or effects | Owner-supplied; licence to be confirmed by the owner before release |

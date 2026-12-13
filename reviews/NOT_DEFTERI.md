@@ -428,3 +428,35 @@ Bu dosya, Opus'tan istenenleri ve Opus'un yaptıklarını kronolojik olarak tuta
 **Exe:** `Brassfall_tur12_perk_powerup.exe`.
 
 **Sorulacak:** "Yedek Silah"ı eş zamanlı ateş olarak yorumladım. Başka türlü istenirse değiştiririm.
+
+---
+
+## Tur 14
+
+**İstenen:**
+1. Matrix gibi ağır çekim, mermilerim de ağır çekimde gitsin.
+2. Her aşamada bütün power-up'lar sırayla birer kez çıksın.
+3. Perk kartları biraz küçülsün.
+4. AK-47 sesleri verdiğim iki dosya olsun, üstüne efekt eklenmesin.
+
+**Yapılan:**
+- **Ağır çekim:**
+  - mermiler 17 m/sn hızla süzülüyor;
+  - pirinç mermi gövdesi ve arkasında genişleyen hava halkaları var;
+  - ekran yeşile çekiliyor, sesler kalınlaşıyor;
+  - giriş ve çıkış yumuşak.
+- **Sıra:** her dalgada (hikâyede her bölümde) Ağır Çekim → Kalkan → Toplu Felç → Ejder Nefesi → Topçu Ateşi geliyor. İlki 5. sn'de, sonra 9'ar sn arayla.
+- **Perk'ler:** önce hiç görülmeyenler geliyor; 20 perk'ün hepsi 7 seçimde görülüyor.
+- **Kartlar:** %22 küçük.
+- **AK-47:**
+  - tek tık `sh`, basılı tutunca `FS`;
+  - `FS` atış aralarındaki boşluklardan döngüleniyor, bırakınca kaydın kendi sonu çalıyor;
+  - dosyalar birebir aynı; filtre, yankı, ses seviyesi ya da perde değişikliği yok.
+
+**Testler:**
+- Yeni `matrix` testi 17/17, yeni `ak_sound` testi 12/12.
+- Regresyon (v17, wounds, default_map, perks, fire, bonus, rpgfire, power_ups) temiz.
+
+**Exe:** `Brassfall_tur14_matrix_ak.exe`.
+
+**Teyit gerekiyor:** AK ses dosyalarının lisansı. `CREDITS.md`'de "proje sahibi tarafından verildi" yazıyor.

@@ -57,6 +57,8 @@ var xp := 0.0
 var pending := 0
 var ranks := {}
 var taken: Array[String] = []
+## How often each perk has been offered this run, so every one comes round.
+var shown := {}
 
 
 ## Experience needed to go from this level to the next.
@@ -104,6 +106,13 @@ func offer_count() -> int:
 
 ## Different perks to choose from, spread over the groups where possible.
 func offer(rng: RandomNumberGenerator) -> Array[String]:
+	var picks := _offer_picks(rng)
+	for id in picks:
+		shown[id] = int(shown.get(id, 0)) + 1
+	return picks
+
+
+func _offer_picks(rng: RandomNumberGenerator) -> Array[String]:
 	var count := offer_count()
 	var open: Array[String] = []
 	for perk: Dictionary in PERKS:
@@ -111,18 +120,24 @@ func offer(rng: RandomNumberGenerator) -> Array[String]:
 			open.append(perk.id)
 	var picks: Array[String] = []
 	var groups := {}
-	# First pass: one perk per group; second pass: fill from what is left.
-	for pass_index in 2:
-		var pool := open.duplicate()
-		while not pool.is_empty() and picks.size() < count:
-			var id: String = pool.pop_at(rng.randi_range(0, pool.size() - 1))
-			if picks.has(id):
-				continue
-			var group := str(info(id).group)
-			if pass_index == 0 and groups.has(group):
-				continue
-			groups[group] = true
-			picks.append(id)
+	# Perks shown least so far come first, so every perk comes round before any repeats;
+	# among those, a group not yet in the offer where one is left.
+	var pool := open.duplicate()
+	while not pool.is_empty() and picks.size() < count:
+		var fewest := 1 << 30
+		for id in pool:
+			fewest = mini(fewest, int(shown.get(id, 0)))
+		var tier: Array[int] = []
+		var fresh: Array[int] = []
+		for index in pool.size():
+			if int(shown.get(pool[index], 0)) == fewest:
+				tier.append(index)
+				if not groups.has(str(info(pool[index]).group)):
+					fresh.append(index)
+		var choice: Array[int] = fresh if not fresh.is_empty() else tier
+		var id: String = pool.pop_at(choice[rng.randi_range(0, choice.size() - 1)])
+		groups[str(info(id).group)] = true
+		picks.append(id)
 	if picks.size() < count:
 		picks.append(SUPPLY.id)
 	return picks

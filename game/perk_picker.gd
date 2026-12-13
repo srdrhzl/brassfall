@@ -11,6 +11,8 @@ const PerkIcons := preload("res://game/perk_icons.gd")
 const Synth := preload("res://game/synth.gd")
 const CARD_SIZE := Vector2(250, 352)
 const GAP := 30.0
+## Cards show at this share of their layout size, smaller still when five must fit.
+const CARD_SCALE := 0.78
 ## Card scale: below one when five cards (perk expert) must share the screen.
 var fit := 1.0
 const CREAM := Color("#f6e8d1")
@@ -303,7 +305,7 @@ func _card_label(card: Card, font_size: int, color: Color, face: Font) -> Label:
 
 func _layout() -> void:
 	# Five cards (perk expert) shrink to fit the screen.
-	fit = minf(1.0, (size.x - 60.0) / (cards.size() * CARD_SIZE.x + maxi(0, cards.size() - 1) * GAP))
+	fit = minf(CARD_SCALE, (size.x - 60.0) / (cards.size() * CARD_SIZE.x + maxi(0, cards.size() - 1) * GAP))
 	var card_size := CARD_SIZE * fit
 	var gap := GAP * fit
 	var total := cards.size() * card_size.x + maxi(0, cards.size() - 1) * gap

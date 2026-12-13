@@ -15,10 +15,24 @@ const COLORS := [Color("#8fb8ff"), Color("#5fe0ff"), Color("#bfe9ff"), Color("#f
 const DURATIONS := [6.0, 6.0, 4.0, 10.0, 10.0]
 const TOKEN_LIFE := 5.0
 const PICK_REACH := 1.5
-const FIRST_SPAWN := 12.0
-const SPAWN_GAP := Vector2(14.0, 24.0)
+## Every stage (a survival wave, a story chapter) brings each power-up once, in this order.
+const ORDER := [Kind.BULLET_TIME, Kind.SHIELD, Kind.FREEZE, Kind.DRAGON, Kind.ARTILLERY]
+const STAGE_FIRST := 5.0
+const STAGE_GAP := 9.0
 ## Enemies run at this share of real time in bullet time.
 const SLOW := 0.28
+## Bullet time: rounds fly this fast (m/s) so they can be watched, rockets at this share.
+const BULLET_SLOW_SPEED := 17.0
+const ROCKET_SLOW := 0.3
+## Seconds to sink into bullet time and to come back out of it.
+const SLOW_IN := 0.35
+const SLOW_OUT := 0.5
+const SLOW_PITCH := 0.72
+const TAIL := 1.5
+const RIPPLE_EVERY := 0.07
+const RIPPLE_LIFE := 0.75
+const RIPPLE_CAP := 110
+const GRADE_SHADER := preload("res://game/bullet_time_grade.gdshader")
 const SHIELD_RADIUS := 1.55
 ## Artillery: a marker every so often, the shell lands after the smoke has risen.
 const SHELL_EVERY := 0.75
@@ -32,7 +46,23 @@ var rng: RandomNumberGenerator
 var tokens: Array[Dictionary] = []
 var timers := [0.0, 0.0, 0.0, 0.0, 0.0]
 var spawn_clock := 0.0
-var next_spawn := FIRST_SPAWN
+var next_spawn := STAGE_FIRST
+## Power-ups still to come this stage, and whether they come on their own (tests turn it off).
+var queue: Array[int] = []
+var stage := 0
+var auto_spawn := true
+## 0..1: how far into bullet time the world is.
+var slow_blend := 0.0
+var grade: ColorRect
+var slug_mesh: CapsuleMesh
+var slug_material: StandardMaterial3D
+var slug_hot: StandardMaterial3D
+var ripple_mesh: TorusMesh
+## Projectile -> [slug, ripple clock] while bullet time shows each round in flight.
+var slugs := {}
+var slug_pool: Array[MeshInstance3D] = []
+var ripples: Array[Dictionary] = []
+var ripple_pool: Array[MeshInstance3D] = []
 var icons: Array[Texture2D] = []
 var icon_views: Array[SubViewport] = []
 var icon_frames := 0
@@ -75,6 +105,19 @@ func setup(owner_run: Node3D, random: RandomNumberGenerator, hud_root: Control) 
 	tint.set_anchors_preset(Control.PRESET_FULL_RECT)
 	tint.color = Color(0.4, 0.6, 1.0, 0.0)
 	cover.add_child(tint)
+	# Bullet time grades only the world: a layer under the HUD reads the 3D frame.
+	var under := CanvasLayer.new()
+	under.layer = -1
+	add_child(under)
+	grade = ColorRect.new()
+	grade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	grade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var grading := ShaderMaterial.new()
+	grading.shader = GRADE_SHADER
+	grade.material = grading
+	grade.visible = false
+	under.add_child(grade)
+	_build_bullet_looks()
 	tray = Tray.new()
 	tray.owner_ups = self
 	tray.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -111,7 +154,23 @@ func active(kind: int) -> bool:
 func enemy_time() -> float:
 	if active(Kind.FREEZE):
 		return 0.0
-	return SLOW if active(Kind.BULLET_TIME) else 1.0
+	return lerpf(1.0, SLOW, slow_blend)
+
+
+## The share of real time a round in flight gets: in bullet time it slows to a visible crawl.
+func projectile_time(speed: float, rocket: bool) -> float:
+	if slow_blend <= 0.0:
+		return 1.0
+	var slow := ROCKET_SLOW if rocket else minf(1.0, BULLET_SLOW_SPEED / maxf(speed, 0.001))
+	return lerpf(1.0, slow, slow_blend)
+
+
+## A new stage: every power-up comes once more, in order.
+func begin_stage() -> void:
+	queue.assign(ORDER)
+	stage += 1
+	spawn_clock = 0.0
+	next_spawn = STAGE_FIRST
 
 
 func advance(delta: float) -> void:
@@ -123,18 +182,22 @@ func advance(delta: float) -> void:
 			if timers[kind] == 0.0:
 				_ended(kind)
 	spawn_clock += delta
-	if spawn_clock >= next_spawn and not run.enemies.is_empty() and tokens.size() < 2:
+	if auto_spawn and not queue.is_empty() and spawn_clock >= next_spawn and not run.enemies.is_empty() and tokens.size() < 2:
 		spawn_clock = 0.0
-		next_spawn = rng.randf_range(SPAWN_GAP.x, SPAWN_GAP.y)
-		spawn(_pick_kind(), _spawn_point())
+		next_spawn = STAGE_GAP
+		spawn(queue.pop_front(), _spawn_point())
 	_tend_tokens(delta)
 	_tend_ice(delta)
 	_tend_shield(delta)
 	_tend_artillery(delta)
-	var slow := 1.0 if active(Kind.BULLET_TIME) else 0.0
+	var into := active(Kind.BULLET_TIME)
+	slow_blend = move_toward(slow_blend, 1.0 if into else 0.0, delta / (SLOW_IN if into else SLOW_OUT))
+	AudioServer.playback_speed_scale = lerpf(1.0, SLOW_PITCH, slow_blend)
+	grade.visible = slow_blend > 0.001
+	(grade.material as ShaderMaterial).set_shader_parameter("amount", smoothstep(0.0, 1.0, slow_blend))
+	_tend_bullets(delta)
 	var frozen := 1.0 if active(Kind.FREEZE) else 0.0
-	var target := 0.13 * slow + 0.10 * frozen
-	tint.color = Color(0.45, 0.62, 1.0, move_toward(tint.color.a, target, delta * 0.6))
+	tint.color = Color(0.45, 0.62, 1.0, move_toward(tint.color.a, 0.10 * frozen, delta * 0.6))
 	tray.queue_redraw()
 
 
@@ -162,17 +225,15 @@ func warm_nodes(at: Vector3) -> Array[Node]:
 	run.rocket_fx.marker_smoke(at, MARKER_COLORS[1])
 	run.rocket_fx.tinted_wisp(at + Vector3.UP, Color(0.45, 0.95, 0.2))
 	run.rocket_fx.flame_lick(at + Vector3.UP, Vector3.FORWARD)
+	var slug := MeshInstance3D.new()
+	slug.mesh = slug_mesh
+	slug.material_override = slug_hot
+	add_child(slug)
+	slug.global_position = at + Vector3(1.5, 1.2, 1.5)
+	made.append(slug)
+	_ripple(at + Vector3(-1.5, 1.2, 1.5), Basis())
+	grade.visible = true
 	return made
-
-
-func _pick_kind() -> int:
-	var open: Array[int] = []
-	for kind in IDS.size():
-		if not active(kind):
-			open.append(kind)
-	if open.is_empty():
-		return rng.randi_range(0, IDS.size() - 1)
-	return open[rng.randi_range(0, open.size() - 1)]
 
 
 # Somewhere open within sight, a few strides from the player.
@@ -554,8 +615,129 @@ func clear() -> void:
 		timers[kind] = 0.0
 	shield.visible = false
 	tint.color.a = 0.0
+	slow_blend = 0.0
+	grade.visible = false
+	AudioServer.playback_speed_scale = 1.0
+	_tend_bullets(0.0)
+	for entry in ripples:
+		(entry.node as Node3D).visible = false
+		ripple_pool.append(entry.node)
+	ripples.clear()
 	for enemy in iced.keys():
 		release(enemy)
+
+
+# ---------------------------------------------------------------- bullet time
+
+func _build_bullet_looks() -> void:
+	slug_mesh = CapsuleMesh.new()
+	slug_mesh.radius = 0.075
+	slug_mesh.height = 0.42
+	slug_mesh.radial_segments = 10
+	slug_mesh.rings = 3
+	slug_material = StandardMaterial3D.new()
+	slug_material.albedo_color = Color(1.0, 0.8, 0.42)
+	slug_material.metallic = 0.85
+	slug_material.roughness = 0.25
+	slug_material.emission_enabled = true
+	slug_material.emission = Color(1.0, 0.72, 0.3)
+	slug_material.emission_energy_multiplier = 3.2
+	slug_hot = slug_material.duplicate() as StandardMaterial3D
+	slug_hot.albedo_color = Color(1.0, 0.55, 0.15)
+	slug_hot.emission = Color(1.0, 0.42, 0.06)
+	slug_hot.emission_energy_multiplier = 4.0
+	ripple_mesh = TorusMesh.new()
+	ripple_mesh.inner_radius = 0.105
+	ripple_mesh.outer_radius = 0.115
+	ripple_mesh.rings = 32
+	ripple_mesh.ring_segments = 6
+
+
+## Each round in flight shows as a brass slug pushing rings of air behind it, Matrix style.
+func _tend_bullets(delta: float) -> void:
+	var seen := {}
+	if slow_blend > 0.05 and not run.ended:
+		for projectile in run.projectiles:
+			if run.is_rocket_round(projectile):
+				continue
+			seen[projectile] = true
+			var entry: Array = slugs.get(projectile, [])
+			if entry.is_empty():
+				entry = [_take_slug(projectile.dragon), 0.0]
+				slugs[projectile] = entry
+			var slug: MeshInstance3D = entry[0]
+			var heading: Vector3 = projectile.direction
+			var axis := _along(heading)
+			var size := 1.0 if projectile.pellet_count == 1 else 0.7
+			slug.global_transform = Transform3D(axis.scaled(Vector3.ONE * size), projectile.position)
+			entry[1] = float(entry[1]) - delta
+			if float(entry[1]) <= 0.0 and (projectile.pellet_count == 1 or projectile.pellet % 3 == 0):
+				entry[1] = RIPPLE_EVERY
+				_ripple(projectile.position - heading * 0.2, axis)
+	for projectile in slugs.keys():
+		if not seen.has(projectile):
+			var slug: MeshInstance3D = slugs[projectile][0]
+			slug.visible = false
+			slug_pool.append(slug)
+			slugs.erase(projectile)
+	for index in range(ripples.size() - 1, -1, -1):
+		var entry: Dictionary = ripples[index]
+		entry.age = float(entry.age) + delta
+		var node: MeshInstance3D = entry.node
+		var share: float = float(entry.age) / RIPPLE_LIFE
+		if share >= 1.0:
+			node.visible = false
+			ripple_pool.append(node)
+			ripples.remove_at(index)
+			continue
+		node.scale = Vector3.ONE * (0.8 + 6.5 * sqrt(share))
+		# Rings fade in behind the slug, widen and thin out into the air.
+		var color := Color(0.8, 1.0, 0.88, 0.34 * smoothstep(0.0, 0.08, share) * pow(1.0 - share, 2.0))
+		(node.material_override as StandardMaterial3D).albedo_color = color
+
+
+## A basis whose Y runs along `heading`: capsules and tori stand on their Y axis.
+func _along(heading: Vector3) -> Basis:
+	var up := Vector3.UP if absf(heading.y) < 0.95 else Vector3.FORWARD
+	return Basis.looking_at(heading, up) * Basis(Vector3.RIGHT, -PI * 0.5)
+
+
+func _take_slug(hot: bool) -> MeshInstance3D:
+	var slug: MeshInstance3D
+	if slug_pool.is_empty():
+		slug = MeshInstance3D.new()
+		slug.mesh = slug_mesh
+		slug.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(slug)
+	else:
+		slug = slug_pool.pop_back()
+	slug.material_override = slug_hot if hot else slug_material
+	slug.visible = true
+	return slug
+
+
+func _ripple(at: Vector3, axis: Basis) -> void:
+	if ripples.size() >= RIPPLE_CAP:
+		return
+	var node: MeshInstance3D
+	if ripple_pool.is_empty():
+		node = MeshInstance3D.new()
+		node.mesh = ripple_mesh
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		material.no_depth_test = false
+		node.material_override = material
+		add_child(node)
+	else:
+		node = ripple_pool.pop_back()
+	node.global_transform = Transform3D(axis, at)
+	node.scale = Vector3.ONE
+	node.visible = true
+	ripples.append({"node": node, "age": 0.0})
 
 
 func _play(stream: AudioStream, volume: float) -> void:

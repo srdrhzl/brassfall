@@ -1387,3 +1387,86 @@ Oynanabilir exe: `Brassfall_tur12_perk_powerup.exe` (`play jolt interp steps=3`)
 - "Yedek Silah" yorumu yukarıda.
 - Power-up'lar hikâye modunda da çıkıyor.
 - Ağır çekim sadece zombileri yavaşlatıyor; oyuncu normal hızda.
+
+---
+
+# Tur 14: Matrix ağır çekim, her aşamada sıralı power-up'lar, küçük perk kartları, AK-47 sesleri
+
+## İstenenler (kullanıcının sözleri)
+1. "slow motion maxrix filmi gibi olsun benim mermilerimde ağır cekimde gitsin"
+2. "bir sürü liste yaptık 2-3 tanesini gördüm her stage de sırası ile hepsi bir kere çıkacak."
+3. "perk kartlarını biraz daha küçültelim"
+4. AK-47 seslerini kullanıcının verdiği `ak 47 sh.mp3` ve `ak 47 FS.mp3` ile değiştir: "sen üstüne hiçbir efek ekleme sana verdiğim ham veriyi koy."
+
+## Ne değişti, neden
+
+### 1. Matrix tarzı ağır çekim (`game/power_ups.gd`, `game/run.gd`, yeni `game/bullet_time_grade.gdshader`)
+- **Mermiler yavaşlıyor.** `power_ups.projectile_time(speed, rocket)` uçuştaki her mermiye zaman payı veriyor. Ağır çekimde mermiler 17 m/sn hızla gidiyor; tüfek mermisinin normal hızı yaklaşık 1900 m/sn. Pompalı saçmaları da aynı hızda gidiyor, roketler normal hızın 0,3'ünde. `_process_projectiles` bu payla çarpılmış `flight` süresini kullanıyor, böylece isabet hesabı da aynı yavaş zamanda yapılıyor.
+- **Geçişler yumuşak.** `slow_blend` ağır çekime 0,35 sn'de giriyor, 0,5 sn'de çıkıyor. Mermiler ve zombiler kademeli yavaşlayıp hızlanıyor; ani kesme yok.
+- **Mermi görünür.** Uçan her mermide parlak pirinç bir mermi gövdesi var (kapsül; ejder nefesinde turuncu). Gövdenin arkasından genişleyerek sönen hava halkaları çıkıyor (film sahnesindeki dalgalanma).
+  - Halkalar havuzdan geliyor, en fazla 110 tane.
+  - Pompalıda her üçüncü saçma halka bırakıyor.
+  - Mermi izi namludan başlayan uzun bir çizgi değil; gövdenin arkasında 1,5 m'lik kısa bir iz.
+- **Ekran.** Dünya soğuk yeşile çekiliyor, kenarlar hafif bulanıklaşıp kararıyor. Bunu HUD'un altındaki bir katmanda yaptım, yazılar etkilenmiyor. Sesler de 0,72 perdeye iniyor (`AudioServer.playback_speed_scale`). Ağır çekim bitince ikisi de geri dönüyor.
+- Eski mavi renk tonu sadece toplu felçte kaldı.
+
+### 2. Her aşamada bütün power-up'lar, sırayla (`power_ups.gd`, `run.gd::_prepare_wave`)
+- Rastgele zamanlama kaldırıldı. Her aşamanın başında `begin_stage()` beş power-up'ı sıraya koyuyor: Ağır Çekim → Kalkan → Toplu Felç → Ejder Nefesi → Topçu Ateşi.
+- İlki 5 sn'de geliyor, sonrakiler 9'ar sn arayla. Beşi yaklaşık 41 sn'de tamamlanıyor; hayatta kalma modunda bir dalga en az 60 sn sürüyor.
+- Aşama tanımı: hayatta kalmada her dalga, hikâyede her bölüm. Hikâyede dalgalar kısa olduğu için orada sıra bölüm boyunca sürüyor.
+- Her biri aşama başına bir kez çıkıyor. Alınmayan jeton yine 5 sn sonra kayboluyor, aynı aşamada geri gelmiyor.
+- Perk'ler için de aynı mantık ("hepsini görmek"): `perks.offer` önce en az gösterilmiş perk'leri seçiyor. Böylece 20 perk'ün hepsi tekrar etmeden 7 seçim içinde en az bir kez çıkıyor. Kartlar yine mümkün olduğunca farklı gruplardan geliyor.
+
+### 3. Perk kartları küçüldü (`game/perk_picker.gd`)
+- `CARD_SCALE = 0.78`: 3 kart eskisinden %22 küçük. 5 kart ekrana sığdırma hesabıyla daha da küçülüyor.
+
+### 4. AK-47 sesleri (`game/sfx/ak47_single.mp3`, `game/sfx/ak47_auto.mp3`, `run.gd`)
+- Dosyalar bayt bayt kopyalandı (`cmp` ile aynı). Kesme, dönüştürme, normalleştirme, filtre ya da yankı yok. Oyuncu ses seviyesi 0 dB, perde 1,0, bus efekti yok.
+- `sh` = tek atış (yaklaşık 0,5 sn). `FS` = 1,6 sn'lik seri atış kaydı: yaklaşık 0,094 sn arayla 9–10 mermi ve kendi yankısı.
+- Kullanımı:
+  - Tetiğe bir kez basılınca `sh` çalıyor.
+  - Tetik basılı kalıp ikinci mermi çıkınca `FS` kaydı iki atış arasındaki ilk boşluktan (0,14 sn) başlıyor. Basılı tutuldukça kaydın düzgün orta kısmı (0,23–0,795 sn) döngüleniyor. Döngü noktaları kayıttaki iki atış arası boşluklarda olduğu için ek yeri duyulmuyor.
+  - Tetik bırakılınca kayıt, sıradaki atış arası boşlukta kendi bitişine (0,89 sn → son) atlıyor: son mermi ve kaydın kendi yankısı.
+- Bunlar sadece "kaydın hangi saniyesinden çalınacağı" seçimi. Sesin kendisi işlenmiyor.
+- Eski `ak_acik_alan.wav` artık kullanılmıyor (base exe'deki sanat paketinde duruyor).
+- `game/sfx/CREDITS.md`'ye kaynak olarak "proje sahibi tarafından verildi" yazıldı. **Lisans proje sahibince teyit edilmeli:** dosyaların kaynağı belli değil, diğer sesler CC0.
+- Not 1: kayıttaki atış aralığı (yaklaşık 0,094 sn) oyundaki AK atış aralığından (0,069 sn) daha yavaş. Ses kendi temposunda, oyunun atış hızına dokunmadım.
+- Not 2: ağır çekimdeki genel perde düşüşü AK seslerini de etkiliyor. Bu power-up'ın kendi efekti; dosyaya bir şey eklenmiyor.
+
+## Testler
+
+Yeni senaryolar:
+- `tests/opus/matrix.gd`: 17 PASS, fails=0. Kontrol ettikleri:
+  - ağır çekimde mermiler 17,0 m/sn hızla gidiyor (8 mermi izlendi), her mermide gövde ve hava halkaları var;
+  - ses perdesi 0,72, yeşil ekran açık, zombiler 0,28 hızında;
+  - bitişte gövdeler temizleniyor, perde ve ekran eski haline dönüyor;
+  - bir aşamada sıra [0,1,2,3,4] ve fazlası yok, sonraki dalgada aynı sıra yeniden geliyor;
+  - perk dönüşü: 6 seçimde tekrar 0, 7 seçimde 20/20 perk görüldü;
+  - kart ölçeği 0,78.
+- `tests/opus/ak_sound.gd`: 12 PASS, fails=0. Kontrol ettikleri:
+  - iki ses de dosyayla bayt bayt aynı; ses seviyesi, perde ve bus efekti yok;
+  - tek tıkta sadece `sh` çalıyor;
+  - basılı tutunca `FS` çalıyor ve döngüde en fazla 0,79 sn'ye kadar ilerliyor;
+  - bırakınca kaydın sonu çalıyor ve ses kendiliğinden bitiyor.
+  - Kaydedilen ses izi (`--write-movie`) 100 ms çözünürlükle incelendi: basılı tutulan 2,5 sn boyunca seviye 42–45 arasında, boşluk ya da düşme yok.
+
+| Test | Sonuç |
+|---|---|
+| matrix (yeni) | 17/17 |
+| ak_sound (yeni) | 12/12 |
+| power_ups | 16 PASS, fails=0 (AK'li derlemeyle tekrar) |
+| v17 | 65/65 (AK'li derlemeyle tekrar) |
+| default_map | 18 PASS, fails=0 (AK'li derlemeyle tekrar) |
+| opus_perks | 17 PASS, fails=0 (AK'li derlemeyle tekrar) |
+| wounds | 19/19 |
+| fire | fails=0 |
+| bonus | 12 öldürme |
+| rpgfire | 16 öldürme |
+| Oyun exe'si duman testi | `--quit-after 900`, çıkış 0, betik hatası yok |
+
+**Oyun içi kontrol:** test exe'si `--write-movie` ile kaydedildi.
+- Matrix videosunda (14 sn) kontrol edilenler: AK mermilerinin halkalarla yavaşça gitmesi, pompalı saçma yelpazesi, yeşil ekran ve yumuşak çıkış.
+- 3 kartlık seçim ekranının görüntüsü incelendi.
+- AK ses videosu sesli kaydedildi.
+
+Oynanabilir exe: `Brassfall_tur14_matrix_ak.exe`. Elle oynayarak kontrol etmedim.

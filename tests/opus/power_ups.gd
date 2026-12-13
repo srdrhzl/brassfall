@@ -41,6 +41,7 @@ func go() -> void:
 	r.wave_delay = 999.0
 	r.zoom_level = 0.75
 	r.power_ups.next_spawn = 9999.0
+	r.power_ups.auto_spawn = false
 	_crowd(12, 7.0, 11.0)
 	started = true
 
