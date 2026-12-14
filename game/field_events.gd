@@ -6,6 +6,7 @@ const TRAIL_TIME := 1.1
 const SPAN := 23.0
 # particle count, billboard dimensions, color, height, vertical drift
 const GUSTS := {
+	"frost": [94, Vector2(0.21, 0.06), Color(0.91, 0.96, 1.0, 0.72), 2.4, -0.80],
 	"classic": [48, Vector2(0.19, 0.085), Color(0.88, 0.81, 0.60, 0.67), 1.5, -0.30],
 	"harbor": [14, Vector2(2.6, 0.8), Color(0.78, 0.74, 0.65, 0.15), 0.38, 0.1],
 	"dust": [29, Vector2(4.2, 1.6), Color(0.94, 0.75, 0.46, 0.19), 0.78, 0.22],

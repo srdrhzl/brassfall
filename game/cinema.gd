@@ -3,6 +3,7 @@ extends RefCounted
 const DURATION := 1.60
 const LOOKS := {
 	# shadow lift, midtone tint, directional haze, contrast and saturation
+	"frost": [Vector3(-0.014, 0.003, 0.022), Vector3(-0.008, 0.004, 0.018), Vector3(0.21, 0.35, 0.50), 0.13, 0.97],
 	"night": [Vector3(0.01, 0.03, 0.055), Vector3(-0.015, 0.046, 0.07), Vector3(0.01, 0.08, 0.14), 0.09, 1.06],
 	"olive": [Vector3(-0.017, 0.019, 0.047), Vector3(0.031, 0.036, -0.01), Vector3(0.37, 0.27, 0.105), 0.13, 1.04],
 	"forest": [Vector3(0.0, 0.027, 0.061), Vector3(0.027, 0.035, 0.047), Vector3(0.49, 0.16, 0.025), 0.025, 1.02],

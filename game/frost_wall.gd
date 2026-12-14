@@ -1,0 +1,308 @@
+extends RefCounted
+## A continuous snowbound causeway. All scenery is 3D, independent of the view.
+const Cliffs := preload("res://game/frost_cliffs.gd")
+const Relic := preload("res://game/frost_relic.gd")
+const Photos := preload("res://game/ground_photos.gd")
+const OFFSET := Vector3(-27, 26.1, 29.6)
+const FOCUS := Vector3(8.90, 0.60, 8.14)
+const SIZE := 25.0
+static var masonry: ArrayMesh
+static var platform: ArrayMesh
+static var surface: ShaderMaterial
+
+
+static func build(parent: Node3D) -> void:
+	var root := Node3D.new()
+	root.name = "FrostRampart"
+	parent.add_child(root)
+	if surface == null:
+		surface = ShaderMaterial.new()
+		surface.shader = preload("res://game/frost_stone.gdshader")
+		for pair in [["rock", "rock061"], ["powder", "snow006"], ["ice", "snow012"]]:
+			var set_maps := Photos.material(pair[1])
+			if not set_maps.is_empty():
+				surface.set_shader_parameter(pair[0], set_maps[0])
+				surface.set_shader_parameter(pair[0] + "_n", set_maps[1])
+	if masonry == null:
+		masonry = Builder.new().build_wall()
+		platform = Builder.new().build_landing()
+		masonry.surface_set_material(0, surface)
+		platform.surface_set_material(0, surface)
+	for segment in [-1, 0, 1]:
+		var tile := Node3D.new()
+		tile.position.x = 96.0 * segment
+		root.add_child(tile)
+		Cliffs.build(tile)
+		var wall := MeshInstance3D.new()
+		wall.name = "Basalt"
+		wall.mesh = masonry
+		tile.add_child(wall)
+	var bones := Node3D.new()
+	bones.position = Vector3(24.52, -9.51, 3.99)
+	bones.scale = Vector3(1.38, 1.50, 1.55)
+	bones.name = "AncientGuard"
+	root.add_child(bones)
+	Relic.build(bones)
+	for at in [-40.0, 50.0]:
+		var landing := MeshInstance3D.new()
+		landing.mesh = platform
+		landing.position = Vector3(at, -10.52, 19.15)
+		root.add_child(landing)
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color("617b97")
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("a6b8d3")
+	env.ambient_light_energy = 0.55
+	env.fog_enabled = true
+	env.fog_light_color = Color("7d91ac")
+	env.fog_light_energy = 0.68
+	env.fog_density = 0.00085
+	env.fog_sky_affect = 0.1
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	var world := WorldEnvironment.new()
+	world.environment = env
+	root.add_child(world)
+	var sun := DirectionalLight3D.new()
+	sun.light_color = Color("fff4df")
+	sun.light_energy = 1.04
+	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 97.0
+	sun.shadow_normal_bias = 0.72
+	sun.shadow_bias = 0.025
+	sun.shadow_blur = 1.0
+	root.add_child(sun)
+	sun.look_at(Vector3(-0.82, -1.18, 0.24), Vector3.UP)
+	var in_game := "weather_enabled" in parent
+	if not in_game or (parent.weather_enabled and parent.cinema.quality > 0):
+		_snow(root)
+
+
+# Wind-tossed travelling cloak. Local +Z trails the hero's facing direction.
+static func cloak(hero: Node3D) -> MeshInstance3D:
+	var cloth := MeshInstance3D.new()
+	cloth.name = "WinterMantle"
+	var shape := PlaneMesh.new()
+	shape.orientation = PlaneMesh.FACE_Z
+	shape.size = Vector2.ONE
+	shape.subdivide_width = 28
+	shape.subdivide_depth = 18
+	var fabric := ShaderMaterial.new()
+	fabric.shader = Shader.new()
+	fabric.shader.code = """
+shader_type spatial;
+render_mode cull_disabled;
+varying float fold;
+void vertex() {
+	float u = UV.x*2.-1.;
+	float t = UV.y;
+	float wave = sin(2.15*TIME - t*5.5 + u*1.2);
+	fold = sin(16.2*u+t*(.6*wave+1.9));
+	float hem = .034*cos(7.*u)+.09*abs(u)+.032*fold;
+	float width = .21+.18*smoothstep(0.,.16,t)+.19*t;
+	VERTEX.x = width*u + wave*.095*t*t;
+	VERTEX.y = 1.92 - t*1.69 + t*hem - .11*u*u;
+	VERTEX.z = .07 + .40*smoothstep(0.,.23,t) + (.49+wave*.14)*t*t + .061*fold - .30*u*u;
+	NORMAL = normalize(vec3(-cos(16.2*u+1.9*t)*.87, .34+t*.35, 1.));
+}
+void fragment() {
+	float edge = smoothstep(.446,.495,abs(UV.x-.5)) + smoothstep(.972,.99,UV.y);
+	vec3 wool = mix(vec3(.30,.055,.031),vec3(.54,.14,.071),.5+.5*fold);
+	ALBEDO = mix(wool,vec3(.53,.324,.161),edge*.57);
+	ROUGHNESS = .91;
+	EMISSION = wool*.10;
+}
+"""
+	shape.material = fabric
+	cloth.mesh = shape
+	cloth.custom_aabb = AABB(Vector3(-.9,0,-.4),Vector3(1.8,2.3,2.2))
+	cloth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	hero.add_child(cloth)
+	return cloth
+
+
+static func _snow(parent: Node3D) -> void:
+	var flakes := MultiMesh.new()
+	flakes.transform_format = MultiMesh.TRANSFORM_3D
+	var quad := QuadMesh.new()
+	var material := ShaderMaterial.new()
+	material.shader = Shader.new()
+	material.shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, fog_disabled;
+varying float alpha;
+void vertex(){
+	vec3 p = MODEL_MATRIX[3].xyz;
+	float s = fract(p.x*17.71 + p.z*2.013);
+	p.y = mod(p.y + 13. - TIME*(1.3+2.5*s), 30.)-13.;
+	p.x += 2.3*sin(TIME*.6+p.y*.18+p.z) - p.y*.31;
+	p.z += .50*cos(p.x+TIME*.51);
+	vec4 view = VIEW_MATRIX * vec4(p,1.);
+	view.xy += VERTEX.xy*(.033+.136*s*s);
+	POSITION = PROJECTION_MATRIX * view;
+	alpha = (.17+s*.44)*smoothstep(0.,4.,p.y+13.)*smoothstep(0.,3.,17.-p.y);
+}
+void fragment(){
+	ALBEDO = vec3(.79,.87,.98);
+	ALPHA = alpha*(1.-smoothstep(.03,.48,length((UV-.5)*vec2(1.35,1.))));
+}"""
+	quad.material = material
+	flakes.mesh = quad
+	flakes.instance_count = 5850
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 19124
+	for i in flakes.instance_count:
+		var v := Vector3(rng.randf_range(-95, 95), rng.randf_range(-13, 17), rng.randf_range(-33, 28))
+		flakes.set_instance_transform(i, Transform3D(Basis.IDENTITY, v))
+	var node := MultiMeshInstance3D.new()
+	node.multimesh = flakes
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(node)
+
+
+class Builder:
+	var rng := RandomNumberGenerator.new()
+	var points := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var indices := PackedInt32Array()
+
+	func _face(a: Vector3, b: Vector3, c: Vector3, d: Vector3, tone: Color) -> void:
+		var i := points.size()
+		var n := (c-a).cross(b-a).normalized()
+		for v in [a,b,c,d]:
+			points.append(v)
+			normals.append(n)
+			colors.append(tone)
+		indices.append_array(PackedInt32Array([i,i+1,i+2,i,i+2,i+3]))
+
+	func _finish() -> ArrayMesh:
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = points
+		arr[Mesh.ARRAY_NORMAL] = normals
+		arr[Mesh.ARRAY_COLOR] = colors
+		arr[Mesh.ARRAY_INDEX] = indices
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arr)
+		return mesh
+
+	# Each chipped block has two non-identical octagonal rings and worn shoulders.
+	# Colour channels carry value, snow cover and a local variation seed.
+	func block(p: Vector3, size: Vector3, value: float, snow := 0.0, wear := 0.055, tilt := 0.0) -> void:
+		var tint := Color(clampf(value*rng.randf_range(0.79,1.18),0,1), snow, rng.randf(), 1.0)
+		var h := minf(wear, minf(size.z*0.24, size.x*0.23))
+		var bevel := minf(size.y*0.23,h*0.7)
+		var spin := Basis.from_euler(Vector3(tilt, rng.randf_range(-0.045,0.045), rng.randf_range(-0.016,0.016)))
+		var ring := PackedVector3Array()
+		for layer in 3:
+			var extra := bevel if layer == 2 else 0.0
+			var x := size.x*0.5 - extra
+			var z := size.z*0.5 - extra
+			var y := -size.y*0.5 if layer == 0 else size.y*0.5 - (bevel if layer==1 else 0.0)
+			var corners := [Vector2(-x+h,-z), Vector2(x-h,-z), Vector2(x,-z+h), Vector2(x,z-h),
+					Vector2(x-h,z), Vector2(-x+h,z), Vector2(-x,z-h), Vector2(-x,-z+h)]
+			for pt: Vector2 in corners:
+				var jitter := Vector3(rng.randf_range(-0.32,0.32), rng.randf_range(-0.23,0.23), rng.randf_range(-0.37,0.37))
+				ring.append(p + spin * (Vector3(pt.x,y,pt.y) + jitter*h))
+		for j in 8:
+			var k := (j+1)%8
+			_face(ring[j],ring[k],ring[k+8],ring[j+8],tint)
+			_face(ring[j+8],ring[k+8],ring[k+16],ring[j+16],tint)
+		for j in [1,3,5]:
+			_face(ring[16],ring[16+j],ring[17+j],ring[18+j],tint)
+
+	func build_wall() -> ArrayMesh:
+		rng.seed = 85352
+		# Paved surface and recessed bedding behind the courses.
+		_face(Vector3(-48,-0.006,-3.07),Vector3(48,-0.006,-3.07),Vector3(48,-0.006,3.07),Vector3(-48,-0.006,3.07),Color(0.69,1,0.55))
+		_face(Vector3(48,-12,2.81),Vector3(-48,-12,2.81),Vector3(-48,-0.01,2.81),Vector3(48,-0.01,2.81),Color(0.13,0,0.2))
+		for row in 19:
+			var x := -48.0
+			var cornice := row == 0 or row == 3 or row == 14
+			while x < 47.999:
+				var w := rng.randf_range(1.12,2.26) if not cornice else rng.randf_range(1.84,2.97)
+				if x+w > 47.35:
+					w = 48.0-x
+				var z := 2.67 + (0.16 if cornice else 0.0)
+				block(Vector3(x+w*.5, -0.30-row*.591,z+rng.randf_range(-.061,.067)),Vector3(w-.028,.562,.83),.64,.05,.099)
+				x += w
+		for side in [-1.0,1.0]:
+			for j in 96:
+				var x := float(j) - 47.5
+				var z: float = side*2.79
+				var base := rng.randf_range(.27,.51)
+				block(Vector3(x,base*.5-.05,z),Vector3(.99,base+.08,.66),.58,.45,.15)
+				var raised := sin(x*1.49 + side) + rng.randf_range(-.69,.69)
+				if raised > -.53:
+					var tall := rng.randf_range(.29,.52)
+					block(Vector3(x,base+tall*.5,z),Vector3(.99,tall,.64),.56,.48,.17)
+					if raised > .19:
+						block(Vector3(x,base+tall+.15,z),Vector3(.99,.31,.76),.59,.65,.15)
+				if raised > -.15:
+					for debris in 4:
+						var h := rng.randf_range(.09,.32)
+						var top := base + (.72 if raised > .19 else .42)
+						block(Vector3(x+rng.randf_range(-.44,.41),top,z+rng.randf_range(-.23,.23)),
+							Vector3(1.32,.75,1.0)*h,.54,.64,.11,rng.randf_range(-.8,.8))
+				for debris in 4:
+					var scale := rng.randf_range(.08,.34)
+					block(Vector3(x+rng.randf_range(-.45,.45),scale*.22,z-side*rng.randf_range(.33,.84)),Vector3(scale,scale*.73,scale*.87),.53,.36,.07)
+		for x in [-45.0,-36.0,-27.0,-18.0,-9.0,3.2,13.3,32.1,41.0]:
+			for level in 18:
+				var y := .84-level*.71
+				var relief := maxf(0.0,-y-4.6)
+				var width := 1.18 + relief*.095
+				var depth := 1.18+relief*.61
+				var band := level in [0,1,4,9,14]
+				if band:
+					width += .21
+					depth += .17
+				block(Vector3(x,y,2.64+depth*.5),Vector3(width,.695,depth),.64 if not band else .73,.44 if level == 0 else .17,.117)
+				if relief > 0.0:
+					block(Vector3(x,y+.02,2.56+depth),Vector3(width*.98,.98,.90),.63,.51,.094,.95)
+			for i in 6:
+				block(Vector3(x+rng.randf_range(-.65,.55),1.23,3.20+rng.randf_range(-.39,.49)),
+					Vector3(.3,.18,.31)*rng.randf_range(.48,1.39),.67,.52,.067)
+		# Sealed postern and external steps descending into the snow.
+		for gx in [-31.0,8.22]:
+			for k in 23:
+				block(Vector3(gx+(k-11)*.34,-5.75,3.305),Vector3(.33,6.75,.22),.16,.0,.015)
+			for y in [-2.7,-4.2,-7.5]:
+				block(Vector3(gx,y,3.47),Vector3(7.9,.23,.22),.33,0,.035)
+			block(Vector3(gx,-2.00,3.36),Vector3(8.7,.97,1.0),.57,.15,.087)
+			for step in 10:
+				block(Vector3(gx,-8.61-step*.16,3.54+step*.49),Vector3(7.9,.45,.63),.54,.56,.055)
+		return _finish()
+
+	func build_landing() -> ArrayMesh:
+		rng.seed = 8190
+		for t in 56:
+			var dz := rng.randf_range(-.09,.09)
+			var x := -2.6 - t*.389
+			var y := 8.45 - t*.228
+			if t >= 23:
+				x -= 3.24
+				y += .44
+			var height := 6.0 + y
+			block(Vector3(x, height*.5-6.44, 0),Vector3(.51,height,3.72),.42,.01,.07)
+			for row in 3:
+				block(Vector3(x,y,1.23-row*1.23+dz),Vector3(.54,.42,1.24),.54,.61,.078)
+			for side in [-1,1]:
+				if t%12 < 3 or rng.randf() < .46:
+					block(Vector3(x,y+.24,side*1.8+dz),Vector3(.49,.78,.63),.52,.59,.10)
+		for at in [Vector3(0,8.43,0),Vector3(-13.15,3.54,0)]:
+			for z in 5:
+				for x in 5:
+					block(at+Vector3(-2.16+x*1.04,0,-2.20+z*1.17),Vector3(1.06,.58,1.19),.44,.53,.10)
+			for j in 62:
+				var v := rng.randf_range(.16,.69)
+				block(at+Vector3(rng.randf_range(-2.5,2.5),.29,rng.randf_range(-2.39,2.35)),
+					Vector3(v,v*.49,v*.87),.51,.49,.105,rng.randf_range(-.4,.4))
+			for level in 26:
+				for x in 5:
+					block(at+Vector3(-2.16+x*1.04,-.58-level*.61,2.18),Vector3(1.04,.64,.86),.49,.05,.08)
+				for z in 5:
+					block(at+Vector3(-2.18,-.58-level*.61,-2.18+z*1.03),Vector3(.86,.64,1.03),.52,.08,.08)
+		return _finish()

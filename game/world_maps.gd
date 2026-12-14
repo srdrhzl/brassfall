@@ -1,6 +1,6 @@
 extends RefCounted
-## Survival maps. "classic" is the original bounded coastal arena; every other map is an
-## endless, seeded world streamed around the player by endless_world.gd.
+## Survival maps. The coast and fortress are bounded arenas. Endless maps are
+## seeded worlds streamed around the player by endless_world.gd.
 ##
 ## ground: [low, high, accent] colors. style: ground shader pattern
 ##   0 dirt track, 1 concrete slabs, 2 ash with embers, 3 snow, 4 city blocks, 5 sand.
@@ -35,6 +35,13 @@ const MAPS := [
 		"features": {"rock": 3.0, "deadtree": 2.2, "car": 1.3, "fence": 0.9, "pole": 0.9, "crates": 0.5, "bones": 0.7, "tank": 0.25, "sandbags": 0.4, "tyres": 0.5, "junk": 0.2},
 		"litter": {"tyre": 0.25, "trashbag": 0.12},
 		"threat": "Açık alan", "light": "Gündüz",
+	},
+	{
+		"id": "frost", "name": "Ayaz Surları", "tag": "KARLI SUR  ·  ARENA",
+		"desc": "Buzullar arasında, dev bir iskeletin gölgesinde nöbet tut. Sürüler dar sur yolunun iki ucundan yaklaşıyor.",
+		"endless": false, "accent": Color("#abd8ff"), "sky": Color("#557294"),
+		"ground": [Color("#273545"), Color("#c9dded"), Color("#8aa9c5")],
+		"threat": "İki cephe", "light": "Kış güneşi",
 	},
 	{
 		"id": "harbor", "name": "Konteyner Limanı", "tag": "SINIRSIZ  ·  KAPALI HAVA",

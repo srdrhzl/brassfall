@@ -8,6 +8,7 @@ const Run = preload("res://game/run.gd")
 const WorldMaps = preload("res://game/world_maps.gd")
 const EndlessWorld = preload("res://game/endless_world.gd")
 const Scenery = preload("res://game/scenery.gd")
+const Frost := preload("res://game/frost_wall.gd")
 const UiTheme = preload("res://game/ui_theme.gd")
 const Perks = preload("res://game/perks.gd")
 const PerkIcons = preload("res://game/perk_icons.gd")
@@ -177,12 +178,16 @@ func _process(delta: float) -> void:
 	# The menu drifts slowly over the chosen map.
 	backdrop_clock += delta
 	var focus: Vector3
+	var offset := Vector3(11, 16, 13) * 1.15
 	if backdrop_world != null:
 		focus = Vector3(backdrop_clock * 1.5, 0.0, sin(backdrop_clock * 0.05) * 18.0 - backdrop_clock * 0.55)
 		backdrop_world.follow(focus, 46.0)
+	elif backdrop_id == "frost":
+		focus = Frost.FOCUS + Vector3.RIGHT * sin(backdrop_clock * 0.065) * 6.0
+		offset = Frost.OFFSET
 	else:
 		focus = Vector3(sin(backdrop_clock * 0.06) * 14.0, 0.0, cos(backdrop_clock * 0.045) * 7.0)
-	backdrop_camera.global_position = focus + Vector3(11, 16, 13) * 1.15
+	backdrop_camera.global_position = focus + offset
 	backdrop_camera.look_at(focus, Vector3.UP)
 
 
@@ -247,6 +252,9 @@ func _show_backdrop(id: String) -> void:
 		backdrop_world.setup(info, 4242 + id.length() * 977, true)
 		backdrop.add_child(backdrop_world)
 		backdrop_world.prebuild(Vector3(backdrop_clock * 1.5, 0, 0), 46.0)
+	elif id == "frost":
+		backdrop_camera.size = minf(38.0, Frost.SIZE)
+		Frost.build(backdrop)
 	else:
 		Scenery.build(backdrop, 0, Color("#537e7d"), Vector2(52.0, 36.0))
 	_process(0.0)
