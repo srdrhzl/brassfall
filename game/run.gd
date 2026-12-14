@@ -25,6 +25,7 @@ const PhysicsProps := preload("res://game/physics_props.gd")
 const EndlessWorld := preload("res://game/endless_world.gd")
 const WorldMaps := preload("res://game/world_maps.gd")
 const Frost := preload("res://game/frost_wall.gd")
+const Grove := preload("res://game/grove.gd")
 const FROST_X := 42.0
 const FROST_Z := 2.25
 const FROST_ENTRY := 65.0
@@ -382,6 +383,8 @@ var camera_shake := 0.0
 var map_id := "classic"
 var map_info: Dictionary = {}
 var frost := false
+var grove := false
+var grove_opening := 1.0
 var frost_aspect := -1
 var winter_mantle: MeshInstance3D
 var world: EndlessWorld
@@ -500,6 +503,7 @@ func _ready() -> void:
 	var layout := int(chapter.layout) if mode == "story" else 0
 	map_info = WorldMaps.find(map_id if mode == "survival" else "classic")
 	frost = map_info.id == "frost"
+	grove = map_info.id == "grove"
 	projectile_surfaces = ProjectileSurfaces.new(layout,camera,Vector2.ZERO)
 	if bool(map_info.get("endless", false)):
 		world = EndlessWorld.new()
@@ -507,16 +511,20 @@ func _ready() -> void:
 		world.setup(map_info, random.randi())
 		add_child(world)
 		projectile_surfaces.world = world
-	elif frost:
+	elif frost or grove:
 		# Preserve the horizontal field of view on ultrawide displays.
 		if get_window().size.aspect() > 16.0/9.0:
 			frost_aspect = get_window().content_scale_aspect
 			get_window().content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
-		camera_offset = Frost.OFFSET
-		camera.position = Frost.FOCUS + camera_offset
-		camera.size = minf(Frost.SIZE, FROST_MAX_SIZE)
-		camera.look_at(Frost.FOCUS)
-		Frost.build(self)
+		camera_offset = Grove.OFFSET if grove else Frost.OFFSET
+		var focus := Grove.FOCUS if grove else Frost.FOCUS
+		camera.position = focus + camera_offset
+		camera.size = Grove.SIZE if grove else minf(Frost.SIZE, FROST_MAX_SIZE)
+		camera.look_at(focus)
+		if grove:
+			Grove.build(self, cinema.quality)
+		else:
+			Frost.build(self)
 	else:
 		projectile_surfaces.shore_z = -Scenery.shore_distance(layout, ARENA.y) if layout / 5 in [0,3] else -INF
 		Scenery.build(self, layout, tint, ARENA)
@@ -556,10 +564,12 @@ func _ready() -> void:
 	_warm_infected()
 	player = _create_fighter(false, true)
 	player.position = Vector3.ZERO if frost else Vector3(-1.2,0,4.2)
+	if grove:
+		player.position = Grove.START
 	if frost:
 		winter_mantle = Frost.cloak(player)
 		player.rotation.y = -PI*.5
-	if mode == "survival" and world == null and not frost:
+	if mode == "survival" and world == null and not frost and not grove:
 		_scatter_props()
 	if world != null:
 		world.chunk_loaded = _on_chunk_loaded
@@ -749,6 +759,8 @@ func _warm_effects() -> void:
 
 
 func _max_zoom() -> float:
+	if grove:
+		return Grove.MAX_ZOOM
 	return minf(ZOOM_RANGE.y, FROST_MAX_SIZE / Frost.SIZE) if frost else ZOOM_RANGE.y
 
 
@@ -898,17 +910,23 @@ func _follow_camera(delta: float) -> void:
 	var blend := 1.0-exp(-delta*10.0)
 	if cinema.time > 0.0:
 		blend = 1.0 - exp(-delta * 30.0)
-	var normal := minf(Frost.SIZE * zoom_level, FROST_MAX_SIZE) if frost else 21.0 * zoom_level
+	var normal := minf(Frost.SIZE * zoom_level, FROST_MAX_SIZE) if frost else (Grove.SIZE if grove else 21.0) * zoom_level
 	var close_size := minf(normal, maxf(9.5, normal * 0.52))
 	camera.size = lerpf(camera.size, lerpf(normal, close_size, cinema.weight), blend)
 	var anchor := player.get_global_transform_interpolated().origin
 	anchor = anchor.lerp(cinema.focus, cinema.weight * 0.66)
 	if frost:
 		anchor += Frost.FOCUS * (1.0 - cinema.weight) * minf(1.0, zoom_level)
+	elif grove:
+		# Start with a view of the guardian. Relax the bias when moving into the field.
+		var weight := (1.0 - cinema.weight) * minf(zoom_level, 1.0)
+		if wave_clock > 0.0 or wave_spawned > 0:
+			grove_opening = move_toward(grove_opening, 0.0, delta * 0.45)
+		anchor += Grove.framing(anchor, smoothstep(0.0, 1.0, grove_opening)) * weight
 	# Follow from where the camera was left if something else placed it since the last frame.
 	if not camera_rest.is_finite() or not camera.global_position.is_equal_approx(camera_placed):
 		camera_rest = camera.global_position
-	var offset := camera_offset if frost else camera_offset * (camera.size / 21.0)
+	var offset := camera_offset if frost or grove else camera_offset * (camera.size / 21.0)
 	camera_rest = camera_rest.lerp(anchor + offset, blend)
 	# Explosions shake the view: a decaying, smoothly wandering offset across the screen plane.
 	camera_shake = move_toward(camera_shake, 0.0, delta * 1.6)
@@ -1123,6 +1141,9 @@ func _frost_step(from: Vector3, to: Vector3) -> Vector3:
 
 func _move_in_arena(fighter: Fighter, amount: Vector3, margin: float) -> void:
 	var next := fighter.position + amount
+	if grove:
+		fighter.position = Grove.step(fighter.position, next)
+		return
 	if frost:
 		fighter.position = _frost_step(fighter.position, next)
 		return
@@ -1164,6 +1185,8 @@ func _slide_by_wagon(start: Vector3, goal: Vector3, clearance: float) -> Vector3
 ## A short straight walk must reach the pickup before it disappears. Test only
 ## when a token spawns, using the same clearance and obstacles as player movement.
 func can_reach_pickup(goal: Vector3) -> bool:
+	if grove and not Grove.inside(goal):
+		return false
 	if frost and (absf(goal.x) > FROST_X or absf(goal.z) > FROST_Z):
 		return false
 	const RADIUS := 0.5
@@ -1758,7 +1781,9 @@ func _spawn_bonus(kind: int, location: Vector3, carried: Node3D) -> void:
 		model.scale = Vector3.ONE * CarrierGear.WEAPON_SCALE
 		model.position.y = 1.4
 	var release := model.global_transform
-	if frost:
+	if grove:
+		release.origin = Grove.step(Grove.START, release.origin)
+	elif frost:
 		# A carrier can still be approaching from the unplayable ends of the wall.
 		release.origin = _frost_step(Vector3.ZERO, release.origin)
 	drop.global_position = Vector3(release.origin.x, drop.global_position.y, release.origin.z)
@@ -2614,6 +2639,8 @@ func _offscreen_point() -> Vector3:
 	var size := get_viewport().get_visible_rect().size
 	if frost:
 		return _frost_entry(size)
+	if grove:
+		return Grove.entry(camera, player.position, random, size)
 	var border := size.y * 0.14
 	var edges := [Vector2(-border, random.randf()*size.y), Vector2(size.x+border, random.randf()*size.y), Vector2(random.randf()*size.x,-border), Vector2(random.randf()*size.x,size.y+border)]
 	edges.shuffle()
@@ -2822,6 +2849,8 @@ func _spawn_pack() -> bool:
 		var spot := at + side * (index - (count - 1) * 0.5) * 1.1 - toward * random.randf_range(0.0, 0.8)
 		if frost:
 			spot = _frost_step(at, spot)
+		elif grove:
+			spot = Grove.step(at, spot)
 		if creatures.spawn(kind, spot, toward) != null:
 			spawned += 1
 	return spawned > 0
@@ -2842,6 +2871,8 @@ func _bump_props() -> void:
 func _creature_step(from: Vector3, to: Vector3) -> Vector3:
 	if frost:
 		return _frost_step(from, to)
+	if grove:
+		return Grove.step(from, to)
 	if world != null:
 		return world.resolve(from, to, 0.35)
 	if wagon != null:
@@ -3038,6 +3069,8 @@ func _move_enemies(delta: float) -> void:
 				goal = _flank_goal(enemy, offset, distance, goal)
 			if frost:
 				goal.z = clampf(goal.z, -FROST_Z, FROST_Z)
+			elif grove:
+				goal = Grove.step(Grove.START, goal)
 			var route := offset if goal == here else goal - enemy.position
 			if wagon != null:
 				route = _wagon_waypoint(enemy.position,goal)-enemy.position
@@ -3808,6 +3841,8 @@ func _foot_contact(at: Vector3, is_player: bool) -> void:
 	if not is_player:
 		casings.step_on(at, at.direction_to(player.global_position).slide(Vector3.UP).normalized())
 	var surface := &"gravel" if frost else projectile_surfaces.step_at(at)
+	if grove:
+		surface = &"earth"
 	if _on_body(at):
 		surface = &"body"
 	elif projectile_fx.wet_at(at):

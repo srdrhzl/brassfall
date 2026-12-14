@@ -9,6 +9,7 @@ const WorldMaps = preload("res://game/world_maps.gd")
 const EndlessWorld = preload("res://game/endless_world.gd")
 const Scenery = preload("res://game/scenery.gd")
 const Frost := preload("res://game/frost_wall.gd")
+const Grove := preload("res://game/grove.gd")
 const UiTheme = preload("res://game/ui_theme.gd")
 const Perks = preload("res://game/perks.gd")
 const PerkIcons = preload("res://game/perk_icons.gd")
@@ -182,6 +183,9 @@ func _process(delta: float) -> void:
 	if backdrop_world != null:
 		focus = Vector3(backdrop_clock * 1.5, 0.0, sin(backdrop_clock * 0.05) * 18.0 - backdrop_clock * 0.55)
 		backdrop_world.follow(focus, 46.0)
+	elif backdrop_id == "grove":
+		focus = Grove.FOCUS + Vector3.RIGHT * sin(backdrop_clock * 0.075) * 2.8
+		offset = Grove.OFFSET
 	elif backdrop_id == "frost":
 		focus = Frost.FOCUS + Vector3.RIGHT * sin(backdrop_clock * 0.065) * 6.0
 		offset = Frost.OFFSET
@@ -252,6 +256,9 @@ func _show_backdrop(id: String) -> void:
 		backdrop_world.setup(info, 4242 + id.length() * 977, true)
 		backdrop.add_child(backdrop_world)
 		backdrop_world.prebuild(Vector3(backdrop_clock * 1.5, 0, 0), 46.0)
+	elif id == "grove":
+		backdrop_camera.size = Grove.SIZE
+		Grove.build(backdrop, clampi(int(settings.quality), 0, 2))
 	elif id == "frost":
 		backdrop_camera.size = minf(38.0, Frost.SIZE)
 		Frost.build(backdrop)

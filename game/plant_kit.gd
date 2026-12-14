@@ -41,6 +41,7 @@ uniform float height = 4.0;
 uniform float lean_up = 0.0;
 uniform float cut = 0.45;
 uniform float brightness = 1.0;
+uniform float response = 2.2;
 uniform float wrap_light = 0.5;
 uniform float transmit = 0.35;
 uniform float shadow_floor = 0.35;
@@ -58,7 +59,7 @@ void vertex() {
 void fragment() {
 	vec4 a = texture(albedo_map, UV);
 	vec3 s = texture(surface_map, UV).rgb;
-	vec3 photo = pow(a.rgb, vec3(2.2));
+	vec3 photo = pow(a.rgb, vec3(response));
 	float lum = dot(photo, vec3(0.30, 0.59, 0.11));
 	vec3 tinted = tint * (lum / max(dot(tint, vec3(0.30, 0.59, 0.11)), 0.01));
 	ALBEDO = mix(photo, tinted, tint_amount) * COLOR.rgb * shade * brightness;
@@ -130,6 +131,7 @@ static func materials(name: String, look := {}) -> Array:
 			material.set_shader_parameter("tint_amount", float(look.get("tint_amount", 0.0)))
 			material.set_shader_parameter("sway", float(look.get("sway", 0.04)))
 			material.set_shader_parameter("height", float(plant.height))
+			material.set_shader_parameter("response", float(look.get("response", 2.2)))
 			material.set_shader_parameter("lean_up", float(look.get("lean_up", 0.0)))
 			material.set_shader_parameter("brightness", float(look.get("brightness", 1.0)))
 		result.append(material)
@@ -205,6 +207,7 @@ static func grass_patch(kind: String, variant: int, look := {}) -> Mesh:
 	material.set_shader_parameter("tint_amount", float(look.get("tint_amount", 0.0)))
 	material.set_shader_parameter("sway", float(look.get("sway", 0.05)))
 	material.set_shader_parameter("height", 0.5)
+	material.set_shader_parameter("response", float(look.get("response", 2.2)))
 	material.set_shader_parameter("lean_up", float(look.get("lean_up", 0.8)))
 	material.set_shader_parameter("brightness", float(look.get("brightness", 1.0)))
 	material.set_shader_parameter("shadow_floor", 0.5)

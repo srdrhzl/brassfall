@@ -1,0 +1,75 @@
+--- a/game/boss19.gd
++++ b/game/boss19.gd
+@@ -18,6 +18,7 @@
+ # Local mutations affect the whole encounter, even before the first special.
+ # Title, area multiplier, recovery seconds, movement multiplier.
+ const TERRAIN := {
++	"grove": ["HARABE", 1.0, 3.9, 1.0],
+ 	"frost": ["SUR", 0.85, 4.0, 0.98],
+ 	"classic": ["RIHTIM", 0.85, 4.0, 0.98],
+ 	"dust": ["BOZKIR", 1.08, 3.8, 1.04],
+--- a/game/evac19.gd
++++ b/game/evac19.gd
+@@ -89,6 +89,8 @@
+ func _landing_clear(run: Node, point: Vector3) -> bool:
+ 	var fuselage := point + CRAFT_OFFSET
+ 	for sample: Vector3 in [fuselage, fuselage + Vector3(2.22, 0.0, -2.22)]:
++		if run.map_id == "grove" and not run.Grove.inside(sample, 2.4):
++			return false
+ 		if run.world != null:
+ 			if not run.world.clear_at(sample, 2.4):
+ 				return false
+@@ -141,7 +143,11 @@
+ 		return
+ 	phase = Phase.DEFEND
+ 	landing = _site(run, 7.0, Vector3.INF, true)
+-	if run.map_id == "frost":
++	if run.map_id == "grove":
++		# Keep the entire landing footprint clear even if all sampled sites fail.
++		landing.x = clampf(landing.x, -32.0, 32.0)
++		landing.z = clampf(landing.z, 3.5, 14.0)
++	elif run.map_id == "frost":
+ 		# Centre the skids on the walkway and line up the tail with the battlements.
+ 		landing.z = -CRAFT_OFFSET.z
+ 		_landing_yaw = PI * 0.5
+--- a/game/encounters19.gd
++++ b/game/encounters19.gd
+@@ -8,6 +8,7 @@
+ const MINT := Color("#75ffdd")
+ const SIGNAL := Color("#ff7354")
+ const INFO := {
++	"grove": ["Harabelerdeki ilk yardım çantasına ulaş", "İLK YARDIM", MINT],
+ 	"frost": ["Surdaki ilk yardım çantasını bul", "İLK YARDIM", MINT],
+ 	"harbor": ["İkmal geliyor · Kırmızı dumanı takip et", "İKMAL  + KALKAN", SIGNAL],
+ 	"night": ["Araç alarmı sürüyü çekiyor · Alarmı sustur", "ALARMI SUSTUR", SIGNAL],
+@@ -201,7 +202,7 @@
+ 		"harbor", "classic":
+ 			run.power_ups._activate(PowerUps.Kind.SHIELD)
+ 			note = "İkmal alındı · Kalkan açık" if kind == "harbor" else "Tekneye ulaştın · Kalkan açık"
+-		"snow", "dust", "frost":
++		"snow", "dust", "frost", "grove":
+ 			var hp: int = mini(30, 100 - run.player.hp)
+ 			run.player.hp += hp
+ 			note = "Can dolu" if hp == 0 else "+%d can" % hp
+--- a/tests/tur19/grove.gd
++++ b/tests/tur19/grove.gd
+@@ -66,14 +66,18 @@
+ 	check(get_window().content_scale_aspect == aspect, "leaving the arena restores viewport aspect")
+ 	menu.settings.quality = 0
+ 	menu.settings.weather = false
++	menu.evacuation = true
+ 	menu._start()
+ 	check(menu.run.map_info.id == "grove" and menu.run.player.position.is_equal_approx(START), "low quality restart preserves spawn")
+ 	check(menu.run.field_events.gust == null, "weather opt-out keeps particle gusts disabled")
++	check(menu.run.evacuation and menu.run.can_reach_pickup(menu.run.evac.target), "first rescue objective reachable")
++	check(menu.run.evac._landing_clear(menu.run, Vector3(0, 0, 6)), "helicopter fits in the meadow")
++	check(not menu.run.evac._landing_clear(menu.run, Vector3(0, 0, -1)), "tail cannot extend behind the ruins")
+ 	menu._remove_run()
+ 	await get_tree().process_frame
+ 	menu.mode = "story"
+ 	menu._start()
+-	check(menu.run.map_info.id == "classic", "survival selection leaves campaign intact")
++	check(menu.run.map_info.id == "classic" and not menu.run.evacuation, "survival selection leaves campaign intact")
+ 	return true
+ 
+ 

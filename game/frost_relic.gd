@@ -26,7 +26,7 @@ class Sculpt:
 	var palette := PackedColorArray()
 	var indices := PackedInt32Array()
 	var noise := FastNoiseLite.new()
-	var skull := Basis.from_euler(Vector3(-0.14, 0.20, 0.24))
+	var skull := Basis.from_euler(Vector3(0.018, 0.27, 0.12))
 
 	func make() -> ArrayMesh:
 		noise.seed = 50614
@@ -157,7 +157,7 @@ class Sculpt:
 					z += 0.095 * brow + 0.215 * bridge + 0.228 * cheek - 0.106 * temple
 					z -= hollow * (0.62 if rim < nose.length_squared() else 0.46)
 					tint = tint.darkened(0.96 * (1.0 - smoothstep(0.62, 1.3, pit)))
-				_vertex(_head(x, y, z), tint, 0.073)
+				_vertex(_head(x, y, z), tint, 0.042)
 			if row:
 				_join(N)
 		var end := points.size() - N
@@ -222,8 +222,8 @@ class Sculpt:
 	func _arms() -> void:
 		for s in [-1.0,1.0]:
 			var shoulder := Vector3(2.67*s-0.2,4.06+0.2*s,1.75)
-			var elbow := Vector3(3.60*s-0.20,0.52+0.32*s,2.296+0.313*s)
-			var wrist := Vector3(3.18*s-0.72,-0.21+0.23*s,5.61)
+			var elbow := Vector3(3.24*s-0.20,0.62+0.37*s,2.24+0.313*s)
+			var wrist := Vector3(2.93*s-0.72,-1.65+0.23*s,3.94)
 			_bulge(shoulder,Vector3(0.515,0.468,0.48), OLD)
 			_bone([shoulder,shoulder+Vector3(-0.28*s,-0.25,-0.45),
 				shoulder+Vector3(-0.83*s,-0.63,-0.88)], [0.282,0.213,0.22],OLD)
@@ -234,15 +234,37 @@ class Sculpt:
 				_bulge(elbow + d,Vector3(0.248,0.251,0.22),OLD)
 				_bone([elbow+d,elbow.lerp(wrist,0.195)+1.12*d,elbow.lerp(wrist,0.68)+d,wrist+d],
 					[0.201,0.141,0.116,0.194],BONE,0.84)
-			for j in 4:
-				var start := wrist + Vector3((j-1.52) * 0.161,0.05,0)
-				var knuckle := start + Vector3(-0.45 + j*0.056,0.113,0.576-j*0.018)
-				_bone([start,knuckle,knuckle+Vector3(-0.14,-0.079,0.25),knuckle+Vector3(-0.26,-0.206,0.359)],
-					[0.096,0.081,0.061,0.038], OLD,0.83,6)
+			# The hands are buried below the snow line. Remnants of a mantle
+			# lodge between the clavicles, trailing down to the elbows.
+			for j in 8:
+				var f := float(j)/7.0
+				var d := Vector3(.33*s*cos(f*PI),.15*sin(f*17.),.43*sin(f*PI))
+				var p := shoulder + d
+				var fall := lerpf(.45,1.23, f*f)
+				var path := [p + Vector3(-1.64*s,.27,-.29),p + Vector3(-.99*s,.38,.05),
+					p + Vector3(-.15*s,.31,.09),p + Vector3(.35*s,-.12,.20)]
+				for k in range(1,7):
+					var t := float(k)*fall/6.
+					path.append(p.lerp(elbow+d,t) + Vector3(s*(.33+.16*sin(t*11. + f*4.3)),.0,.37+.23*sin(f*8. + t*6.)))
+				_bone(path,[.12,.18,.24,.21,.27,.20,.24,.16,.17,.057],IRON.lerp(OLD,.27*f),.54,7)
+			# Ragged skirts of iron plates run from the broken shoulder to the
+			# snow. Their widths overlap even where the elbow has fallen out.
+			for j in 6:
+				var u := float(j)/5.
+				var rim := shoulder + Vector3(s*(u-.31)*1.27,.14*sin(11.3*u),.54 + .53*sin(u*PI))
+				var hem := elbow + Vector3(s*(u-.67)*1.86,-.91-u,.63+1.38*sin(u*PI))
+				if s < 0.0:
+					hem.z -= .65
+					hem.x -= .22
+				var path := []
+				for i in 9:
+					var t := float(i)/8.
+					path.append(rim.lerp(hem,t)+ Vector3(.17*sin(5.8*t+12.*u),.17*cos(t*14+u),.23*sin(t*13.+u*7.)))
+				_bone(path,[.24,.35,.38,.27,.37,.32,.38,.24,.07],IRON.lerp(OLD,.51*u),.48,8,Vector3.RIGHT)
 
 	func _armour() -> void:
 		# Remnants of a riveted, overlapping iron pauldron on one shoulder.
-		var center := Vector3(2.49,4.15,1.72)
+		var center := Vector3(2.41,3.94,1.72)
 		for tier in 4:
 			var edge := []
 			var trim := []
@@ -301,7 +323,7 @@ float grain(vec3 p) {
 }
 void vertex() {
 	local = VERTEX;
-	slope = NORMAL.y;
+	slope = (MODEL_NORMAL_MATRIX * NORMAL).y;
 }
 void fragment() {
 	float a = grain(local*2.5);
@@ -310,14 +332,19 @@ void fragment() {
 	float grit = 0.49*a + 0.33*b + 0.18*c;
 	float stain = smoothstep(0.22,0.62,grit);
 	float fissure = smoothstep(0.005,0.045,abs(a+0.19*b+0.035*c-0.581));
-	float dust = smoothstep(1.115,1.307,slope+grit*0.42 + (b-0.42)*0.37);
-	dust *= smoothstep(0.26,0.405,COLOR.r);
+	float dust = smoothstep(1.004,1.312,slope+grit*0.42 + (b-0.42)*0.37);
+	dust *= smoothstep(0.17,0.335,COLOR.r);
 	float recess = smoothstep(0.52,2.63,local.z);
-	vec3 dry = COLOR.rgb * (0.73+0.23*stain+0.10*(c-0.5)) * (0.78 + 0.22*fissure);
+	vec3 dry = COLOR.rgb * (0.65+0.39*stain+0.14*(c-0.5)) * (0.67 + 0.33*fissure);
 	dry *= 1.-.26*smoothstep(4.7,5.8,local.y)*(1.-smoothstep(-.8,.5,local.x));
 	dry *= mix(0.56,1.0,max(recess, smoothstep(4.25,5.5,local.y)));
-	ALBEDO = mix(dry*.76,vec3(0.73,0.79,0.851) * (0.89+0.12*c),dust*0.17);
-	EMISSION = dry*0.055;
+	dry *= .67 + .33*smoothstep(.44,2.78,local.y);
+	dry *= .83 + .17*smoothstep(3.7,5.4,local.y);
+	float crown = smoothstep(5.4,7.24,local.y);
+	float rime = smoothstep(.29,.83,slope+.25*b)*smoothstep(.52,.84,b+.26*c);
+	vec3 worn = dry*vec3(.89,.902,.906)*(1.+.14*crown);
+	ALBEDO = mix(worn,vec3(0.73,0.79,0.851) * (0.89+0.12*c),dust*0.33);
+	EMISSION = dry*.055 + rime*vec3(.095,.113,.134)*(1.-crown);
 	ROUGHNESS = 0.73 + 0.19*b;
 	SPECULAR = 0.22;
 }

@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Finish := preload("res://game/landscape_finish.gd")
 const ProjectileSurfaces := preload("res://game/projectile_surfaces.gd")
 
 const SOIL := """
@@ -28,7 +29,7 @@ void vertex() {
 void fragment() {
 	vec2 p = ground;
 	float coarse = noise_field(p * 0.39);
-	float grain = noise_field(p * 17.0);
+	float grain = noise_field(p * 12.0);
 	float rubble = noise_field(p * 3.8) * grain;
 	float road = p.y - 0.24 * p.x - sin(p.x * 0.18 + route) * 1.05 + route * 0.38;
 	float packed = 1.0 - smoothstep(2.3, 3.9, abs(road) + 1.25 * coarse);
@@ -42,7 +43,7 @@ void fragment() {
 		color = mix(color, earth, 0.85);
 	}
 	color *= 1.0 - groove * (0.16 + 0.13 * tread);
-	color += rubble * 0.060 - 0.025;
+	color += rubble * 0.044 - 0.023;
 	if (district == 1 || district == 2) {
 		vec3 asphalt = mix(soil.rgb * 0.48, dust.rgb * 0.71, coarse * 0.5 + grain * 0.5);
 		float slabs = 1.0 - smoothstep(0.012, 0.04, min(abs(fract(p.x / 3.7) - 0.5), abs(fract(p.y / 3.7) - 0.5)));
@@ -53,7 +54,8 @@ void fragment() {
 		color = mix(color, vec3(0.56, 0.45, 0.24), paint * 0.75);
 	}
 	float rim = smoothstep(0.74, 1.38, max(abs(p.x) / bounds.x, abs(p.y) / bounds.y) + coarse * 0.16);
-	ALBEDO = color * (1.0 - rim * 0.24);
+	float cloud = smoothstep(.19,.72, noise_field(p*.092)*.7+coarse*.3);
+	ALBEDO = color * (1.0 - rim * 0.24) * mix(vec3(.62,.70,.78), vec3(.98,.967,.93),cloud);
 	ROUGHNESS = 0.95;
 }
 """
@@ -112,10 +114,7 @@ func _batch_boxes() -> void:
 		if not cells.has(cell): cells[cell] = []
 		cells[cell].append(node)
 	var cube := BoxMesh.new()
-	var paint := StandardMaterial3D.new()
-	paint.vertex_color_use_as_albedo = true
-	paint.roughness = 0.87
-	cube.material = paint
+	cube.material = Finish.aged()
 	for cell: Vector2i in cells:
 		var nodes: Array = cells[cell]
 		if nodes.size() < 2: continue
@@ -144,7 +143,10 @@ func _light(layout: int) -> void:
 	ambient.background_color = Color("#463e39").lerp(Color("#626457"), float(layout % 5) * 0.14)
 	ambient.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	ambient.ambient_light_color = Color("#d3d6dc")
-	ambient.ambient_light_energy = 0.71
+	ambient.ambient_light_energy = 0.59
+	ambient.fog_enabled = true
+	ambient.fog_light_color = Color("#8e9891")
+	ambient.fog_density = .0019
 	world.environment = ambient
 	stage.add_child(world)
 	var sun := DirectionalLight3D.new()
