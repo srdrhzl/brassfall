@@ -1,4 +1,7 @@
-# Brassfall v19.0 · Tur 18
+# Brassfall v21.0 · Yitik Muhafız
+
+[Yeni harita, Ayaz Surları, görsel değişiklikler ve test sonuçları](reviews/V21.md)
+
 
 Godot 4.7.2 için 3D hayatta kalma ve hikâye oyunu. Giriş sahnesi `game/main.tscn`.
 

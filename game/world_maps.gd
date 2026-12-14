@@ -1,5 +1,5 @@
 extends RefCounted
-## Survival maps. The coast and fortress are bounded arenas. Endless maps are
+## Survival maps. The coast, grove and fortress are bounded arenas. Endless maps are
 ## seeded worlds streamed around the player by endless_world.gd.
 ##
 ## ground: [low, high, accent] colors. style: ground shader pattern
@@ -42,6 +42,13 @@ const MAPS := [
 		"endless": false, "accent": Color("#abd8ff"), "sky": Color("#557294"),
 		"ground": [Color("#273545"), Color("#c9dded"), Color("#8aa9c5")],
 		"threat": "İki cephe", "light": "Kış güneşi",
+	},
+	{
+		"id": "grove", "name": "Yitik Muhafız", "tag": "ORMAN HARABELERİ  ·  ARENA",
+		"desc": "Dev muhafızın gölgesinde, yıkık kapının önündeki patikayı savun. Sürüler çayırın iki ucundan geliyor.",
+		"endless": false, "accent": Color("#dddf90"), "sky": Color("#345550"),
+		"ground": [Color("#22372c"), Color("#8eae51"), Color("#dec18a")],
+		"threat": "İki cephe", "light": "Orman güneşi",
 	},
 	{
 		"id": "harbor", "name": "Konteyner Limanı", "tag": "SINIRSIZ  ·  KAPALI HAVA",
@@ -106,14 +113,14 @@ const MAPS := [
 		"desc": "Akdeniz yamacında eski bir zeytinlik. Sıra sıra zeytin ağaçları, kuru ve yeşil otlar, taş duvarlar, kıvrılan toprak patika, alçak güneşin uzun gölgeleri.",
 		"endless": true, "accent": Color("#e9bb6a"),
 		"ground": [Color("#857250"), Color("#9c8a5e"), Color("#7a6b4d")], "style": 6, "detail": 0.7,
-		"surface": ["withered_grass", 2.0, "sparse_grass", 2.0, "dry_ground_rocks", 3.0], "grade": 0.0, "relief": 1.2, "balance": [Color("#a99470"), Color("#7f8c4c"), Color("#9c8669")],
+		"surface": ["withered_grass", 2.0, "sparse_grass", 2.0, "dry_ground_rocks", 3.0], "grade": 0.0, "relief": 1.2, "balance": [Color("#887e50"), Color("#748947"), Color("#9c8669")],
 		"sky": Color("#c9b496"), "hdri": "hilly_terrain_01", "sky_energy": 1.0, "sky_ambient": 0.6,
 		"ambient": [Color("#d8dde2"), 0.8], "sun": [Color("#ffe6c6"), 1.5, -31.0, -62.0],
 		"tonemap": "filmic", "exposure": 1.0, "white": 6.0,
 		"fog": [Color("#c8baa0"), 0.0015], "adjust": [1.0, 1.08, 0.95], "glow": false, "weather": "", "night": false,
 		"step": &"earth", "density": 2.2, "props": 0.0, "pebbles": 30, "tufts": 0, "grass": 230, "bushes": 3,
-		"olive_look": {"tint": Color("#b4b99c"), "tint_amount": 0.85, "sway": 0.035, "brightness": 1.5},
-		"grass_look": {"green": {"tint": Color("#a3a45e"), "tint_amount": 0.45, "brightness": 1.45}, "dry": {"tint": Color("#c7b48c"), "tint_amount": 0.6, "brightness": 1.1}},
+		"olive_look": {"tint": Color("#889758"), "response": 1.78, "tint_amount": 0.85, "sway": 0.035, "brightness": 1.5},
+		"grass_look": {"green": {"tint": Color("#8f9d53"), "response": 1.74, "tint_amount": 0.72, "brightness": 1.45}, "dry": {"tint": Color("#b6ab79"), "response": 1.91, "tint_amount": 0.6, "brightness": 1.1}},
 		"tuft_colors": [Color("#a88a52")],
 		"rock_colors": [Color("#8c806b"), Color("#9a8d76"), Color("#7e735f")],
 		"wall_colors": [Color("#7c705e"), Color("#6f6553"), Color("#867a66")],

@@ -8,6 +8,8 @@ extends Node3D
 ## The world also owns the map's light, fog, weather, street lamps and ambience.
 
 const ProjectileSurfaces := preload("res://game/projectile_surfaces.gd")
+const Woodland21 := preload("res://game/woodland21.gd")
+const Finish := preload("res://game/landscape_finish.gd")
 const GroundPhotos := preload("res://game/ground_photos.gd")
 const ModelKit := preload("res://game/model_kit.gd")
 const PlantKit := preload("res://game/plant_kit.gd")
@@ -222,7 +224,7 @@ void fragment() {
 		color *= 1.0 - char_ring * 0.35;
 	} else if (style == 3) {
 		float drift = smoothstep(0.35, 0.68, fbm(p * 0.11 + vec2(3.0)));
-		color *= mix(0.96, 1.05, drift);
+		color *= mix(0.86, 1.085, drift);
 		float sparkle = step(0.985, hash(floor(p * 18.0))) * 0.35 * (1.0 - bare);
 		color += sparkle;
 		if (!textured) color = mix(color, accent.rgb * (0.7 + grain * 0.3), bare);
@@ -285,6 +287,13 @@ void fragment() {
 		emit += vec3(0.062, 0.11, 0.15) * film * ring;
 		color += vec3(0.025, 0.065, 0.09) * shine;
 	}
+	// Cloud shadows and broken light are locked to world coordinates across chunk seams.
+	float cloud = noise(p*.064+vec2(8.4,2.9))*.62 + broad*.26 + mid*.12;
+	float shade = (style == 4 ? .085 : .23)*(1.-smoothstep(.20,.73,cloud));
+	if (style == 2 || style == 6) {
+		shade += .14*(1.-smoothstep(.23,.72,mid*.48+cloud*.52));
+	}
+	color *= vec3(1.0)-vec3(1.12,.94,.65)*shade;
 	ALBEDO = color;
 	ROUGHNESS = rough;
 	SPECULAR = spec;
@@ -1195,10 +1204,7 @@ func _build_shared() -> void:
 	paint.vertex_color_use_as_albedo = true
 	paint.vertex_color_is_srgb = true
 	paint.roughness = 0.88
-	var wet_paint := StandardMaterial3D.new()
-	wet_paint.vertex_color_use_as_albedo = true
-	wet_paint.vertex_color_is_srgb = true
-	wet_paint.roughness = 0.35 if map.get("weather", "") == "rain" else 0.88
+	var wet_paint := Finish.aged(map.get("weather", "") == "rain")
 	var glow_shader := Shader.new()
 	glow_shader.code = GLOW_SHADER
 	var glow := ShaderMaterial.new()
@@ -1259,6 +1265,11 @@ func _build_shared() -> void:
 		&"tuft": [tuft.commit(), grass, false], &"glow": [ball, glow, false], &"glowbox": [box, glow, false],
 	}
 	_shared.merge(scanned)
+	Finish.register(_shared, style)
+	if style == 3:
+		_shared[&"snow_pine"] = Woodland21.shared(false)
+	if style == 2:
+		_shared[&"charred"] = Woodland21.shared(true)
 	if style == 6:
 		_share_plants()
 
@@ -1336,6 +1347,7 @@ func _build_chunk(key: Vector2i) -> void:
 	else:
 		_populate(chunk, batch, rng, origin)
 	_scatter(chunk, batch, rng, origin)
+	Finish.scatter(self, batch, origin, key)
 	_commit(batch, chunk.node)
 	chunks[key] = chunk
 	if chunk_loaded.is_valid():
@@ -1759,13 +1771,16 @@ func _rock(chunk: Chunk, batch: Batch, at: Vector3, size: float, color: Color, r
 func _dead_tree(chunk: Chunk, batch: Batch, at: Vector3, size: float, rng: RandomNumberGenerator, bark: Color, burnt := false) -> void:
 	var height := (3.4 if not burnt else rng.randf_range(3.6, 5.6)) * size
 	var lean := Vector3(rng.randf_range(-0.12, 0.12), 1.0, rng.randf_range(-0.12, 0.12)).normalized()
-	_limb(batch, &"cyl", at, lean, height, 0.3 * size, bark)
-	batch.add(&"cone", _pose(at + Vector3.UP * 0.25 * size, Vector3(0.7, 0.55, 0.7) * size, rng.randf() * TAU), bark.darkened(0.15))
-	for i in rng.randi_range(2, 4):
-		var rise := rng.randf_range(0.45, 0.9) * height
-		var spin := rng.randf() * TAU
-		var direction := Vector3(cos(spin), rng.randf_range(0.5, 1.2), sin(spin)).normalized()
-		_limb(batch, &"cyl", at + lean * rise, direction, rng.randf_range(0.8, 1.6) * size, 0.11 * size, bark)
+	if burnt:
+		Woodland21.charred(batch, at, size, height, lean, rng)
+	else:
+		_limb(batch, &"cyl", at, lean, height, 0.3 * size, bark)
+		batch.add(&"cone", _pose(at + Vector3.UP * 0.25 * size, Vector3(0.7, 0.55, 0.7) * size, rng.randf() * TAU), bark.darkened(0.15))
+		for i in rng.randi_range(2, 4):
+			var rise := rng.randf_range(0.45, 0.9) * height
+			var spin := rng.randf() * TAU
+			var direction := Vector3(cos(spin), rng.randf_range(0.5, 1.2), sin(spin)).normalized()
+			_limb(batch, &"cyl", at + lean * rise, direction, rng.randf_range(0.8, 1.6) * size, 0.11 * size, bark)
 	if burnt and rng.randf() < 0.6:
 		batch.add(&"glow", _pose(at + Vector3(0.18, 0.12, 0.1) * size, Vector3(0.22, 0.12, 0.2) * size), Color(1.0, 0.36, 0.08))
 	_block_circle(chunk, at, 0.32 * size)
@@ -1773,16 +1788,7 @@ func _dead_tree(chunk: Chunk, batch: Batch, at: Vector3, size: float, rng: Rando
 
 
 func _pine(chunk: Chunk, batch: Batch, at: Vector3, size: float, rng: RandomNumberGenerator) -> void:
-	var needles: Color = [Color("#2b4733"), Color("#23402d"), Color("#34503a")][rng.randi() % 3]
-	batch.add(&"cyl", _pose(at + Vector3.UP * 0.7 * size, Vector3(0.28, 1.4, 0.28) * size), Color("#4a3628"))
-	var tiers := [[2.8, 2.3, 1.2], [2.1, 2.0, 2.5], [1.35, 1.7, 3.6]]
-	for tier: Array in tiers:
-		var width: float = tier[0] * size
-		var tall: float = tier[1] * size
-		var base: float = tier[2] * size
-		var spin := rng.randf() * TAU
-		batch.add(&"cone", _pose(at + Vector3.UP * (base + tall * 0.5 - 0.4 * size), Vector3(width, tall, width), spin), needles)
-		batch.add(&"cone", _pose(at + Vector3.UP * (base + tall * 0.62 - 0.4 * size), Vector3(width * 0.78, tall * 0.62, width * 0.78), spin + 0.4), Color("#eef3f8"))
+	Woodland21.pine(batch, at, size, rng)
 	_block_circle(chunk, at, 0.55 * size)
 	_post_collider(chunk, ProjectileSurfaces.EARTH, at, 0.6 * size, 3.6 * size)
 

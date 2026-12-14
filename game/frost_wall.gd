@@ -3,8 +3,8 @@ extends RefCounted
 const Cliffs := preload("res://game/frost_cliffs.gd")
 const Relic := preload("res://game/frost_relic.gd")
 const Photos := preload("res://game/ground_photos.gd")
-const OFFSET := Vector3(-27, 26.1, 29.6)
-const FOCUS := Vector3(8.90, 0.60, 8.14)
+const OFFSET := Vector3(-27.8, 28.3, 28.4)
+const FOCUS := Vector3(8.57, 0.60, 8.43)
 const SIZE := 25.0
 static var masonry: ArrayMesh
 static var platform: ArrayMesh
@@ -38,8 +38,11 @@ static func build(parent: Node3D) -> void:
 		wall.mesh = masonry
 		tile.add_child(wall)
 	var bones := Node3D.new()
-	bones.position = Vector3(24.52, -9.51, 3.99)
-	bones.scale = Vector3(1.38, 1.50, 1.55)
+	# The pelvis is down in the drift. The tilted spine brings the back
+	# of the skull to the stone while the lower ribs project out above it.
+	bones.position = Vector3(24.55, -10.34, 5.19)
+	bones.rotation = Vector3(-0.123, 0.102, 0.025)
+	bones.scale = Vector3(1.48, 1.47, 1.52)
 	bones.name = "AncientGuard"
 	root.add_child(bones)
 	Relic.build(bones)
@@ -52,8 +55,8 @@ static func build(parent: Node3D) -> void:
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color("617b97")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("a6b8d3")
-	env.ambient_light_energy = 0.55
+	env.ambient_light_color = Color("acbdd6")
+	env.ambient_light_energy = 0.47
 	env.fog_enabled = true
 	env.fog_light_color = Color("7d91ac")
 	env.fog_light_energy = 0.68
@@ -65,15 +68,15 @@ static func build(parent: Node3D) -> void:
 	root.add_child(world)
 	var sun := DirectionalLight3D.new()
 	sun.light_color = Color("fff4df")
-	sun.light_energy = 1.04
+	sun.light_energy = 1.12
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 97.0
-	sun.shadow_normal_bias = 0.72
+	sun.shadow_normal_bias = 0.55
 	sun.shadow_bias = 0.025
 	sun.shadow_blur = 1.0
 	root.add_child(sun)
-	sun.look_at(Vector3(-0.82, -1.18, 0.24), Vector3.UP)
+	sun.look_at(Vector3(-0.96, -1.16, 0.37), Vector3.UP)
 	var in_game := "weather_enabled" in parent
 	if not in_game or (parent.weather_enabled and parent.cinema.quality > 0):
 		_snow(root)
@@ -190,11 +193,12 @@ class Builder:
 
 	# Each chipped block has two non-identical octagonal rings and worn shoulders.
 	# Colour channels carry value, snow cover and a local variation seed.
-	func block(p: Vector3, size: Vector3, value: float, snow := 0.0, wear := 0.055, tilt := 0.0) -> void:
-		var tint := Color(clampf(value*rng.randf_range(0.79,1.18),0,1), snow, rng.randf(), 1.0)
+	func block(p: Vector3, size: Vector3, value: float, snow := 0.0, wear := 0.055, tilt := 0.0,
+			embedded := false) -> void:
+		var tint := Color(clampf(value*rng.randf_range(0.82,1.13),0,1), snow, rng.randf(), 1.0)
 		var h := minf(wear, minf(size.z*0.24, size.x*0.23))
 		var bevel := minf(size.y*0.23,h*0.7)
-		var spin := Basis.from_euler(Vector3(tilt, rng.randf_range(-0.045,0.045), rng.randf_range(-0.016,0.016)))
+		var spin := Basis.from_euler(Vector3(tilt, rng.randf_range(-0.054,0.054), rng.randf_range(-0.023,0.023)))
 		var ring := PackedVector3Array()
 		for layer in 3:
 			var extra := bevel if layer == 2 else 0.0
@@ -204,9 +208,13 @@ class Builder:
 			var corners := [Vector2(-x+h,-z), Vector2(x-h,-z), Vector2(x,-z+h), Vector2(x,z-h),
 					Vector2(x-h,z), Vector2(-x+h,z), Vector2(-x,z-h), Vector2(-x,-z+h)]
 			for pt: Vector2 in corners:
-				var jitter := Vector3(rng.randf_range(-0.32,0.32), rng.randf_range(-0.23,0.23), rng.randf_range(-0.37,0.37))
+				var jitter := Vector3(rng.randf_range(-0.41,0.41), rng.randf_range(-0.31,0.31), rng.randf_range(-0.44,0.44))
 				ring.append(p + spin * (Vector3(pt.x,y,pt.y) + jitter*h))
 		for j in 8:
+			# On the facade the rear faces are embedded in the bedding.
+			# Keep the complete ring for freestanding stones and the steps.
+			if embedded and j in [0,1,7]:
+				continue
 			var k := (j+1)%8
 			_face(ring[j],ring[k],ring[k+8],ring[j+8],tint)
 			_face(ring[j+8],ring[k+8],ring[k+16],ring[j+16],tint)
@@ -222,44 +230,48 @@ class Builder:
 			var x := -48.0
 			var cornice := row == 0 or row == 3 or row == 14
 			while x < 47.999:
-				var w := rng.randf_range(1.12,2.26) if not cornice else rng.randf_range(1.84,2.97)
+				var w := rng.randf_range(.74,2.28) if not cornice else rng.randf_range(1.67,2.82)
 				if x+w > 47.35:
 					w = 48.0-x
-				var z := 2.67 + (0.16 if cornice else 0.0)
-				block(Vector3(x+w*.5, -0.30-row*.591,z+rng.randf_range(-.061,.067)),Vector3(w-.028,.562,.83),.64,.05,.099)
+				var z := 2.67 + (0.098 if cornice else 0.0)
+				var p := Vector3(x+w*.5, -0.30-row*.591,z+rng.randf_range(-.092,.105))
+				block(p,Vector3(w-.026,.58,.83),.64,.05,rng.randf_range(.058,.156),0.0,true)
 				x += w
 		for side in [-1.0,1.0]:
 			for j in 96:
 				var x := float(j) - 47.5
 				var z: float = side*2.79
-				var base := rng.randf_range(.27,.51)
-				block(Vector3(x,base*.5-.05,z),Vector3(.99,base+.08,.66),.58,.45,.15)
-				var raised := sin(x*1.49 + side) + rng.randf_range(-.69,.69)
+				var base := rng.randf_range(.23,.51)
+				z += rng.randf_range(-.068,.069)
+				block(Vector3(x,base*.5-.05,z),Vector3(.99,base+.08,.66),.58,.40,.15)
+				var raised := .71*sin(x*1.33 + side) + .45*sin(x*.59+3.25*side) + rng.randf_range(-.69,.69)
+				var top := base
 				if raised > -.53:
-					var tall := rng.randf_range(.29,.52)
-					block(Vector3(x,base+tall*.5,z),Vector3(.99,tall,.64),.56,.48,.17)
+					var tall := rng.randf_range(.26,.56)
+					top += tall
+					block(Vector3(x,base+tall*.5,z),Vector3(.99,tall,.64),.56,.45,.17,rng.randf_range(-.1,.1))
 					if raised > .19:
-						block(Vector3(x,base+tall+.15,z),Vector3(.99,.31,.76),.59,.65,.15)
-				if raised > -.15:
-					for debris in 4:
-						var h := rng.randf_range(.09,.32)
-						var top := base + (.72 if raised > .19 else .42)
-						block(Vector3(x+rng.randf_range(-.44,.41),top,z+rng.randf_range(-.23,.23)),
-							Vector3(1.32,.75,1.0)*h,.54,.64,.11,rng.randf_range(-.8,.8))
-				for debris in 4:
+						var cap := rng.randf_range(.20,.38)
+						block(Vector3(x,top+cap*.5,z),Vector3(.99,cap,.76),.59,.49,.15,rng.randf_range(-.146,.146))
+						top += cap
+				for debris in rng.randi_range(1,4):
+					var h := rng.randf_range(.13,.38)
+					block(Vector3(x+rng.randf_range(-.39,.39),top-.034,z+rng.randf_range(-.24,.24)),
+						Vector3(1.45,.76,1.0)*h,.54,.48,.11,rng.randf_range(-.8,.8))
+				for debris in rng.randi_range(1,4):
 					var scale := rng.randf_range(.08,.34)
 					block(Vector3(x+rng.randf_range(-.45,.45),scale*.22,z-side*rng.randf_range(.33,.84)),Vector3(scale,scale*.73,scale*.87),.53,.36,.07)
 		for x in [-45.0,-36.0,-27.0,-18.0,-9.0,3.2,13.3,32.1,41.0]:
 			for level in 18:
 				var y := .84-level*.71
 				var relief := maxf(0.0,-y-4.6)
-				var width := 1.18 + relief*.095
+				var width := 1.37 + relief*.091
 				var depth := 1.18+relief*.61
-				var band := level in [0,1,4,9,14]
+				var band := level in [0,1,4,11,15]
 				if band:
 					width += .21
 					depth += .17
-				block(Vector3(x,y,2.64+depth*.5),Vector3(width,.695,depth),.64 if not band else .73,.44 if level == 0 else .17,.117)
+				block(Vector3(x,y,2.64+depth*.5),Vector3(width,.695,depth),.64 if not band else .73,.44 if level == 0 else .17,.14)
 				if relief > 0.0:
 					block(Vector3(x,y+.02,2.56+depth),Vector3(width*.98,.98,.90),.63,.51,.094,.95)
 			for i in 6:
@@ -268,9 +280,13 @@ class Builder:
 		# Sealed postern and external steps descending into the snow.
 		for gx in [-31.0,8.22]:
 			for k in 23:
-				block(Vector3(gx+(k-11)*.34,-5.75,3.305),Vector3(.33,6.75,.22),.16,.0,.015)
+				block(Vector3(gx+(k-11)*.34,-5.75,3.305),Vector3(.33,6.75,.22),.27,.0,.015)
 			for y in [-2.7,-4.2,-7.5]:
-				block(Vector3(gx,y,3.47),Vector3(7.9,.23,.22),.33,0,.035)
+				block(Vector3(gx,y,3.47),Vector3(7.9,.23,.22),.42,0,.035)
+			for x in [-3.5,-.26,.26,3.5]:
+				block(Vector3(gx+x,-5.64,3.54),Vector3(.25,6.49,.17),.41,0,.036)
+				for rivet in 6:
+					block(Vector3(gx+x,-2.82-rivet*1.09,3.67),Vector3(.139,.137,.12),.67,0,.022)
 			block(Vector3(gx,-2.00,3.36),Vector3(8.7,.97,1.0),.57,.15,.087)
 			for step in 10:
 				block(Vector3(gx,-8.61-step*.16,3.54+step*.49),Vector3(7.9,.45,.63),.54,.56,.055)
