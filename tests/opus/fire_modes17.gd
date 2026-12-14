@@ -116,7 +116,7 @@ func go() -> void:
 func _sounds() -> void:
 	var L = r.Loadout
 	var Gear = preload("res://game/carrier_gear.gd")
-	check(not r.rifle_voices.has(L.HEAVY_MG) and not r.rifle_voices.has(L.DUAL_UZI) and r.rifle_voices.has(L.M4A1), "heavy MG and Uzi no longer use the Cyber Apps clips; the M4A1 still does")
+	check(r.m4_audio.tap != null and not r.m4_audio.variants.is_empty(), "M4A1 has a single and sustained fire sound set")
 	for take in [r.hmg_take, r.uzi_takes[0], r.uzi_takes[1]]:
 		var stream = take.auto_voice.stream
 		check(stream is AudioStreamOggVorbis and stream.loop and stream.loop_offset > 0.0 and stream.loop_offset < stream.get_length() - 1.0,

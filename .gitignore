@@ -9,3 +9,8 @@ build/
 *.pck
 *.log
 __pycache__/
+
+# Private local M4A1 sound edit and generated imports
+/game/sfx/m4a1*.mp3
+game/sfx/m4a1_tap.wav*
+game/sfx/m4a1_burst_*.wav*

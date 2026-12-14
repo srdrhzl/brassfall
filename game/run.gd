@@ -341,7 +341,7 @@ var uzi_left := false
 var t40_rounds := 0
 var t40_delay := 0.0
 var t40_flying: Array[Dictionary] = []
-var rifle_voices := {}
+var m4_audio := preload("res://game/m4_audio.gd").new()
 var t40_voice: AudioStreamPlayer
 ## Rockets beyond the one in the tube, and grenades in hand.
 var rocket_stock := 0
@@ -1167,6 +1167,9 @@ func _wagon_waypoint(start: Vector3, goal: Vector3) -> Vector3:
 
 
 func _process_weapon(delta: float) -> void:
+	if loadout == Loadout.M4A1:
+		if not Input.is_action_pressed("fire") or Input.is_action_just_pressed("fire") or reload_delay > 0.0 or fire_lock:
+			m4_audio.release()
 	if fire_delay > 0.0:
 		fire_delay -= delta
 	if reload_delay > 0.0:
@@ -1261,8 +1264,8 @@ func _fire() -> void:
 		hmg_take.fire()
 	elif rifle and loadout == Loadout.DUAL_UZI:
 		uzi_takes[1 if uzi_left else 0].fire(LEFT_UZI_START if uzi_left else 0.0)
-	elif rifle and rifle_voices.has(loadout):
-		(rifle_voices[loadout] as AudioStreamPlayer).play()
+	elif rifle and loadout == Loadout.M4A1:
+		m4_audio.fire()
 	else:
 		shot_voices[selected_weapon].play()
 	var muzzle := _weapon_muzzle()
@@ -3499,7 +3502,10 @@ func _is_rifle(slot: int) -> bool:
 
 
 func _set_weapon(index: int, profile := -1) -> void:
-	loadout = _slot_loadout(index) if profile < 0 else profile
+	var next_loadout: int = _slot_loadout(index) if profile < 0 else profile
+	if loadout == Loadout.M4A1 and next_loadout != Loadout.M4A1:
+		m4_audio.silence()
+	loadout = next_loadout
 	selected_weapon = index
 	if reload_delay > 0.0 and is_instance_valid(reload_sound):
 		reload_sound.stop()
@@ -4063,19 +4069,7 @@ func _create_audio() -> void:
 		take.setup(Assets.sound("res://game/sfx/uzi_auto_%s.ogg" % hand), UZI_LOOP_OFFSET, Assets.sound("res://game/sfx/uzi_last_%s.ogg" % hand),
 				2.0 * rifle_interval / float(RATE_FACTOR[Loadout.DUAL_UZI]), -3.0, 0.97 if side == 1 else 1.0, 0.05, 0.09)
 		uzi_takes.append(take)
-	for kind: int in [Loadout.M4A1]:
-		var takes := AudioStreamRandomizer.new()
-		takes.playback_mode = AudioStreamRandomizer.PLAYBACK_RANDOM_NO_REPEATS
-		takes.random_pitch = 1.04
-		var stem := "m4a1"
-		for take in 3:
-			takes.add_stream(take, Assets.sound("res://game/sfx/%s_shot_%d.ogg" % [stem, take + 1]))
-		var report := AudioStreamPlayer.new()
-		report.stream = takes
-		report.volume_db = -2.0
-		report.max_polyphony = 6
-		add_child(report)
-		rifle_voices[kind] = report
+	add_child(m4_audio)
 	t40_voice = AudioStreamPlayer.new()
 	t40_voice.stream = Synth.whomp()
 	t40_voice.volume_db = -2.0
@@ -4562,8 +4556,9 @@ func _tend_ak_sound(delta: float) -> void:
 		ak_auto_voice.play(AK_LOOP_START)
 
 
-## Stops every recorded burst: the AK-47 take and the heavy MG and Uzi takes.
+## Stops all recorded bursts, including the last M4A1 decay.
 func _silence_bursts() -> void:
+	m4_audio.silence()
 	if hmg_take != null:
 		hmg_take.silence()
 		for take in uzi_takes:
