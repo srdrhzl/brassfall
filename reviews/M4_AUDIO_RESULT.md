@@ -1,0 +1,1 @@
+Implemented and reviewed by Codex after the recorded Claude API connection failure. Verified main 62fb40d33d4ac912bc5692375d242ce3d1080ff9. Tested private and fallback clips with 114 and 108 checks respectively. Native Windows playback verified. Two unrelated schedule assertions on waves 20 and 30 also fail on the unchanged local baseline. No media or builds published.
