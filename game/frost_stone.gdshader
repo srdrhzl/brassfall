@@ -29,12 +29,15 @@ void fragment() {
 	float cover = COLOR.g + scuff.a*.63+drift.a*.37+grit*.18-.71;
 	if(COLOR.g > .97) {
 		float road = smoothstep(.22,2.98,abs(p.z)+sin(p.x*.9)*.3);
-		vec2 setts = p.xz*vec2(.91,1.46) + .051*vec2(r.a,grit);
+		vec2 setts = p.xz*vec2(.91,1.46) + .189*vec2(r.a,grit);
 		setts.x += floor(setts.y)*.5;
 		vec2 edge = abs(fract(setts)-.5);
-		float seam = smoothstep(.438,.5,max(edge.x,edge.y));
-		basalt *= 1.05-seam*.44;
-		cover = .45*scuff.a + .60*drift.a + .24*r.a + .24*road - .102 + seam*.048;
+		float seam = smoothstep(.415,.49,max(edge.x,edge.y));
+		float patch = texture(rock,p.xz*.051+vec2(.25,.41)).a;
+		float fault = 1.-smoothstep(.006,.033,abs(.71*patch+.23*grit+.06*r.a-.478));
+		float scar = fault*smoothstep(.42,.64,r.a+.24*scuff.a);
+		basalt *= (.93-.20*seam)*(.99-.52*scar);
+		cover = .35*scuff.a + .37*drift.a + .31*patch + .11*r.a + .16*road - .023 - seam*.033 - scar*.13;
 	}
 	float snow = smoothstep(.455,.80,cover)*smoothstep(.09,.77,n.y);
 	vec3 white = mix(vec3(.40,.441,.50),vec3(.613,.663,.738),clamp(scuff.a*.6+.42*drift.r,0.,1.));
@@ -55,11 +58,11 @@ void fragment() {
 	float edge = smoothstep(1.56,2.63,abs(p.z))*(1.-smoothstep(2.72,3.0,abs(p.z)));
 	if (COLOR.g>.97) white *= 1.0-.43*edge;
 	if(p.z>13.) {
-		white *= vec3(.38,.45,.53);
+		white *= vec3(.32,.40,.51);
 		basalt *= .83;
 	}
 	ALBEDO = mix(basalt*(.73+.27*dark)*ao,white,snow);
-	EMISSION = basalt * .31 * ao * clamp(n.z*.84-n.x*.66,0.,1.) * (1.-snow);
+	EMISSION = basalt * .48 * ao * clamp(n.z*.84-n.x*.66,0.,1.) * (1.-snow);
 	ROUGHNESS = mix(.84,.63,snow);
 	SPECULAR = .18;
 	vec2 slope = mix(bumps.xy-.5,(texture(powder_n,uv*.34).xy-.5)+.36*(texture(ice_n,uv*.118).xy-.5),snow);

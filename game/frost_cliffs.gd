@@ -41,12 +41,12 @@ void fragment() {
 	float plate = texture(vein_map, fractures + (bank-0.5)*0.13).r;
 	float grain = texture(drift_map, p.xz*1.35 + p.y*0.65).r;
 	// Wind scours the lip of each ridge and leaves soft elongated ripples below.
-	vec2 scud = vec2(p.z - p.x*0.32, p.x + p.z*0.32);
-	scud.y += 0.57*bank + 0.022*crust + 0.14*pos.y;
-	float furrow = texture(drift_map, scud*vec2(0.012, 0.078)).r;
+	vec2 scud = vec2(p.x*.75 + p.z*1.73, p.z - p.x*2.50);
+	scud.y += 2.17*bank + 0.063*crust + 0.21*pos.y;
+	float furrow = texture(drift_map, scud*vec2(0.012, 0.034)).r;
 	float rim = mix(ledges, furrow, w.y);
 	float ice = 1.0 - smoothstep(-12.0, -5.0, pos.z);
-	float powder = smoothstep(0.23, 0.75, up.y + 0.41*(bank-0.5) +
+	float powder = smoothstep(0.19, 0.67, up.y + 0.41*(bank-0.5) +
 		0.21*(rim-0.5) + 0.24*(crust-0.5) + 0.15*(plate-0.5)
 		- 0.24*smoothstep(15.0,22.0,pos.z));
 	float stone = smoothstep(0.26,0.61, bank*0.72 + 0.22*plate + 0.17*crust - 0.13*up.y);
@@ -58,7 +58,7 @@ void fragment() {
 	snow *= 0.85 + 0.21*rim + 0.045*grain;
 	float occlusion = COLOR.r * mix(0.53,1.0,smoothstep(3.55,5.95,abs(pos.z)));
 	// The giant rests on the middle tile only, unlike the repeating banks.
-	vec2 sentry = (pos.xz - vec2(24.5,8.8))/1.29;
+	vec2 sentry = (pos.xz - vec2(26.1,8.3))/1.44;
 	float under = dot(sentry*vec2(0.38,0.42), sentry*vec2(0.38,0.42));
 	vec2 arm = vec2(abs(sentry.x + 0.14 + 0.15*sentry.y) - 3.56,
 		sentry.y - 1.02 - 0.12*sentry.x);
@@ -72,8 +72,8 @@ void fragment() {
 	ROUGHNESS = mix(0.67 - 0.22*stone, 0.86, powder);
 	SPECULAR = mix(0.42, 0.22, powder);
 	// Screen-space surface gradient, independent of model tangents.
-	float h = mix(0.033*ledges + 0.012*crust + 0.018*plate,
-		0.052*furrow + 0.009*crust + 0.002*grain, powder);
+	float h = mix(0.032*ledges + 0.010*crust + 0.016*plate,
+		0.052*furrow + 0.006*crust + 0.001*grain, powder);
 	vec3 dx = dFdx(VERTEX);
 	vec3 dy = dFdy(VERTEX);
 	vec3 r1 = cross(dy,NORMAL);
@@ -84,13 +84,13 @@ void fragment() {
 	// Blue scattered light in the ice. Distant rock recedes into the gorge.
 	float mist = smoothstep(9.0, 52.0, -pos.z);
 	// Snow scatters skylight onto the eastern facets of the fractured glacier.
-	float shelf = ice * (1.0-smoothstep(-5.9,3.6,pos.x+1.5*bank));
+	float shelf = ice * (1.0-smoothstep(-5.9,4.8,pos.x+1.5*bank));
 	// Use the geometric normal here. Screen derivatives quantize the bounced
 	// light in 2x2 blocks when the rear ice face is almost edge-on.
 	float sky = max(dot(up, vec3(.29,.81,.50)),0.) * (.89+.17*crust+.08*plate);
 	EMISSION = vec3(0.036,0.070,0.112)*(0.14+stone*0.42)*occlusion
 		+ vec3(0.070,0.098,0.128)*mist + vec3(0.045,0.067,0.076)*ice
-		+ vec3(.73,.73,.72)*shelf*sky*sky*occlusion;
+		+ vec3(.38,.40,.45)*shelf*sky*sky*occlusion;
 }
 
 void light() {
@@ -98,7 +98,8 @@ void light() {
 	// Broken crests at the edge of a hard shaft of sunlight through the cliffs.
 	float lit = smoothstep(-13.0,-8.0,pos.z);
 	float lip = 14.9 + .72*sin(pos.x*.38) + .47*sin(pos.x*.87) + .63*slope.x;
-	float shadow = max(smoothstep(lip,lip+.70,pos.z),smoothstep(36.,36.7,pos.x+.39*pos.z));
+	float shadow = max(smoothstep(lip,lip+1.10,pos.z),smoothstep(36.,37.4,pos.x+.22*pos.z));
+	shadow = max(shadow,1.-smoothstep(5.5,7.25,pos.z+.04*(pos.x-25.)));
 	float key = .057 + .67*lit*(1.-shadow);
 	float crest = smoothstep(-3.7,-.35,pos.y-.57*pos.x) * (1.-lit);
 	DIFFUSE_LIGHT += (key + .81*crest)*sunlight*ATTENUATION*LIGHT_COLOR/PI;
@@ -199,12 +200,28 @@ static func _make_mesh() -> ArrayMesh:
 					y += bluff*slabs*(1.0-smoothstep(23.0,33.0,d))
 					# A broken ridge of seracs rims the shaded cirque. Their
 					# windward surfaces slope gently, with steep fractured edges.
-					var crag := 1.0-smoothstep(3.5,13.5,absf(x+5.7))
+					var crag := 1.0-smoothstep(4.2,15.8,absf(x+1.2))
 					var rim := smoothstep(7.5,11.0,d)*(1.0-smoothstep(20.0,29.0,d))
 					var crest := d + .31*x - 1.43*fold - .27*grit
 					var ledge := smoothstep(7.6,8.63,crest) + smoothstep(11.6,12.28,crest)
 					ledge += .76*smoothstep(16.6,17.41,crest)
-					y += crag*rim*(1.53*ledge+.92*spine+.88*fold+.19*grit)
+					y += crag*rim*(1.28*ledge+.64*spine+.66*fold+.25*grit)
+					# Fissured shelves, angled across the ravine. The split lip
+					# has a steep face and a longer backslope into the ice.
+					var fault := d - .78*x + fold*1.09 + basin*1.31 + grit*.45
+					var split := smoothstep(7.8,8.75,fault)-smoothstep(9.,14.,fault)
+					split += smoothstep(11.,12.39,fault)-smoothstep(13.,18.,fault)
+					y += crag*rim*split*2.14
+					var facet := (1.-smoothstep(6.2,13.2,absf(x+2.8)))*smoothstep(6.,12.,d)*(1.-smoothstep(19.,27.,d))
+					var tilt := d - x*.28 + 1.86*basin + .76*fold + .24*grit
+					var spur := -8.37 + .26*(d-9.) + .84*fold + 1.05*basin + .22*grit
+					spur += 1.26*smoothstep(10.,10.84,tilt)
+					spur += 1.71*smoothstep(14.,15.07,tilt) + 1.22*smoothstep(18.,19.2,tilt)
+					var face := d+.32*x+1.14*fold+.31*grit+.55*basin
+					var peak := smoothstep(13.7,14.66,face)-smoothstep(14.7,18.9,face)
+					peak += smoothstep(18.6,19.3,face)-smoothstep(19.3,23.3,face)
+					spur += 2.73*peak + 1.18*spine
+					y = lerpf(y,spur,facet*.73)
 				else:
 					# The broad drifts taper into a broken hollow between stair and wall.
 					var ridge_edge := d + 1.5*basin + 0.68*fold + 0.24*grit
@@ -217,18 +234,28 @@ static func _make_mesh() -> ArrayMesh:
 					var shelf := smoothstep(-9.0,1.0,x)*(1.0-smoothstep(34.0,45.0,x))*(1.0-smoothstep(14.0,21.0,d))
 					if shelf > 0.0:
 						var mound := x + .23*d + .81*basin + .4*fold
-						var rolls := ridge.get_noise_2d(mound*3.18, d*.85)
-						var snow := -9.18 + 1.12*basin + .77*fold + .15*grit + .68*rolls
+						var rolls := ridge.get_noise_2d((x+d*1.42)*.57,(d-2.5*x+2.11*basin)*1.31)
+						var snow := -9.46 + .81*basin + .46*fold + .10*grit + .53*rolls
 						# Snow banked up against the buttresses with a trough below the gate.
-						snow += (2.6+1.73*fold)*(1.0-smoothstep(3.5,9.0,d))
-						snow += 2.6*exp(-pow((mound-17.2)/3.7,2)-pow((d-8.2)/5.8,2))
-						snow -= 1.27*exp(-pow((x-8.22)/2.3,2)-pow((d-5.8)/4.4,2))
+						snow += (2.7+1.26*fold)*(1.0-smoothstep(3.5,8.25,d))
+						snow += 1.04*exp(-pow((mound-18.5)/3.7,2)-pow((d-9.9)/5.8,2))
+						snow -= 1.83*exp(-pow((x-8.22)/2.8,2)-pow((d-5.8)/4.4,2))
 						# Keep the lower ribs covered. The contour recedes under the upper body.
-						var seat := Vector2((x-24.6)*.134,(d-9.1)*.236)
-						snow += .98*exp(-seat.length_squared())
-						snow += 1.17*exp(-pow((mound-32.0)/4.5,2)-pow((d-9.3)/4.4,2))
-						snow -= 1.03*smoothstep(11.0,17.0,ridge_edge)
+						var seat := Vector2((x-25.5)*.136,(d-9.1)*.196)
+						snow += .96*exp(-seat.length_squared())
+						snow += 1.59*exp(-pow((mound-33.7)/4.5,2)-pow((d-8.3)/5.4,2))
+						snow += .62*exp(-pow((mound-25.3)/6.7,2)-pow((d-14.1)/2.38,2))
+						snow += 1.13*exp(-pow((mound-15.)/1.53,2)-pow((d-7.)/3.5,2))
+						snow += 1.61*exp(-pow((mound-5.1)/1.82,2)-pow((d-6.)/3.9,2))
+						snow += 1.28*exp(-pow((mound-34.7)/1.32,2)-pow((d-5.)/3.9,2))
+						snow += 1.31*exp(-pow((x-24.13)/2.93,2)-pow((d-10.83)/2.35,2))
+						snow += .90*exp(-pow((x-26.6)/2.26,2)-pow((d-13.8)/1.84,2))
+						snow += 1.28*exp(-pow((mound-20.)/2.12,2)-pow((d-10.)/3.14,2))
+						snow -= 1.63*smoothstep(12.0,17.0,d+.55*fold+.41*basin)
 						y = lerpf(y,snow,shelf)
+					var terrace := smoothstep(25.,31.,x)*(1.-smoothstep(35.,40.,x))
+					terrace *= smoothstep(13.,18.,d)*(1.-smoothstep(22.,27.,d))
+					y = lerpf(y,-9.76 + .31*(x-31.) + .63*basin + .34*fold + .16*grit,terrace)
 				xyz.append(Vector3(x,y,z))
 		_append_bank(start, rows.size(), xyz, normals, tint, faces)
 	var arrays := []

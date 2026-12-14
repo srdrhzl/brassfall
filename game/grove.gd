@@ -3,10 +3,10 @@ extends RefCounted
 const Guardian := preload("res://game/grove_guardian.gd")
 const Ruins := preload("res://game/grove_ruins.gd")
 const Meadow := preload("res://game/grove_meadow.gd")
-const OFFSET := Vector3(0, 26, 49)
-const FOCUS := Vector3(-0.48, 0, -11.65)
+const OFFSET := Vector3(0, 30, 49)
+const FOCUS := Vector3(-3.12, 0, -13.32)
 const START := Vector3(6, 0, 1)
-const SIZE := 19.8
+const SIZE := 17.7
 const MAX_ZOOM := 1.60
 const EDGE := 36.0
 const NORTH := -3.0
@@ -22,31 +22,31 @@ static func build(parent: Node3D, quality: int) -> void:
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color("4b6a60")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("9ebfc5")
-	env.ambient_light_energy = 0.49
+	env.ambient_light_color = Color("9fbab9")
+	env.ambient_light_energy = 0.43
 	env.fog_enabled = true
-	env.fog_light_color = Color("547173")
-	env.fog_light_energy = 0.56
+	env.fog_light_color = Color("4c6b68")
+	env.fog_light_energy = 0.58
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_depth_begin = 40.0
-	env.fog_depth_end = 105.0
-	env.fog_depth_curve = 1.5
+	env.fog_depth_begin = 46.0
+	env.fog_depth_end = 85.0
+	env.fog_depth_curve = 1.32
 	var sky := WorldEnvironment.new()
 	sky.environment = env
 	root.add_child(sky)
 	var sun := DirectionalLight3D.new()
-	sun.light_color = Color("fff1cc")
-	sun.light_energy = 1.30
+	sun.light_color = Color("fff5de")
+	sun.light_energy = 1.66
 	sun.shadow_enabled = quality > 0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 98.0
-	sun.shadow_normal_bias = 0.82
-	sun.shadow_bias = 0.069
+	sun.shadow_normal_bias = 0.62
+	sun.shadow_bias = 0.035
 	root.add_child(sun)
-	sun.look_at(Vector3(0.69, -1.06, -0.46), Vector3.UP)
+	sun.look_at(Vector3(0.91, -1.14, -0.28), Vector3.UP)
 	var giant := Node3D.new()
 	giant.name = "Sentinel"
-	giant.position = Vector3(0.72, -0.63, -13)
+	giant.position = Vector3(0.35, 0.04, -13.30)
 	giant.rotation.y = -0.22
 	root.add_child(giant)
 	Guardian.build(giant)
@@ -76,8 +76,10 @@ static func entry(camera: Camera3D, hero: Vector3, rng: RandomNumberGenerator, v
 	var span := camera.size * view.x / maxf(1.0, view.y) * 0.5 + 3.0
 	var direction := 1.0 if rng.randf() < 0.5 else -1.0
 	for attempt in 2:
-		var x := camera.global_position.x + direction * span
-		if absf(x) <= APPROACH and absf(x - hero.x) >= 8.0:
+		# At close zoom the biased opening camera can leave too little space
+		# on the near side. Move the entry outwards instead of losing that side.
+		var x := direction * maxf(direction * camera.global_position.x + span, direction * hero.x + 8.0)
+		if absf(x) <= APPROACH:
 			return Vector3(x, 0, rng.randf_range(NORTH + 0.7, SOUTH - 0.7))
 		direction = -direction
 	return Vector3(-APPROACH if hero.x > 0.0 else APPROACH, 0, 6.0)

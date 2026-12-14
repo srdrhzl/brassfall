@@ -40,9 +40,9 @@ static func build(parent: Node3D) -> void:
 	var bones := Node3D.new()
 	# The pelvis is down in the drift. The tilted spine brings the back
 	# of the skull to the stone while the lower ribs project out above it.
-	bones.position = Vector3(24.55, -10.34, 5.19)
-	bones.rotation = Vector3(-0.123, 0.102, 0.025)
-	bones.scale = Vector3(1.48, 1.47, 1.52)
+	bones.position = Vector3(26.32, -11.09, 5.25)
+	bones.rotation = Vector3(-0.218, 0.039, 0.151)
+	bones.scale = Vector3(1.44, 1.49, 1.48)
 	bones.name = "AncientGuard"
 	root.add_child(bones)
 	Relic.build(bones)
@@ -235,7 +235,7 @@ class Builder:
 					w = 48.0-x
 				var z := 2.67 + (0.098 if cornice else 0.0)
 				var p := Vector3(x+w*.5, -0.30-row*.591,z+rng.randf_range(-.092,.105))
-				block(p,Vector3(w-.026,.58,.83),.64,.05,rng.randf_range(.058,.156),0.0,true)
+				block(p,Vector3(w-.026,.58,.83),.73,.08,rng.randf_range(.058,.156),0.0,true)
 				x += w
 		for side in [-1.0,1.0]:
 			for j in 96:
@@ -262,16 +262,16 @@ class Builder:
 					var scale := rng.randf_range(.08,.34)
 					block(Vector3(x+rng.randf_range(-.45,.45),scale*.22,z-side*rng.randf_range(.33,.84)),Vector3(scale,scale*.73,scale*.87),.53,.36,.07)
 		for x in [-45.0,-36.0,-27.0,-18.0,-9.0,3.2,13.3,32.1,41.0]:
-			for level in 18:
+			for level in 19:
 				var y := .84-level*.71
 				var relief := maxf(0.0,-y-4.6)
 				var width := 1.37 + relief*.091
-				var depth := 1.18+relief*.61
+				var depth := 1.18+minf(5.72,relief)*.85
 				var band := level in [0,1,4,11,15]
 				if band:
 					width += .21
 					depth += .17
-				block(Vector3(x,y,2.64+depth*.5),Vector3(width,.695,depth),.64 if not band else .73,.44 if level == 0 else .17,.14)
+				block(Vector3(x,y,2.64+depth*.5),Vector3(width,.695,depth),.74 if not band else .87,.54 if level == 0 else .26,.14)
 				if relief > 0.0:
 					block(Vector3(x,y+.02,2.56+depth),Vector3(width*.98,.98,.90),.63,.51,.094,.95)
 			for i in 6:
@@ -280,35 +280,61 @@ class Builder:
 		# Sealed postern and external steps descending into the snow.
 		for gx in [-31.0,8.22]:
 			for k in 23:
-				block(Vector3(gx+(k-11)*.34,-5.75,3.305),Vector3(.33,6.75,.22),.27,.0,.015)
+				block(Vector3(gx+(k-11)*.34,-5.75,3.305),Vector3(.32,6.75,.22),.19,.0,.015)
 			for y in [-2.7,-4.2,-7.5]:
 				block(Vector3(gx,y,3.47),Vector3(7.9,.23,.22),.42,0,.035)
 			for x in [-3.5,-.26,.26,3.5]:
 				block(Vector3(gx+x,-5.64,3.54),Vector3(.25,6.49,.17),.41,0,.036)
 				for rivet in 6:
 					block(Vector3(gx+x,-2.82-rivet*1.09,3.67),Vector3(.139,.137,.12),.67,0,.022)
-			block(Vector3(gx,-2.00,3.36),Vector3(8.7,.97,1.0),.57,.15,.087)
+			for side in [-1.,1.]:
+				for k in 11:
+					block(Vector3(gx+side*3.94,-2.61-k*.634,3.46),Vector3(.62,.63,.98),.63,.18,.075)
+			for i in 5:
+				block(Vector3(gx+(i-2)*1.75,-1.98,3.42),Vector3(1.74,.82,1.0),.74,.27,.08)
+			block(Vector3(gx,-1.44,3.41),Vector3(8.92,.23,1.31),.75,.60,.061)
 			for step in 10:
-				block(Vector3(gx,-8.61-step*.16,3.54+step*.49),Vector3(7.9,.45,.63),.54,.56,.055)
+				for i in 5:
+					block(Vector3(gx+(i-2)*1.58,-8.61-step*.16,3.54+step*.49),Vector3(1.56,.45,.63),.59,.62,.071)
+		# The exposed end stones rest on a broad plinth in the drifts.
+		for x in [-45.0,-36.0,-27.0,-18.0,-9.0,3.2,13.3,32.1,41.0]:
+			block(Vector3(x,-9.65,5.58),Vector3(1.92,4.67,3.71),.64,.27,.096)
+			block(Vector3(x,-10.24,7.25),Vector3(1.99,4.63,2.35),.60,.37,.081)
+			block(Vector3(x,-8.02,7.34),Vector3(2.05,.51,2.24),.68,.49,.094,.27)
 		return _finish()
 
 	func build_landing() -> ArrayMesh:
 		rng.seed = 8190
+		# Two broken flights with a snow-filled gap. The lower stairs bend
+		# away from the cliff, giving the landing an offset silhouette.
 		for t in 56:
 			var dz := rng.randf_range(-.09,.09)
 			var x := -2.6 - t*.389
 			var y := 8.45 - t*.228
 			if t >= 23:
-				x -= 3.24
-				y += .44
+				x -= 3.93
+				y += .79
+				dz += smoothstep(23.,39.,t)*2.68
+			if t in [24,25,26,27,28,29,30,31]:
+				continue
 			var height := 6.0 + y
-			block(Vector3(x, height*.5-6.44, 0),Vector3(.51,height,3.72),.42,.01,.07)
+			block(Vector3(x, height*.5-6.44, dz),Vector3(.51,height,3.51),.42,.01,.07)
 			for row in 3:
-				block(Vector3(x,y,1.23-row*1.23+dz),Vector3(.54,.42,1.24),.54,.61,.078)
+				block(Vector3(x,y,1.23-row*1.23+dz),Vector3(.54,.42,1.24),.54,.74,.078)
 			for side in [-1,1]:
-				if t%12 < 3 or rng.randf() < .46:
+				if t%15 < 2 or rng.randf() < .19:
 					block(Vector3(x,y+.24,side*1.8+dz),Vector3(.49,.78,.63),.52,.59,.10)
+		for j in 96:
+			var x := rng.randf_range(-19.5,-15.5)
+			var z := rng.randf_range(-2.1,3.35)
+			var y := .19 + .33*(x+19.5) + .17*sin(z*1.2)
+			var size := rng.randf_range(.27,.79)
+			block(Vector3(x,y,z),Vector3(size,1.68,size*.84),.59,.79,.14,rng.randf_range(-.28,.28))
 		for at in [Vector3(0,8.43,0),Vector3(-13.15,3.54,0)]:
+			# The rubble below the edge sits on the broken retaining wall.
+			block(at+Vector3(0.,-5.12,.0),Vector3(4.96,9.94,5.14),.32,.07,.09)
+			block(at+Vector3(-2.83,-5.95,.0),Vector3(1.59,8.68,4.63),.38,.37,.14)
+			block(at+Vector3(-.74,-6.45,2.38),Vector3(6.91,8.81,1.31),.44,.86,.13)
 			for z in 5:
 				for x in 5:
 					block(at+Vector3(-2.16+x*1.04,0,-2.20+z*1.17),Vector3(1.06,.58,1.19),.44,.53,.10)

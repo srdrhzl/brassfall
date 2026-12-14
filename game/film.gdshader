@@ -9,11 +9,25 @@ uniform float contrast;
 uniform float saturation;
 uniform float closeup = 0.0;
 uniform bool clarity = false;
+uniform bool soft_light = false;
 
 void fragment() {
 	vec2 uv = SCREEN_UV;
 	vec3 src = texture(scene, uv).rgb;
 	vec3 c = src;
+	if (soft_light) {
+		// A small, normalized diffusion lobe around sunlit leaves and metal edges.
+		// Keep this below the HUD. The other scenes use the existing grade.
+		vec2 d = SCREEN_PIXEL_SIZE * 0.85;
+		vec3 halo = texture(scene, uv+d).rgb + texture(scene, uv-d).rgb;
+		d.y = -d.y;
+		halo += texture(scene, uv+d).rgb + texture(scene, uv-d).rgb;
+		c = mix(src, halo * 0.25, 0.22);
+		d = vec2(d.x * 3.8, 0.);
+		vec3 outer = texture(scene, uv+d).rgb + texture(scene, uv-d).rgb;
+		outer += texture(scene, uv+d.yx).rgb + texture(scene, uv-d.yx).rgb;
+		c += max(0.125 * (outer + halo) - vec3(0.39), vec3(0.0)) * 0.16;
+	}
 	if (clarity) {
 		vec2 offset = SCREEN_PIXEL_SIZE * 1.35;
 		vec3 near_color = texture(scene, uv + offset).rgb + texture(scene, uv - offset).rgb;

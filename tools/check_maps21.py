@@ -13,7 +13,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("mode", choices=["start", "wide", "hud", "all"])
+    parser.add_argument("mode", choices=["start", "wide", "hud", "all", "grove", "frost"])
     args = parser.parse_args()
     mode = args.mode
     src = args.release.resolve(strict=True)
@@ -42,7 +42,8 @@ def main():
             (stage / "override.cfg").write_text('[application]\nrun/main_scene="' +
                                                 scene.as_posix() + '"\n', encoding="utf8")
         log_path = stage / "run.log"
-        resolution = {"wide": "1798x707", "hud": "1600x900"}.get(mode, "1280x720")
+        resolution = {"wide": "1798x707", "grove": "1798x707", "frost": "1798x695",
+                      "hud": "1600x900"}.get(mode, "1280x720")
         cmd = [exe, "--windowed", "--position", "-12000,-12000", "--resolution", resolution,
                "--audio-driver", "Dummy", "--log-file", log_path, "--fixed-fps", "60",
                "--quit-after", "32" if mode == "start" else "1800"]
@@ -52,7 +53,10 @@ def main():
         log = log_path.read_text(encoding="utf8", errors="replace")
         shutil.copyfile(log_path, output / "run.log")
         captures = sorted(stage.glob("*.png"))
-        expected = {"start": 0, "wide": 2, "hud": 1, "all": 10}[mode]
+        expected = {"start": 0, "wide": 2, "hud": 1, "all": 10, "grove": 1, "frost": 1}[mode]
+        if mode in {"grove", "frost"} and (not (stage / (mode + ".png")).is_file() or
+                                           "FRAMING " + mode not in log):
+            raise RuntimeError(f"Missing {mode} frame or framing check")
         if (result.returncode or "ERROR:" in log or "FAIL21" in log or
                 (mode != "start" and "OK21" not in log) or len(captures) != expected):
             raise RuntimeError(f"Windows {mode} check failed, inspect {output / 'run.log'}")

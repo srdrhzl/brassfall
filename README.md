@@ -1,4 +1,6 @@
-# Brassfall v21.0 · Yitik Muhafız
+# Brassfall v22.0 · Yitik Muhafız ve Ayaz Surları
+
+[v22 sahne düzenlemeleri, geometri kontrolleri ve Windows karşılaştırma testleri](reviews/V22.md)
 
 [Yeni harita, Ayaz Surları, görsel değişiklikler ve test sonuçları](reviews/V21.md)
 

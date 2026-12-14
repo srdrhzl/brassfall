@@ -1,7 +1,7 @@
 extends RefCounted
 ## Slumbering warden. Original procedural relief in metres, +Z forward.
 ## Single cached mesh, no collision. Vertex colours encode plate value, brass
-## content and polished edges. The microrelief uses existing CC0 ground maps.
+## content, polished edges and exposure to moss. The microrelief uses CC0 maps.
 const Photos := preload("res://game/ground_photos.gd")
 static var _mesh: ArrayMesh
 
@@ -27,16 +27,23 @@ class Sculpt:
 	var c := PackedColorArray()
 	var f := PackedInt32Array()
 	var noise := FastNoiseLite.new()
+	var dampness := .37
 
 	func make() -> ArrayMesh:
 		noise.seed = 43872
 		noise.frequency = 1.76
 		noise.fractal_octaves = 3
 		_cuirass()
+		dampness = .16
 		_helm()
+		dampness = .31
 		_arm(-1)
 		_arm(1)
+		dampness = .95
+		_greave()
+		dampness = .13
 		_relic()
+		dampness = .30
 		_hand()
 		for i in n.size():
 			n[i] = n[i].normalized()
@@ -63,9 +70,11 @@ class Sculpt:
 	func _point(p: Vector3, colour: Color) -> void:
 		# Offset all surfaces coherently so seams remain tight where they meet.
 		var wear := noise.get_noise_3dv(p)
-		v.append(p + Vector3(wear, noise.get_noise_3dv(p + Vector3.UP), noise.get_noise_3dv(p + Vector3.LEFT)) * 0.036)
+		var dent := smoothstep(.21, .57, -wear)
+		var worn := p + Vector3(wear, noise.get_noise_3dv(p + Vector3.UP), noise.get_noise_3dv(p + Vector3.LEFT)) * (.074 + .15*dent)
+		v.append(worn)
 		n.append(Vector3.ZERO)
-		c.append(colour)
+		c.append(Color(colour,dampness))
 
 	func _face(a: int, b: int, d: int) -> void:
 		var normal := (v[d]-v[a]).cross(v[b]-v[a])
@@ -143,40 +152,45 @@ class Sculpt:
 		_band(neck,-.45,2.58,2.38,.14)
 
 	func _helm() -> void:
-		var h := Transform3D(Basis.from_euler(Vector3(.185,-.49,-.25)),Vector3(.41,7.94,2.01))
+		var h := Transform3D(Basis.from_euler(Vector3(-.42,-.57,-.22)),Vector3(.41,7.94,2.01))
 		_shell(h,[[-1.74,1.04,1.32],[-1.24,1.50,1.64],[-.4,1.77,1.75],
 			[.68,1.80,1.74],[1.11,1.58,1.51],[1.51,1.16,1.20],[1.82,.54,.56],[1.88,.17,.21]],BLACK,48)
 		# Hood, roll at the brow and deep eye slot.
-		_shell(h,[[.29,1.76,1.71,0,BLACK],[.36,1.96,1.97,0,RIM],
-			[.47,1.95,1.95,0,STEEL],[.55,1.90,1.82],[.96,1.77,1.72],
+		_shell(h,[[.21,1.76,1.71,0,BLACK],[.26,2.04,2.09,0,RIM],
+			[.42,2.05,2.08,0,STEEL],[.65,1.93,1.94],[.96,1.77,1.72],
 			[1.28,1.56,1.51],[1.57,1.26,1.3],[1.81,.83,.94],[1.96,.42,.52],[2.01,.12,.14]],IRON,48,.13)
 		# Recess the slot between the brow and the pointed visor.
-		_shell(h,[[-.34,1.86,1.91],[-.24,1.86,1.92],[.20,1.84,1.87],[.38,1.81,1.86]],BLACK,48,.31)
+		_shell(h,[[-.34,1.86,1.91],[-.24,1.86,1.92],[.20,1.84,1.87],[.38,1.81,1.86]],BLACK,48,.18)
 		# Pointed visor and layered bevor.
 		_shell(h,[[-1.90,.99,1.09,.13,MAIL],[-1.71,1.39,1.45,.1,BRASS],
-			[-1.61,1.45,1.61,.08],[-.97,1.71,1.79,.05],[-.50,1.82,1.90,.08],
-			[-.35,1.87,1.91,.11,STEEL],[-.26,1.88,1.96,.09,RIM],[-.20,1.77,1.89,.06,MAIL]],IRON,48,.32)
-		_band(h,-1.37,1.64,1.79,.13,STEEL,.23)
+			[-1.61,1.45,1.61,.08],[-1.17,1.71,1.79,.05],[-.84,1.85,1.92,.04,MAIL],
+			[-.74,1.94,1.99,.05,RIM],[-.64,1.96,2.04,.04],[-.12,1.99,2.06,.03,IRON],
+			[.07,1.98,2.03,.02,STEEL],[.11,1.80,1.86,0,MAIL]],IRON,56,.24)
+		# Angular brow with a raised rib and a narrow, recessed vision slit.
+		var brow := Transform3D(h.basis.rotated(h.basis.x,-.07),h.origin)
+		_shell(brow,[[.13,1.86,1.94,0,MAIL],[.16,2.10,2.18,0,RIM],
+			[.25,2.12,2.19,0,STEEL],[.54,1.95,2.02,0,IRON],[.60,1.92,1.96,0,RIM]],STEEL,56,.19)
+		_band(h,-1.37,1.64,1.79,.10,IRON,.23)
 		for s in [-1.0,1.0]:
 			# Temple plates and circular side hinges.
 			var side := _frame(h*Vector3(1.77*s,.09,.02),h.basis.x*s,h.basis.y)
 			_shell(side,[[-.33,.99,.69],[-.18,1.04,.78],[.02,.76,.71],[.12,.73,.73,0,BRASS],
 				[.19,.60,.60,0,MAIL],[.21,.44,.44],[.31,.39,.39,0,RIM],[.33,.29,.29,0,BRASS]],IRON,24)
-			for j in 4:
-				var a: float = s*(.28+j*.134)
-				_boss(h*Vector3(1.77*sin(a),-.76,1.87*cos(a)+.13+pow(1.0-absf(sin(a)),3)*.58),h.basis*Vector3(sin(a),0,cos(a)),.082,BLACK)
+			for j in 5:
+				var a: float = s*(.30+j*.129)
+				_boss(h*Vector3(1.97*sin(a),-.56,2.06*cos(a)+.05+pow(1.0-absf(sin(a)),3)*.49),h.basis*Vector3(sin(a),0,cos(a)),.057,BLACK)
 		# A forged crest follows the dome, tapering to the point of the visor.
 		for j in 23:
 			var a := -.04 + j*.099
-			var p := Vector3(0,.40+1.60*sin(a),1.88*cos(a)+.21*maxf(0,cos(a)))
-			var w := .08 + .10*maxf(0.0,cos(a))
+			var p := Vector3(0,.40+1.60*sin(a),1.94*cos(a)+.39*maxf(0,cos(a)))
+			var w := .086 + .18*maxf(0.0,cos(a))
 			for q in [Vector2(-1,-.13),Vector2(-1,.01),Vector2(0,.10),Vector2(1,.01),Vector2(1,-.13)]:
-				_point(h*(p+Vector3(q.x*w,q.y*sin(a),q.y*cos(a))),BRASS if q.x == 0 else RIM)
+				_point(h*(p+Vector3(q.x*w,q.y*sin(a),q.y*cos(a))),STEEL if q.x == 0 else RIM)
 			if j:
 				_join(5)
 
 	func _arm(s: float) -> void:
-		var shoulder := Vector3(.54+4.34*s,6.43+.31*s,-.75+.56*s)
+		var shoulder := Vector3(.54+4.34*s,6.85-.18*s,-.85+1.32*s)
 		var elbow := Vector3(.53+5.36*s,1.28,1.31)
 		var arm := _frame(elbow, shoulder-elbow)
 		_shell(arm,[[-1.2,1.12,1.14],[0,1.4,1.39],[4.32,1.62,1.64],[5,1.39,1.5]],MAIL)
@@ -185,18 +199,22 @@ class Sculpt:
 			var t := arm.translated_local(Vector3(0,.58+j*.89,0))
 			_shell(t,[[0,r-.16,r-.16,0,MAIL],[.10,r,r*.97,0,STEEL],[.24,r,r],
 				[.98,r+.01,r+.03],[1.13,r-.15,r-.12]],IRON,32,.07)
-		var shoulder_plate := Transform3D(Basis.from_euler(Vector3(.10+s*.14,s*.14,s*.27)),shoulder)
+		var shoulder_plate := Transform3D(Basis.from_euler(Vector3(.18+s*.22,s*.21,s*.42)),shoulder)
 		_shell(shoulder_plate,[[-1.23,2.29,2.23,0,MAIL],[-1.16,2.61,2.64,0,BRASS],
 			[-1.02,2.69,2.68,0,RIM],[-.86,2.55,2.55],[-.13,2.56,2.66],[.46,2.44,2.59],
 			[1.05,2.19,2.31],[1.44,1.96,2.06],[1.83,1.55,1.73],[2.14,1.11,1.33],
 			[2.31,.55,.84],[2.38,.12,.23]],STEEL,48,.04)
-		_band(shoulder_plate,1.23,2.22,2.36,.15,BRASS,.04)
-		_band(shoulder_plate,1.03,2.26,2.40,.085,STEEL,.04)
+		# Offset the overlapping cap on the exposed shoulder.
+		var cap := shoulder_plate.rotated_local(Vector3.RIGHT,-.4 if s > 0 else .16)
+		_shell(cap,[[.56,2.35,2.47,0,MAIL],[.62,2.53,2.75,0,RIM],[.74,2.53,2.77],
+			[1.19,2.41,2.51],[1.39,2.15,2.24],[1.46,2.16,2.27,0,BRASS],
+			[1.94,1.75,1.91],[2.40,1.16,1.25],[2.60,.45,.48]],IRON,44,.06,.012)
+		_band(cap,1.10,2.49,2.63,.092,STEEL,.04)
 		for j in 9:
 			var a := .34*(j-4)
 			_boss(shoulder_plate*Vector3(sin(a)*2.59,-.72,2.68*cos(a)+.095*maxf(0,cos(a))),shoulder_plate.basis*Vector3(sin(a),0,cos(a)),.10)
 		# Vambrace sweeps from a layered elbow to the wrist.
-		var wrist := Vector3(-3.83,4.96,3.39) if s < 0 else Vector3(2.48,.53,3.54)
+		var wrist := Vector3(-3.70,4.94,3.68) if s < 0 else Vector3(1.78,2.35,3.41)
 		var arm_len := wrist.distance_to(elbow)
 		var forearm := _frame(elbow,wrist-elbow)
 		_shell(forearm,[[-1.20,.43,.62],[-.84,1.05,1.13],[-.54,1.51,1.43],[.24,1.69,1.46],
@@ -205,10 +223,25 @@ class Sculpt:
 			[1.37,1.57,1.48],[arm_len-.73,1.19,1.16],[arm_len,1.24,1.17,0,STEEL]],IRON,40,.10,.039)
 		_band(forearm,arm_len-.31,1.33,1.29,.24,BRASS,.10)
 
+	func _greave() -> void:
+		# One knee rises under the elbow. The greave disappears into the turf.
+		var knee := Vector3(-4.92,3.25,4.19)
+		var leg := _frame(Vector3(-11.58,-.33,10.10),Vector3(6.66,3.58,-5.91),Vector3(0,.72,1))
+		_shell(leg,[[-.5,.75,.62],[1.2,.94,.85],[3.1,.95,.92],[6.1,1.39,1.21],
+			[8.2,1.61,1.31],[9.4,1.31,1.15]],MAIL,24)
+		_shell(leg,[[1.7,.93,.86,0,MAIL],[1.79,1.19,1.06,0,RIM],[2.01,1.12,.95],
+			[3.46,1.10,1.01],[5.22,1.32,1.23],[6.42,1.51,1.38],[7.73,1.6,1.4,0,BRASS],
+			[7.86,1.51,1.26,0,MAIL]],IRON,24,.22,.06)
+		for i in 3:
+			_band(leg,2.31+2.1*i,1.21+.16*i,1.13+.16*i,.14,STEEL,.22)
+		var poleyn := _frame(knee,leg.basis.z,leg.basis.y)
+		_shell(poleyn,[[-1.03,.94,1.65],[-.16,1.59,2.11],[.34,1.69,2.08,0,BRASS],
+			[.54,1.64,2.02],[1.12,1.30,1.36],[1.55,.53,.59],[1.62,.18,.22]],IRON,24,.03,.04)
+
 	func _relic() -> void:
 		# Sunk ceremonial slab. A split fuller and a thin brass line catch the sunlight.
-		var lower := Vector3(-8.05,-.56,7.75)
-		var upper := Vector3(-3.12,4.67,4.18)
+		var lower := Vector3(-7.22,-.32,11.60)
+		var upper := Vector3(-2.74,4.78,4.56)
 		var length := upper.distance_to(lower)
 		var pillar := _frame(lower,upper-lower,Vector3(0,.53,1))
 		var profile := [
@@ -221,7 +254,7 @@ class Sculpt:
 		for row in 25:
 			var t := row/24.0
 			for pair: Array in profile:
-				var x: float = pair[0]*(1.25+t*.35)
+				var x: float = pair[0]*(1.31+t*.28)
 				if absf(pair[0]) >= .79:
 					x *= 1.0-.07*pow(absf(sin(row*11.43+signf(x))),8)
 				_point(pillar*Vector3(x,t*length,pair[1]),pair[2])
@@ -238,19 +271,22 @@ class Sculpt:
 
 	func _hand() -> void:
 		# Fingers curl over the guard. Every joint has a dark liner and overlapping lames.
-		var palm := Transform3D(Basis.from_euler(Vector3(.24,.30,-.12)),Vector3(-3.16,5.22,4.27))
+		var palm := Transform3D(Basis.from_euler(Vector3(.24,.13,-.28)),Vector3(-2.88,5.41,4.62))
 		_shell(palm,[[-.85,1.34,.80],[-.61,1.69,1.17],[-.02,1.83,1.23],[.47,1.59,1.11],[.8,1.08,.86],[.90,.35,.27]],IRON,32,.02,.04)
 		for j in 4:
 			var k := j-1.5
 			var root := palm*Vector3(k*.78,.23-.09*absf(k),.87-absf(k)*.14)
-			var bend := root+Vector3(.46+k*.085,-.54,.68)
-			var mid := bend+Vector3(.28,-.71+.073*absf(k),.15)
-			var tip := mid+Vector3(.12,-.64+.10*absf(k),-.28)
+			var bend := root+Vector3(.46+k*.085,-.54,.72)
+			var mid := bend+Vector3(.25,-.84+.073*absf(k),.21)
+			var tip := mid+Vector3(.04,-.88+.10*absf(k),-.28)
+			var knuckle := _frame(root,bend-root)
+			_shell(knuckle,[[-.77,.29,.32],[-.5,.39,.42],[-.14,.48,.54,0,RIM],
+				[.08,.54,.57,0,IRON],[.33,.43,.51],[.48,.32,.42,0,BRASS]],STEEL,10,.18)
 			_digit([root,bend,mid,tip],.414-.026*absf(k))
 		_digit([palm*Vector3(1.07,.09,-.46),palm*Vector3(1.79,-.24,-.12),palm*Vector3(1.83,-.95,.28)],.47)
 
 	# The other gauntlet has fallen palm-down into the undergrowth.
-		var fallen := Transform3D(Basis.from_euler(Vector3(.14,-.93,.17)),Vector3(1.73,.43,4.17))
+		var fallen := Transform3D(Basis.from_euler(Vector3(-.14,-1.40,-.07)),Vector3(.60,2.11,3.73))
 		_shell(fallen,[[-.66,1.13,.97],[-.33,1.54,1.01],[.24,1.66,1.05],[.59,1.51,1.02],
 			[.74,1.49,.94,0,BRASS],[.89,1.14,.73],[.98,.51,.34]],IRON,32)
 		for j in 4:

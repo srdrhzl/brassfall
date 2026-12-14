@@ -3,14 +3,15 @@ extends RefCounted
 const Plants := preload("res://game/plant_kit.gd")
 const Models := preload("res://game/model_kit.gd")
 const Photos := preload("res://game/ground_photos.gd")
-const FOLIAGE := {"tint": Color("526348"), "tint_amount": 0.81, "response": 1.08, "brightness": 0.96, "sway": 0.075}
-const UNDERSTORY := {"tint": Color("657847"), "tint_amount": 0.76, "response": 1.06, "brightness": 1.0, "sway": 0.025}
-const GRASS := {"tint": Color("839c58"), "tint_amount": 0.88, "response": 1.08, "brightness": 1.17, "sway": 0.03, "lean_up": 0.78}
+const FOLIAGE := {"tint": Color("52634f"), "tint_amount": 0.81, "response": 1.10, "brightness": 0.95, "sway": 0.075}
+const UNDERSTORY := {"tint": Color("6b8750"), "tint_amount": 0.68, "response": 1.06, "brightness": 1.13, "sway": 0.025}
+const GRASS := {"tint": Color("89a966"), "tint_amount": 0.88, "response": 1.06, "brightness": 1.19, "sway": 0.03, "lean_up": 0.78}
 var rng := RandomNumberGenerator.new()
 var groups := {}
 var canopy := FastNoiseLite.new()
 var density := 1.0
 static var terrain: Mesh
+static var verge: Mesh
 static var blossom: Mesh
 static var meadow_cache := {}
 
@@ -30,6 +31,7 @@ func plant(root: Node3D, quality: int) -> void:
 		_rocks()
 		_grasses()
 		_flowers()
+		_fern_banks()
 		meadow_cache[quality] = _batches()
 	for batch: Array in meadow_cache[quality]:
 		var node := MultiMeshInstance3D.new()
@@ -61,6 +63,45 @@ func _floor(root: Node3D) -> void:
 	tile.name = "PilgrimTrail"
 	tile.mesh = terrain
 	root.add_child(tile)
+	if verge == null:
+		verge = _raised_ground()
+	var bank := MeshInstance3D.new()
+	bank.name = "AbbeyBank"
+	bank.mesh = verge
+	root.add_child(bank)
+
+
+# The collapsed hillside ends before the playable north edge. This same
+# function grounds the rocks, flowers and grass placed on the new surface.
+static func bank_height(x: float, z: float) -> float:
+	if z >= -3.15 or z <= -19.0 or absf(x) >= 32.0:
+		return 0.0
+	var west := 2.55 * exp(-pow((x+15.5)/5.4,2) - pow((z+10.9)/5.1,2))
+	var east := 1.74 * exp(-pow((x-2.95)/4.1,2) - pow((z+7.72)/2.55,2))
+	var fold := 0.16 * sin(x*1.91+z*.94) + 0.13*cos(z*2.1-x*.46) + .08*sin(x*4.3+z*2.4)
+	var edge := smoothstep(-19.,-15.,z)*(1.-smoothstep(-5.9,-3.15,z))
+	edge *= (1.-smoothstep(24.0,32.0,absf(x))) * smoothstep(2.0,4.5,absf(x-11.0))
+	return maxf(0., west+east+.20+fold) * edge
+
+
+func _raised_ground() -> Mesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var columns := 257
+	for row in 65:
+		var z := -19.15 + row*.25
+		for col in columns:
+			var x := -32.0 + col*.25
+			st.set_uv(Vector2(x,z)*.25)
+			st.add_vertex(Vector3(x,bank_height(x,z)-.04,z))
+			if col and row:
+				var n := row*columns + col
+				for idx: int in [n-columns-1,n-columns,n,n-columns-1,n,n-1]:
+					st.add_index(idx)
+	st.generate_normals()
+	st.generate_tangents()
+	st.set_material(terrain.material)
+	return st.commit()
 
 
 func _add(key: String, at: Vector3, scale: Vector3, tint := Color.WHITE, tilt := Vector2.ZERO) -> void:
@@ -68,11 +109,21 @@ func _add(key: String, at: Vector3, scale: Vector3, tint := Color.WHITE, tilt :=
 	if at.z < -4.54 and absf(at.x - 11.0) < 3.25 and at.z > -13.5 and not key.begins_with("olive"):
 		return
 	var light := smoothstep(-0.38, 0.40, canopy.get_noise_2d(at.x,at.z))
-	var exposure := lerpf(0.50, 1.08, light)
-	if key.begins_with("olive") or key.begins_with("bush"):
-		exposure *= 0.81
+	var exposure := lerpf(0.61, 1.10, light)
+	# Broad pools of direct light alternate with cool canopy shadows.
+	var clearing := exp(-pow((at.x+12.6)/4.6,2)-pow((at.z+7.6)/3.6,2))
+	var open_sky := maxf(clearing, smoothstep(-10.,-.5,at.z))
+	exposure *= lerpf(.53,1.06,open_sky)
+	if at.x < -17.0 and at.z < 0.0:
+		exposure *= 1.-.32*smoothstep(17.,23.,-at.x)
+	if not key.begins_with("olive"):
+		at.y += bank_height(at.x,at.z)
+	if key.begins_with("olive"):
+		exposure = maxf(exposure,.49) * (.82 if at.z < -14. else 1.08)
+	elif key.begins_with("bush"):
+		exposure *= .92
 	if key == "blossom":
-		exposure = lerpf(.72, .98, light)
+		exposure = lerpf(.43, .9, light) * (.42+.58*open_sky)
 	tint = Color(tint.r*exposure, tint.g*exposure, tint.b*exposure, 1.0)
 	# Cull whole bands beyond the camera instead of drawing the full valley.
 	key += ":" + str(floori((at.x + 9.0) / 18.0))
@@ -124,6 +175,12 @@ func _tree(x: float, z: float, h: float, value := 0.74) -> void:
 
 func _shrub(x: float, z: float, h: float) -> void:
 	var kind := "bush_%d" % rng.randi_range(0, 4) if rng.randf() < 0.72 else "shrub_%d" % rng.randi_range(0, 3)
+	# Small-scale ground cover uses the lightest scans. Reserve the full
+	# branching silhouette for plants that extend well above the grass.
+	if h < 1.10:
+		kind = "bush_4" if kind.begins_with("bush") else "shrub_1"
+	elif kind == "bush_0" and h < 1.6:
+		kind = "bush_3"
 	var s := h / float(Plants.info(kind).height)
 	var v := rng.randf_range(0.55, 1.0)
 	_add(kind, Vector3(x, -0.04, z), Vector3(s*1.22, s, s), Color(v, v, v*.87))
@@ -136,7 +193,7 @@ func _woodland() -> void:
 	for i in 17:
 		var x := rng.randf_range(16.0,58) * (-1 if i%2 else 1)
 		_tree(x,rng.randf_range(-19,-11),rng.randf_range(5.4,12.0),rng.randf_range(0.34,0.68))
-	for at in [Vector3(-19,8.8,-7),Vector3(-15.5,3.4,-12),Vector3(18,7,-8),Vector3(-25,8,-6),Vector3(21.5,8.3,-7),Vector3(5.4,9,-20)]:
+	for at in [Vector3(-24,9.1,-6),Vector3(-21.5,3.1,-15),Vector3(20,8,-7),Vector3(-26,8,-6),Vector3(19.35,5.6,-4.6),Vector3(7.2,9,-24)]:
 		_tree(at.x, at.z, at.y)
 	# Avoid tall foreground objects anywhere on the live floor. The southern
 	# bank starts several metres beyond the player boundary.
@@ -150,7 +207,7 @@ func _woodland() -> void:
 		if absf(x - 11) < 2.4 or (absf(x) < 6.5 and z < -8.3):
 			continue
 		_shrub(x,z,rng.randf_range(0.42, 1.82))
-	for group in [Vector3(-15,2,-5),Vector3(17,2.7,-5),Vector3(-11,1.4,-12),Vector3(-9.3,2.2,-11.2),Vector3(-12,1.8,-10),Vector3(6.6,0.9,-5.3),Vector3(14.9,1.2,-5.1),Vector3(-4.3,1.3,-7.9),Vector3(2,0.95,-7.3),Vector3(-1.2,0.8,-8.5),Vector3(-8,0.9,-5.5)]:
+	for group in [Vector3(-21,2.5,-5),Vector3(17,2.7,-5),Vector3(-11,.8,-12),Vector3(-9.3,1.2,-11.2),Vector3(-12,.66,-10),Vector3(6.6,0.9,-5.3),Vector3(14.9,1.2,-5.1),Vector3(-4.3,1.3,-7.9),Vector3(2,0.95,-7.3),Vector3(-1.2,0.8,-8.5),Vector3(-8,0.9,-5.5)]:
 		for i in 9:
 			_shrub(group.x+rng.randf_range(-1.65,1.65),group.z+rng.randf_range(-1,1),group.y*rng.randf_range(.36,1.12))
 	for i in 83:
@@ -170,6 +227,10 @@ func _mossy_rock(kind: String) -> Material:
 		var moss := Photos.material("grass004")
 		if not moss.is_empty():
 			mat.set_shader_parameter("lichen", moss[0])
+		var strata := Photos.material("rock061")
+		if not strata.is_empty():
+			mat.set_shader_parameter("strata", strata[0])
+			mat.set_shader_parameter("relief", strata[1])
 		rock_cache[kind] = mat
 	return rock_cache[kind]
 
@@ -181,7 +242,8 @@ func _outcrop(x: float, z: float, w: float, height: float) -> void:
 	var bounds := Models.size(kind)
 	var s := w / maxf(bounds.x, bounds.z)
 	var tint := Color("454a41").lerp(Color("969484"),rng.randf())
-	_add(kind,Vector3(x,-height*.19,z),Vector3(s, height/bounds.y, s),tint,Vector2(rng.randf_range(-.28,.28),rng.randf_range(-.26,.26)))
+	var sink := .54 if z < -3.5 else .24
+	_add(kind,Vector3(x,-height*sink,z),Vector3(s, height/bounds.y, s),tint,Vector2(rng.randf_range(-.28,.28),rng.randf_range(-.26,.26)))
 
 
 func _rocks() -> void:
@@ -207,13 +269,13 @@ func _trail(x: float, z: float) -> float:
 
 
 func _grasses() -> void:
-	for i in int(6550 * density):
+	for i in int(5350 * density):
 		var x := rng.randf_range(-46,46)
-		var z := rng.randf_range(-11,19)
+		var z := rng.randf_range(-14,19)
 		var path := _trail(x,z)
 		if path < .86 or (path < 1.45 and rng.randf() < .58):
 			continue
-		var s := rng.randf_range(.43,1.49) * smoothstep(.52,1.7,path)
+		var s := rng.randf_range(.40,1.17) * smoothstep(.47,1.4,path)
 		var h := s * (1.25 if z < -3.3 or z > 15.3 else .72)
 		var tone := rng.randf_range(.64,1.0)
 		_add("grass%d" % (i%4),Vector3(x,-.02,z),Vector3(s,h,s),Color(tone,tone,tone*.92))
@@ -229,8 +291,41 @@ func _flowers() -> void:
 			var z := cz + rng.randfn(0.,.46)
 			if _trail(x,z) < 1.24 or (absf(x - 11.0) < 2.32 and z < -4.5):
 				continue
-			var size := rng.randf_range(.43,1.08)
+			var size := rng.randf_range(.33,.84)
 			_add("blossom", Vector3(x,0,z),Vector3(size,rng.randf_range(.62,1.17),size),color)
+
+
+func _fern_banks() -> void:
+	# Distinct plant communities on the two slopes. Keep sight lines through
+	# the gate and the centre of the glade, including on the low preset.
+	for clump: Vector3 in [Vector3(-21,2.4,-6), Vector3(-18,.55,-9),
+			Vector3(-12,.62,-6.1),Vector3(-10,.48,-4.6),Vector3(-14,.37,-11),
+			Vector3(-1.15,1.14,-6.8),Vector3(1.62,.72,-6.1),Vector3(4.4,1.2,-7.5),
+			Vector3(6.6,.56,-6.3),Vector3(17.3,1.71,-5.8),
+			Vector3(-10.05,1.07,-7.64),Vector3(-2.2,1.37,-7.65)]:
+		for i in int(9*density):
+			var x := rng.randfn(clump.x,1.1)
+			var z := minf(-4.0,rng.randfn(clump.z,.67))
+			_shrub(x,z,clump.y*rng.randf_range(.43,1.15))
+	for i in int(730*density):
+		var x := rng.randf_range(-18.4,6.)
+		var z := rng.randf_range(-12.7,-3.5)
+		var light := canopy.get_noise_2d(x*.63,z*.63)
+		var s := rng.randf_range(.50,1.02)
+		_add("grass%d"%(i%4),Vector3(x,-.04,z),Vector3(s,s*1.33,s),Color(.83,.9,.72))
+		if light > -.03 and i%2 == 0:
+			_add("blossom",Vector3(x,0,z),Vector3(.7,.86,.7),Color("fffbe8"))
+	for at: Vector3 in [Vector3(-17.2,1.2,-9.0),Vector3(-15,.83,-5.7),
+			Vector3(-13.6,.87,-11.),Vector3(-10.5,1.02,-11.3),Vector3(-1.5,1.24,-6.1),
+			Vector3(2.4,1.33,-5.2),Vector3(5.9,.72,-6.9)]:
+		_outcrop(at.x,at.z,at.y*1.73,at.y)
+	# Low drifts of oxeye daisies mark the sunnier edge of the banks.
+	for patch: Vector2 in [Vector2(-15.5,-8.1),Vector2(-12.2,-9.5),Vector2(-14.,-6.7),
+			Vector2(-6.8,-1.1),Vector2(-3.1,-2.9),Vector2(3.2,-3.37),Vector2(-1.5,-.2)]:
+		for i in int(45*density):
+			var spot := Vector3(rng.randfn(patch.x,.83),0,rng.randfn(patch.y,.52))
+			var s := rng.randf_range(.55,1.02)
+			_add("blossom",spot,Vector3(s,rng.randf_range(1.01,1.54),s),Color("fffae9"))
 
 
 func _flower_mesh() -> Mesh:

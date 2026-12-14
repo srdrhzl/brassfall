@@ -26,7 +26,7 @@ class Sculpt:
 	var palette := PackedColorArray()
 	var indices := PackedInt32Array()
 	var noise := FastNoiseLite.new()
-	var skull := Basis.from_euler(Vector3(0.018, 0.27, 0.12))
+	var skull := Basis.from_euler(Vector3(0.084, 0.327, 0.03))
 
 	func make() -> ArrayMesh:
 		noise.seed = 50614
@@ -37,6 +37,7 @@ class Sculpt:
 		_chest()
 		_arms()
 		_armour()
+		_remnants()
 		for i in normals.size():
 			normals[i] = normals[i].normalized()
 		var arrays := []
@@ -115,7 +116,7 @@ class Sculpt:
 			_tri(base + sides * 6, base + sides * 6 + j + 1, base + sides * 6 + j)
 
 	func _head(x: float, y: float, z: float) -> Vector3:
-		return HEAD + skull * Vector3(x, y, z)
+		return HEAD + skull * Vector3(x, y, z)*.93
 
 	func _cranium() -> void:
 		# Each section defines height, half width, occiput and face depth.
@@ -199,8 +200,8 @@ class Sculpt:
 				var width := 1.33 + 1.09 * sin(0.49 + 0.274 * j)
 				var path := []
 				var radii := []
-				var broken: bool = (j == 4 and s < 0) or (j == 6 and s > 0) or j > 6
-				var arc := (0.72 + 0.04 * sin(j + s)) if broken else 0.98
+				var broken: bool = (j == 4 and s < 0) or (j == 3 and s > 0) or j > 5
+				var arc := (0.72 + 0.105 * sin(j + s)) if broken else 0.98
 				for i in 19:
 					var u := float(i) / 18.0
 					var a := arc * PI * u
@@ -212,8 +213,11 @@ class Sculpt:
 						p.z = lerpf(p.z,3.89 - 0.202*p.y,f)
 						p.x = lerpf(p.x,-0.056*h+0.032*s,f)
 						p.y += f*maxf(0, (j - 4) * 0.30)
+					p.y += sin(3.1*a + j*1.33 + s)*.051
+					if broken:
+						p.y -= .24*pow(u,4.)
 					path.append(p)
-					radii.append(0.113 + 0.034*sin(a) + 0.017*sin(j + a) + 0.044*pow(u,4))
+					radii.append(0.137 + 0.043*sin(a) + 0.027*sin(j + 1.47*a) + 0.044*pow(u,4))
 				_bone(path, radii, BONE if j%3 else Color("897e6d"),0.62,7)
 		_bone([Vector3(-0.236,4.32,3.00),Vector3(-0.213,3.87,3.17),Vector3(-0.17,3.45,3.31),
 			Vector3(-0.15,2.65,3.53),Vector3(-0.13,2.14,3.69),Vector3(-0.10,1.58,3.76)],
@@ -236,11 +240,11 @@ class Sculpt:
 					[0.201,0.141,0.116,0.194],BONE,0.84)
 			# The hands are buried below the snow line. Remnants of a mantle
 			# lodge between the clavicles, trailing down to the elbows.
-			for j in 8:
+			for j in (3 if s < 0.0 else 8):
 				var f := float(j)/7.0
 				var d := Vector3(.33*s*cos(f*PI),.15*sin(f*17.),.43*sin(f*PI))
 				var p := shoulder + d
-				var fall := lerpf(.45,1.23, f*f)
+				var fall := lerpf(.45,1.23, f*f) if s > 0. else .39+.29*sin(f*11.2)
 				var path := [p + Vector3(-1.64*s,.27,-.29),p + Vector3(-.99*s,.38,.05),
 					p + Vector3(-.15*s,.31,.09),p + Vector3(.35*s,-.12,.20)]
 				for k in range(1,7):
@@ -249,18 +253,73 @@ class Sculpt:
 				_bone(path,[.12,.18,.24,.21,.27,.20,.24,.16,.17,.057],IRON.lerp(OLD,.27*f),.54,7)
 			# Ragged skirts of iron plates run from the broken shoulder to the
 			# snow. Their widths overlap even where the elbow has fallen out.
-			for j in 6:
+			for j in (2 if s < 0. else 4):
 				var u := float(j)/5.
 				var rim := shoulder + Vector3(s*(u-.31)*1.27,.14*sin(11.3*u),.54 + .53*sin(u*PI))
 				var hem := elbow + Vector3(s*(u-.67)*1.86,-.91-u,.63+1.38*sin(u*PI))
 				if s < 0.0:
-					hem.z -= .65
-					hem.x -= .22
+					hem = rim.lerp(hem,.29+.07*j)
 				var path := []
 				for i in 9:
 					var t := float(i)/8.
 					path.append(rim.lerp(hem,t)+ Vector3(.17*sin(5.8*t+12.*u),.17*cos(t*14+u),.23*sin(t*13.+u*7.)))
 				_bone(path,[.24,.35,.38,.27,.37,.32,.38,.24,.07],IRON.lerp(OLD,.51*u),.48,8,Vector3.RIGHT)
+
+	func _remnants() -> void:
+		# Rusted strips hanging beside the bare arm, and the folded,
+		# crushed lower plate protruding through the drift at the hip.
+		for i in 5:
+			var x := -3.67 + .173*i
+			var tip := .18+.17*sin(i*8.13)
+			_bone([Vector3(x+.45,3.79,1.85),Vector3(x+.09,2.95,2.01),
+				Vector3(x-.13,1.96,2.16),Vector3(x-.24,tip,2.43+.13*i)],
+				[.157,.099,.081,.026],IRON.lerp(OLD,i*.16),.52,6,Vector3.RIGHT)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 17984
+		for j in 8:
+			var path := []
+			var widths := []
+			for k in 9:
+				var t := float(k)/8.0
+				var x := -.66+.28*j+.091*sin(j+2.*t)-.47*t
+				var bulge := 1.-pow((j-3.5)/3.5,2.)
+				var p := Vector3(x,2.36-2.49*t-.64*t*t+.47*bulge,3.64-.26*x+(1.79+.74*bulge)*t)
+				p.y += .21*sin(t*6.+j*.75)+rng.randf_range(-.09,.09)
+				p.z += .25*cos(j*1.84+t*4.)
+				path.append(p)
+				widths.append(rng.randf_range(.17,.28))
+			_bone(path,widths,IRON.lerp(OLD,rng.randf_range(.12,.63)),.53,8,Vector3.RIGHT)
+			for k in [2,5]:
+				_bulge(path[k]+Vector3(0.,.19,.08),Vector3(.097,.096,.09),TRIM,Basis.IDENTITY,6)
+		# The fluted fauld buckled when it hit the snow. Fold its lower
+		# end under the drift and break away the outside corner.
+		for band in 7:
+			var t := band/6.
+			var fold := []
+			var thickness := []
+			for i in 12:
+				var u := i/11.
+				var crest := sin(u*PI)
+				var p := Vector3(-.96+u*1.86-.73*t,1.88-2.08*t+.54*crest,4.34+1.42*t+.17*crest)
+				p.y -= .69*t*maxf(0.,1.-3.6*absf(u-.81))
+				p.z -= .43*t*pow(u,3.)
+				p += Vector3(.09,.13,.12)*rng.randf_range(-1.,1.)
+				fold.append(p)
+				thickness.append(.24+rng.randf_range(.0,.13))
+			_bone(fold,thickness,IRON.lerp(OLD,.25+.11*band),.77,9,Vector3.BACK)
+			for i in [2,4,8]:
+				_bulge(fold[i]+Vector3(0.,.20,.21),Vector3(.079,.094,.14),TRIM,Basis.IDENTITY,6)
+		# Broken links of the mantle clasp run across the clavicle.
+		for j in 22:
+			var t := float(j)/21.
+			var link := Vector3(-2.58+4.65*t,4.19-.45*sin(t*PI)+.36*t,2.78+.61*sin(t*PI))
+			var loop := []
+			var width := []
+			for i in 9:
+				var angle := TAU*i/8.
+				loop.append(link+Vector3(.147*cos(angle),.064*sin(angle),.087*sin(angle+PI*.5*(j%2))))
+				width.append(.041)
+			_bone(loop,width,TRIM.lerp(IRON,rng.randf()),1.,5,Vector3.UP)
 
 	func _armour() -> void:
 		# Remnants of a riveted, overlapping iron pauldron on one shoulder.
@@ -331,20 +390,23 @@ void fragment() {
 	float c = grain(local*27.5);
 	float grit = 0.49*a + 0.33*b + 0.18*c;
 	float stain = smoothstep(0.22,0.62,grit);
-	float fissure = smoothstep(0.005,0.045,abs(a+0.19*b+0.035*c-0.581));
+	float fissure = smoothstep(0.005,0.063,abs(a+0.19*b+0.035*c-0.581));
 	float dust = smoothstep(1.004,1.312,slope+grit*0.42 + (b-0.42)*0.37);
 	dust *= smoothstep(0.17,0.335,COLOR.r);
 	float recess = smoothstep(0.52,2.63,local.z);
-	vec3 dry = COLOR.rgb * (0.65+0.39*stain+0.14*(c-0.5)) * (0.67 + 0.33*fissure);
+	vec3 dry = COLOR.rgb * (0.44+0.59*stain+0.35*(c-0.5)) * (0.73 + 0.27*fissure);
 	dry *= 1.-.26*smoothstep(4.7,5.8,local.y)*(1.-smoothstep(-.8,.5,local.x));
 	dry *= mix(0.56,1.0,max(recess, smoothstep(4.25,5.5,local.y)));
 	dry *= .67 + .33*smoothstep(.44,2.78,local.y);
 	dry *= .83 + .17*smoothstep(3.7,5.4,local.y);
 	float crown = smoothstep(5.4,7.24,local.y);
 	float rime = smoothstep(.29,.83,slope+.25*b)*smoothstep(.52,.84,b+.26*c);
-	vec3 worn = dry*vec3(.89,.902,.906)*(1.+.14*crown);
+	vec3 worn = dry*vec3(.84,.872,.903);
+	float rust = (1.-smoothstep(.24,.42,COLOR.r)) * smoothstep(.41,.73,grit);
+	worn *= mix(vec3(1.),vec3(1.29,.97,.77),rust);
+	worn *= mix(.79,1.04,smoothstep(-.55,.60,local.x+grit*.39))*mix(1.,1.24,crown);
 	ALBEDO = mix(worn,vec3(0.73,0.79,0.851) * (0.89+0.12*c),dust*0.33);
-	EMISSION = dry*.055 + rime*vec3(.095,.113,.134)*(1.-crown);
+	EMISSION = dry*.094 + rime*vec3(.17,.19,.22)*(1.-crown);
 	ROUGHNESS = 0.73 + 0.19*b;
 	SPECULAR = 0.22;
 }

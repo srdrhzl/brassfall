@@ -37,7 +37,7 @@ class Mason:
 	func build_mesh() -> ArrayMesh:
 		rng.seed = 374259
 		origin = Vector3(11,0,-5.58)
-		frame = Basis(Vector3.UP, -.102)
+		frame = Basis(Vector3.UP, -.217)
 		_entry()
 		# A back wall in partial shadow behind the arches, with a collapsed west wing.
 		rng.seed = 185406
@@ -55,13 +55,13 @@ class Mason:
 		# Broken outlying piers disappear into the forest on either side.
 		for remnant: Vector4 in [
 			Vector4(-39,-8.1,5.3,-.33),Vector4(-28,-12.3,8.3,.4),
-			Vector4(-20.5,-8.4,4.7,-.52),Vector4(-16.3,-14.6,6.4,.3),
-			Vector4(-9.5,-16.8,2.3,-.28),Vector4(20.7,-12.3,7.7,.46),
+			Vector4(-24.1,-7.6,9.3,-.52),Vector4(20.7,-12.3,7.7,.46),
 			Vector4(25.9,-7.6,4.6,.39),Vector4(37.3,-11.3,6.1,-.61)]:
 			origin = Vector3(remnant.x,0,remnant.y)
 			frame = Basis(Vector3.UP, remnant.w)
 			_wall(-2.5,2.5,0,remnant.z*.59,1.4,.78)
 			_pier(-.55,remnant.z,.65,false)
+		_west_wing()
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = points
@@ -83,8 +83,16 @@ class Mason:
 
 	func _entry() -> void:
 		# The recessed portal has a floor, a deep light trap, and cylindrical reveals.
-		_stone(Vector3(0,4,-4.7),Vector3(6.8,9.,1.),.025,0.)
-		_stone(Vector3(0,.014,-2.74),Vector3(4.95,.15,5.02),.032,0.)
+		_stone(Vector3(0,3.02,-4.7),Vector3(6.3,6.52,1.),.092,0.)
+		_stone(Vector3(0,.014,-2.74),Vector3(4.95,.15,5.02),.13,0.)
+		# Diminishing ribs lead the eye from the sill into the dark nave.
+		for i in 3:
+			var z := -1.45-i*1.22
+			var r := 1.75-i*.15
+			_arc(r,4.48,.46,z,.62,.42-i*.08,7)
+			for side: float in [-1.,1.]:
+				_column(side*(r+.05),z,4.51,.21,.42-i*.07)
+			_stone(Vector3(0,.14+i*.085,z),Vector3(3.8,.23,1.25),.26-i*.05,.35)
 		for side: float in [-1.,1.]:
 			_stone(Vector3(side*2.46,3.5,-2.7),Vector3(1.05,8.,4.5),.095,0.)
 			for i in 8:
@@ -93,11 +101,11 @@ class Mason:
 				var z := -.77 + i * .46
 				var radius := 1.88 + .22*i
 				_column(side*radius,z,4.56,.148+.043*i,.30+.26*i)
-			_pier(side*3.58,12.3 if side < 0 else 9.25,-.42,true)
+			_pier(side*3.24,11.65 if side < 0 else 8.14,-.63,true)
 			if side < 0:
-				_wall(-5.25,-2.53,-1.74,10.7,2.,.8)
+				_wall(-4.53,-2.53,-1.74,8.4,2.,.84)
 			else:
-				_wall(2.54,5.25,-1.74,7.16,2.,.81)
+				_wall(2.54,4.83,-1.74,6.16,2.,.81)
 		# The spandrels hug the outer arc rather than covering the opening.
 		for i in 7:
 			var top := 4.5 + i * .58
@@ -105,16 +113,23 @@ class Mason:
 			for side: float in [-1.,1.]:
 				var w := 3.59-inner
 				_stone(Vector3(side*(inner+w*.5),top+.3,-.97),Vector3(w,.65,1.53),.75,.48)
-		_stone(Vector3(0,8.75,-1.57),Vector3(5.67,1.35,2.38),.55,.58)
-		_wall(-3.04,3.11,-1.13,1.33,1.6,.75,8.37)
-		_wall(-3.71,-1.17,-1.73,2.24,1.9,.74,9.38)
-		_wall(-4.05,-2.65,-1.88,2.97,1.9,.74,11.46)
-		_wall(2.32,3.68,-.82,1.26,1.7,.86,8.82)
-		# Remaining ribs of the high gallery run back toward the tree line.
-		_column(-2.81,-.3,13.61,.22,.68)
-		_ivy(Vector3(-2.62,13.81,.07),5.56,5)
-		_column(-3.82,-.28,14.43,.17,.83)
-		_column(2.78,-.22,10.39,.19,.89)
+		# The upper vault has collapsed between the two standing pinnacles.
+		_wall(-3.08,3.12,-1.21,.77,1.83,.56,8.18)
+		_wall(-3.81,-1.49,-1.73,2.24,1.9,.79,8.58)
+		_wall(1.28,3.68,-.98,1.22,1.66,.92,8.54)
+		for side: float in [-1.,1.]:
+			var x := side * (2.91 if side < 0. else 2.25)
+			var h := 17.9 if side < 0. else 16.3
+			_wall(x-.80,x+.76,-1.62,h-8.9,1.96,.70,8.85)
+			_column(x,-.39,h,.33,.91)
+			_column(x+.51,-.62,h-.92,.18,.86)
+			_column(x-.53,-.73,h*.83,.16,.78)
+			for y: float in [10.22,11.94,14.1]:
+				_stone(Vector3(x,y,-.70),Vector3(1.56,.31,1.54),.9,.56)
+				_stone(Vector3(x,y+.22,-.65),Vector3(1.78,.15,1.73),1.,.84)
+				_ivy(Vector3(x+side*.59,y+.29,.19),rng.randf_range(1.9,4.3),4)
+			_ivy(Vector3(x-.52,h-.22,-.25),h*.46,4)
+			_ivy(Vector3(x*.80,9.29,.26),3.1,5)
 		_arc(1.87,4.56,.88,-2.09,3.85,.20,11)
 		_arc(1.83,4.56,.25,-.45,.89,.75,10)
 		_arc(2.08,4.56,.34,.08,.54,.97,9)
@@ -143,16 +158,91 @@ class Mason:
 			_stone(Vector3(side*3.7,1.01,-.08),Vector3(2.46,.34,1.96),.97,.74)
 			for i in 19:
 				_grass(Vector3(side*rng.randf_range(2.66,4.77),1.08,.74),.23)
-		for i in 18:
-			var x := rng.randf_range(-2.97,2.83)
-			var y := 9.51 + rng.randf_range(-.11,.18)
-			_stone(Vector3(x,y,-.52),Vector3(.74,.58,.84),.88,.79)
-			_grass(Vector3(x,y+.23,-.13),.32)
+		for i in 15:
+			var x := rng.randf_range(-2.63,2.47)
+			var y := 8.7 + absf(x)*.27 + rng.randf_range(-.21,.18)
+			_shard(Vector3(x,y,-.49),Vector3(.74,.58,.84),.92)
+			_grass(Vector3(x,y+.23,-.15),.31)
+		# The torn buttresses have irregular forward-facing edges. All their
+		# stonework ends just before the north edge of the playable ground.
+		for k in 2:
+			var mirror := -1. if k==0 else 1.
+			var center := Vector3(mirror*2.83,0,.72 if k==0 else .77)
+			for j in (9 if k==0 else 12):
+				var y := .32+j*.60
+				var front := center+Vector3(mirror*(.19+sin(j*.56)*.14),y,-.044*j)
+				var w := 1.2+rng.randf_range(-.25,.31)
+				_shard(front,Vector3(w,.84,1.07),1.03)
+				if j%3 == 1:
+					_shard(front+Vector3(-mirror*.46,.21,.23),Vector3(.63,.41,.59),1.18)
+					_ivy(front+Vector3(-mirror*.33,.4,.59),1.22,4)
+			for j in 22:
+				var at := center+Vector3(rng.randf_range(-.52,.79),0.,rng.randf_range(-.18,.21))
+				_shard(at,Vector3(.84,rng.randf_range(.54,1.52),.87),1.15)
+				_grass(at+Vector3.UP*.29,.37)
+		for i in 3:
+			var z := .53+i*.46
+			for j in 5:
+				_shard(Vector3(-1.7+j*.8,-.044-i*.058,z),Vector3(.8,.25,.73),.67)
+		# Exposed rubble core beside the right jamb, then the shade of the choir
+		# on the far side of the opening. Neither plane intersects the walkable strip.
+		for j in 10:
+			var x := 2.02 + j*.034
+			var y := j*.59 + .2
+			_shard(Vector3(x,y,.46),Vector3(.87,.73,.85),.91)
+			if j%3 == 2:
+				_grass(Vector3(x-.23,y+.32,.72),.25)
+		origin = Vector3(12.25,0,-14.4)
+		frame = Basis(Vector3.UP,-.18)
+		_wall(-3.45,6.28,-.8,13.65,1.37,.44)
+		_column(-.27,.03,13.8,.38,.56)
+		_column(3.14,.03,12.4,.44,.55)
 		# The broken east transept recedes into the grove.
 		origin = Vector3(18.7,0,-9.11)
 		frame = Basis(Vector3.UP,.83)
 		_wall(-5.2,4.4,-.19,4.27,1.32,.85)
 		_pier(-2.4,5.84,.24,false)
+
+	func _west_wing() -> void:
+		rng.seed = 118490
+		origin = Vector3(-8.24,0,-17.6)
+		frame = Basis(Vector3.UP,-.35)
+		_wall(-1.89,6.04,-.69,12.04,1.72,.54)
+		_pier(.06,11.46,.06,true)
+		_column(-.55,.85,10.34,.21,1.05)
+		_ivy(Vector3(-.28,9.41,1.11),5.16,4)
+		_wall(-5.71,-1.64,-1.19,9.25,1.6,.52)
+		# A short, leaning fragment descends towards the sunlit clearing.
+		origin = Vector3(-15.87,0,-15.49)
+		frame = Basis(Vector3.UP,-.24)
+		for i in 8:
+			var h := int([2,3,5,8,12,9,8,10][i])
+			for j in h:
+				var at := Vector3((i-4)*1.13+j*.026,j*.69+.12,.31*sin(i*1.29))
+				_shard(at,Vector3(1.52,.98,1.54),.84 if j>=h-2 else .62)
+				# The facing has flaked off to expose the core of packed rubble.
+				if j > 2:
+					var broken := at+Vector3(rng.randf_range(-.57,.34),.31,.88)
+					_shard(broken,Vector3(.86,.78,.61),.86 if j>=h-2 else .53)
+				if j == h-1:
+					for chip in 5:
+						var p := at+Vector3(rng.randf_range(-.66,.48),.45,rng.randf_range(-.74,.69))
+						_shard(p,Vector3(.74,rng.randf_range(.44,.96),.76),.92)
+					_grass(at+Vector3.UP*.44,.37)
+					_ivy(at+Vector3(.0,.4,.92),1.65,3)
+		for i in 25:
+			var w := rng.randf_range(.32,1.34)
+			var at := Vector3(rng.randf_range(-4,4),w*.19,rng.randf_range(.95,3.19))
+			_shard(at,Vector3(w,.84*w,1.1*w),.85)
+
+	func _shard(p: Vector3, size: Vector3, tone: float) -> void:
+		var base := origin
+		var orientation := frame
+		origin += frame*p
+		frame = frame*Basis.from_euler(Vector3(rng.randf_range(-.19,.23),rng.randf_range(-.33,.39),rng.randf_range(-.32,.32)))
+		_stone(Vector3.ZERO,size,tone,rng.randf_range(.3,.81))
+		frame = orientation
+		origin = base
 
 	func _arcade(i: int) -> void:
 		var h := 4.8 + sin(i*.82)*1.3

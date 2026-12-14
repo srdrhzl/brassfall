@@ -4,7 +4,7 @@ func _ready():
 
 func _go():
 	var variant = OS.get_environment("MODE21")
-	var wide = variant == "wide"
+	var wide = variant in ["wide", "grove", "frost"]
 	var hud = variant == "hud"
 	var main = load("res://game/main.gd").new()
 	main._bind_inputs()
@@ -12,6 +12,8 @@ func _go():
 	main.add_child(main.curtain)
 	main.free()
 	var maps = ["grove"] if hud else (["grove","frost"] if wide else load("res://game/world_maps.gd").ids())
+	if variant in ["grove", "frost"]:
+		maps = [variant]
 	var output = OS.get_environment("OUT21")
 	for id in maps:
 		var run = load("res://game/run.gd").new()
@@ -45,6 +47,15 @@ func _go():
 		for i in 9: await get_tree().process_frame
 		await RenderingServer.frame_post_draw
 		var frame = get_tree().root.get_texture().get_image()
+		if variant in ["grove", "frost"]:
+			var expected = Vector2i(1798,707 if variant == "grove" else 695)
+			if frame.get_size() != expected:
+				print("FAIL21 wrong frame size ",frame.get_size())
+			var hero = run.camera.unproject_position(run.player.position) / get_viewport().get_visible_rect().size
+			var target = Vector2(.706, .924) if variant == "grove" else Vector2(.313, .523)
+			if hero.distance_to(target) > .035:
+				print("FAIL21 hero framing ",hero)
+			print("FRAMING ",variant," normalized player ",hero)
 		var result = frame.save_png(output+"/"+id+".png")
 		print("SAVED21 ",id," ",frame.get_size(), " result ",result)
 		if result != OK: print("FAIL21 writing image")

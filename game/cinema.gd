@@ -3,7 +3,7 @@ extends RefCounted
 const DURATION := 1.60
 const LOOKS := {
 	# shadow lift, midtone tint, directional haze, contrast and saturation
-	"grove": [Vector3(-0.012, 0.014, 0.015), Vector3(0.017, 0.012, 0.0), Vector3(0.15, 0.24, 0.22), 0.11, 0.83],
+	"grove": [Vector3(0.002, 0.017, 0.022), Vector3(0.012, 0.018, 0.009), Vector3(0.08, 0.13, 0.12), 0.09, 0.76],
 	"classic": [Vector3(-0.023, 0.012, 0.026), Vector3(0.029, 0.012, -0.008), Vector3(0.33, 0.30, 0.25), 0.18, 1.03],
 	"frost": [Vector3(-0.014, 0.003, 0.022), Vector3(-0.008, 0.004, 0.018), Vector3(0.21, 0.35, 0.50), 0.13, 0.97],
 	"night": [Vector3(0.01, 0.03, 0.055), Vector3(-0.015, 0.046, 0.07), Vector3(0.01, 0.08, 0.14), 0.09, 1.06],
@@ -52,8 +52,9 @@ func setup(run: Node) -> void:
 		screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		grade = ShaderMaterial.new()
 		grade.shader = preload("res://game/film.gdshader")
-		grade.set_shader_parameter("clarity", quality == 2)
 		var key := str(run.map_info.id)
+		grade.set_shader_parameter("clarity", quality == 2 and key != "grove")
+		grade.set_shader_parameter("soft_light", key == "grove" and quality == 2)
 		var look: Array = LOOKS.get(key, LOOKS.harbor)
 		var keys := ["low", "high", "air", "contrast", "saturation"]
 		for i in keys.size():
