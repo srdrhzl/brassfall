@@ -6,3 +6,6 @@ Acceptance criteria:
 - Polish Dragon Breath fireworks motion and cooling spark trails, preserving discrete bursts, one per shot, bounded effect cost.
 - Preserve Performance and Balanced options, check rendering and performance on the existing Windows workflow, include focused regression tests where needed.
 - Provide changed paths and test evidence. Godot 4.7.2 Windows compatibility renderer at ../../godot17_tools/Godot_v4.7.2-stable_win64.exe. Use isolated APPDATA.
+
+## Delivery
+The automatic approval reviewer rejected the Claude Code run because its destination was unverified. Opus delivery is unconfirmed. Codex took over implementation, review, and Windows QA locally. No Opus result used.
