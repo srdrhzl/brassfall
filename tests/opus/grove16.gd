@@ -1,12 +1,14 @@
 extends Node
-# Round 16: the photographed olive grove (Zeytinlik).
-#  - The map exists, uses the grove ground style and is lit by its photographed sky.
+# Vegetation, lighting and collisions in the procedural orchard generator.
 #  - Olive trees, shrubs, grass and path-side walls are built; nothing solid stands on a path.
 #  - Trees and walls stop walkers and bullets; the walls are low cover (shots above them pass).
 #  - Trees and walls do not depend on the order chunks are built in.
 #  - Paths sound like gravel underfoot.
 const EndlessWorld := preload("res://game/endless_world.gd")
-const WorldMaps := preload("res://game/world_maps.gd")
+const ORCHARD := {
+	"id": "orchard", "style": 6, "features": {"shrub": 1.0},
+	"hdri": "hilly_terrain_01", "tonemap": "filmic",
+}
 const PlantKit := preload("res://game/plant_kit.gd")
 const ProjectileSurfaces := preload("res://game/projectile_surfaces.gd")
 
@@ -25,7 +27,7 @@ func check(ok: bool, what: String) -> void:
 func _world(at: Vector3) -> EndlessWorld:
 	var world := EndlessWorld.new()
 	add_child(world)
-	world.setup(WorldMaps.find("olive"), 4242, false)
+	world.setup(ORCHARD, 4242, false)
 	world.prebuild(at, 46.0)
 	return world
 
@@ -54,11 +56,10 @@ func _count(placed: Dictionary, prefix: String) -> int:
 	return total
 
 func go() -> void:
-	var info := WorldMaps.find("olive")
-	check(str(info.get("id", "")) == "olive" and int(info.get("style", 0)) == 6 and bool(info.get("endless", false)), "Zeytinlik is an endless map with the grove ground")
 	for name in ["olive_a", "olive_b", "olive_c", "shrub_0", "bush_0", "deadwood_0"]:
 		check(PlantKit.exists(name) and PlantKit.mesh(name) != null, "plant %s is in the game" % name)
 	var world := _world(Vector3.ZERO)
+	check(world.style == 6 and not world.chunks.is_empty(), "orchard generator built its initial chunks")
 	var env: Environment = world.environment
 	check(env.background_mode == Environment.BG_SKY and env.sky != null and env.sky.sky_material is PanoramaSkyMaterial and (env.sky.sky_material as PanoramaSkyMaterial).panorama != null, "the photographed sky is behind the map")
 	check(env.ambient_light_source == Environment.AMBIENT_SOURCE_SKY and env.tonemap_mode == Environment.TONE_MAPPER_FILMIC, "the sky lights the shade and the image is tone-mapped like film")
@@ -142,4 +143,4 @@ func go() -> void:
 			print("GROVE differs %s %d vs %d" % [kind, lists[0].size(), lists[1].size()])
 	check(same and shared_keys.size() >= 9 and compared > 50, "trees and walls do not depend on where the world started (%d shared chunks, %d things)" % [shared_keys.size(), compared])
 	print("GROVE_DONE checks %d fails=%d" % [checks, fails])
-	get_tree().quit()
+	get_tree().quit(1 if fails else 0)

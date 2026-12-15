@@ -4,7 +4,14 @@ extends Node
 ## Synthetic workload: three physics calls for each displayed frame.
 ## Timings cover follow() / movement queries only, never GPU or whole frames.
 const World := preload("res://game/endless_world.gd")
-const Maps := preload("res://game/world_maps.gd")
+# Only obstacle weights and density affect the seeded reference routes.
+const FIXTURES := [
+	{"id": "industrial", "style": 1, "features": {
+		"container": 3.4, "crates": 1.4, "crane": 0.35, "lamp": 1.0, "barrier": 1.2,
+		"tank": 0.4, "car": 0.4, "utility": 0.6, "junk": 0.6, "tyres": 0.4}},
+	{"id": "orchard", "style": 6, "density": 2.2, "features": {
+		"olive": 0.6, "shrub": 1.6, "wall": 0.3, "rock": 1.1, "deadwood": 0.7}},
+]
 const VIEW := 46.0
 const STEPS := 18
 const TICKS := 3
@@ -27,9 +34,9 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _start() -> void:
-	for id: String in ["harbor", "olive"]:
-		await _measure(id)
-	_check(completed == 2, "both maps complete")
+	for fixture: Dictionary in FIXTURES:
+		await _measure(fixture)
+	_check(completed == 2, "both streaming cases complete")
 	print("STREAM_DONE maps=%d fails=%d" % [completed, fails])
 	get_tree().quit(1 if fails else 0)
 
@@ -43,13 +50,14 @@ func _released(_area: Rect2) -> void:
 	disposed += 1
 
 
-func _measure(id: String) -> void:
+func _measure(fixture: Dictionary) -> void:
+	var id: String = fixture.id
 	built = 0
 	disposed = 0
 	fingerprint = 0
 	var world := World.new()
 	add_child(world)
-	world.setup(Maps.find(id), BASE_SEED, false)
+	world.setup(fixture, BASE_SEED, false)
 	world.chunk_loaded = _loaded
 	world.chunk_unloaded = _released
 	world.prebuild(Vector3(23.9, 0, 9.0), VIEW)
@@ -97,7 +105,7 @@ func _measure(id: String) -> void:
 		previous = at
 	_check(max_builds <= 1, id + " at most one background chunk per render frame")
 	# Tur 17b reference totals for the same map seeds, positions and obstacle queries.
-	var reference := Vector3(4508.094, 0, -1128.519) if id == "harbor" else Vector3(1927.47, 0, -4772.757)
+	var reference := Vector3(4508.094, 0, -1128.519) if id == "industrial" else Vector3(1927.47, 0, -4772.757)
 	_check(routes.distance_to(reference) < 0.1, id + " unchanged 70-actor paths")
 	# Verify no dangling collision references after streamed unloads.
 	var live := {}

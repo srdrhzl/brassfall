@@ -6,13 +6,6 @@ const LOOKS := {
 	"grove": [Vector3(0.002, 0.017, 0.022), Vector3(0.012, 0.018, 0.009), Vector3(0.08, 0.13, 0.12), 0.09, 0.76],
 	"classic": [Vector3(-0.023, 0.012, 0.026), Vector3(0.029, 0.012, -0.008), Vector3(0.33, 0.30, 0.25), 0.18, 1.03],
 	"frost": [Vector3(-0.014, 0.003, 0.022), Vector3(-0.008, 0.004, 0.018), Vector3(0.21, 0.35, 0.50), 0.13, 0.97],
-	"night": [Vector3(0.01, 0.03, 0.055), Vector3(-0.015, 0.046, 0.07), Vector3(0.01, 0.08, 0.14), 0.09, 1.06],
-	"olive": [Vector3(-0.017, 0.019, 0.047), Vector3(0.031, 0.036, -0.01), Vector3(0.37, 0.27, 0.105), 0.13, 1.04],
-	"forest": [Vector3(0.0, 0.027, 0.061), Vector3(0.027, 0.035, 0.047), Vector3(0.49, 0.16, 0.025), 0.025, 1.02],
-	"snow": [Vector3(-0.05, 0.012, 0.05), Vector3(-0.034, 0.025, 0.047), Vector3(0.42, 0.57, 0.71), 0.26, 0.96],
-	"harbor": [Vector3(-0.057, 0.0, 0.035), Vector3(-0.004, 0.036, 0.051), Vector3(0.32, 0.4, 0.46), 0.29, 1.18],
-	"dust": [Vector3(-0.046, 0.008, 0.067), Vector3(0.006, 0.015, -0.008), Vector3(0.44, 0.28, 0.12), 0.24, 0.91],
-	"canyon": [Vector3(-0.038, 0.009, 0.062), Vector3(-0.004, 0.028, 0.013), Vector3(0.49, 0.3, 0.18), 0.23, 0.91],
 }
 const CONTACT := """
 shader_type spatial;
@@ -55,7 +48,7 @@ func setup(run: Node) -> void:
 		var key := str(run.map_info.id)
 		grade.set_shader_parameter("clarity", quality == 2 and key != "grove")
 		grade.set_shader_parameter("soft_light", key == "grove" and quality == 2)
-		var look: Array = LOOKS.get(key, LOOKS.harbor)
+		var look: Array = LOOKS.get(key, LOOKS.classic)
 		var keys := ["low", "high", "air", "contrast", "saturation"]
 		for i in keys.size():
 			grade.set_shader_parameter(keys[i], look[i])

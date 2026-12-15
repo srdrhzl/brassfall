@@ -38,7 +38,7 @@ func _scenario(menu: Menu) -> bool:
 		return false
 	menu.map_id = "grove"
 	menu._show_backdrop("grove")
-	check(menu.backdrop_id == "grove" and menu.backdrop_world == null, "bounded preview")
+	check(menu.backdrop_id == "grove" and menu.backdrop.has_node("LostGuardian"), "bounded preview")
 	check(menu.backdrop_camera.is_current(), "preview camera active")
 	check(not menu.backdrop.find_children("*", "MeshInstance3D", true, false).is_empty(), "preview contains 3D geometry")
 	var aspect := get_window().content_scale_aspect

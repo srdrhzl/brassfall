@@ -53,7 +53,9 @@ def main():
         log = log_path.read_text(encoding="utf8", errors="replace")
         shutil.copyfile(log_path, output / "run.log")
         captures = sorted(stage.glob("*.png"))
-        expected = {"start": 0, "wide": 2, "hud": 1, "all": 10, "grove": 1, "frost": 1}[mode]
+        expected = {"start": 0, "wide": 2, "hud": 1, "all": 2, "grove": 1, "frost": 1}[mode]
+        if mode in {"all", "wide"} and {p.stem for p in captures} != {"grove", "frost"}:
+            raise RuntimeError(f"Unexpected map set: {[p.stem for p in captures]}")
         if mode in {"grove", "frost"} and (not (stage / (mode + ".png")).is_file() or
                                            "FRAMING " + mode not in log):
             raise RuntimeError(f"Missing {mode} frame or framing check")
