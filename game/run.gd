@@ -211,7 +211,7 @@ class Projectile:
 	var position: Vector3
 	# Dragon's breath: a burning round that sets walkers alight.
 	var dragon := false
-	var flame_gap := 0.0
+	var burst_distance := -1.0
 	var segment_origin: Vector3
 	# For its first moments a round's trace starts at the barrel tip as the gun recoils and moves,
 	# like the muzzle flash, so pellets always leave from the middle of the flame.
@@ -1476,6 +1476,8 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 	projectile.pellet = index
 	projectile.pellet_count = count
 	projectile.dragon = power_ups != null and power_ups.active(PowerUps.Kind.DRAGON)
+	if projectile.dragon and index == 0:
+		projectile.burst_distance = rocket_fx.breath_rng.randf_range(3.9, 5.6)
 	if not projectile.dragon and (not rifle or index == 0):
 		projectile.tracer = projectile_fx.add_tracer(muzzle, false, index == 0)
 		projectile.tracer.anchor = muzzle_marker
@@ -1562,10 +1564,12 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 		step = beast.t
 		target = null
 	projectile.position = start + direction * step
-	if projectile.dragon:
-		# Draw only the sweep actually completed, including clipped and deflected segments.
-		projectile.flame_gap = rocket_fx.dragon_segment(start, direction, step, projectile.traveled,
-			projectile.pellet, projectile.flame_gap, camera)
+	if projectile.burst_distance >= 0.0:
+		var remaining := projectile.burst_distance - projectile.traveled
+		var hit := target != null or not beast.is_empty() or not contact.is_empty()
+		if remaining <= step or hit or projectile.traveled + step >= projectile.reach:
+			rocket_fx.dragon_burst(start + direction * clampf(remaining, 0.0, step), direction, camera)
+			projectile.burst_distance = -1.0
 	projectile.traveled += step
 	if projectile.tracer != null:
 		if projectile.anchor_time > 0.0 and not projectile.ricocheted and is_instance_valid(projectile.anchor):

@@ -258,7 +258,7 @@ func warm_nodes(at: Vector3) -> Array[Node]:
 	(made[-1] as Node3D).global_position = at + Vector3(0.0, 1.5, -1.5)
 	run.rocket_fx.marker_smoke(at, MARKER_COLORS[1])
 	run.rocket_fx.tinted_wisp(at + Vector3.UP, Color(0.45, 0.95, 0.2))
-	run.rocket_fx.dragon_segment(at + Vector3.UP, Vector3.FORWARD, 0.2, 0.0, 0, 0.0, run.camera)
+	run.rocket_fx.dragon_burst(at + Vector3.UP, Vector3.FORWARD, run.camera)
 	grade.visible = true
 	return made
 

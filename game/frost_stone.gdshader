@@ -19,30 +19,46 @@ void fragment() {
 	vec2 uv = a.y > max(a.x,a.z) ? p.xz : (a.x > a.z ? p.zy : p.xy);
 	float seed = COLOR.b;
 	vec2 stone_uv = uv * vec2(.29,.30) + vec2(.49, .32)*seed;
-	vec4 r = texture(rock,stone_uv);
-	vec3 bumps = texture(rock_n,stone_uv).rgb;
+	// Cross-cut the bedding with rotated mineral grain. Sample the same
+	// projection on each carved face, independently of the camera.
+	vec2 vein_uv = mat2(vec2(.52, .69), vec2(-.69, .52)) * uv + seed * vec2(.78, -.33);
+	vec4 grain = texture(rock, vein_uv, -.48);
+	stone_uv += .075 * (grain.ra - vec2(.33, .44));
+	vec4 r = texture(rock, stone_uv, -.34);
+	vec3 bumps = texture(rock_n,stone_uv, -.32).rgb;
+	vec3 micro = texture(rock_n,vein_uv, -.48).rgb;
 	vec4 scuff = texture(powder,uv*.235);
 	vec4 drift = texture(ice,mat2(vec2(.114,.057),vec2(-.057,.114))*uv);
 	float grit = texture(rock,uv*.104).a;
-	float mottling = clamp(r.r*.92+r.a*.83 + grit*.51 - .87,-.31,.55);
-	vec3 basalt = vec3(.44,.445,.43)*COLOR.r*(.72 + 1.59*mottling);
-	float cover = COLOR.g + scuff.a*.63+drift.a*.37+grit*.18-.71;
+	float relief = .60 * r.a + .40 * grain.a;
+	float mineral = clamp(.95 + (r.r-.33)*1.48 + (grain.r-.33)*2.1 + (relief-.44)*.87, .55, 1.40);
+	float pits = smoothstep(.22, .38, relief + .15 * (grit-.43));
+	vec3 basalt = mix(vec3(.342,.378,.408), vec3(.470,.457,.436), seed);
+	basalt *= COLOR.r * mineral * mix(.67, 1., pits);
+	float cover = COLOR.g + scuff.a*.63+drift.a*.37+grit*.18-.71 + .19*(grain.a-.44);
+	float worn = smoothstep(.06, .57, n.y) * (1.-smoothstep(.64, .96, n.y));
+	basalt *= 1. + worn * (.07 + .44 * grain.a);
+	vec2 pave_slope = vec2(0.);
 	if(COLOR.g > .97) {
 		float road = smoothstep(.22,2.98,abs(p.z)+sin(p.x*.9)*.3);
 		vec2 setts = p.xz*vec2(.91,1.46) + .189*vec2(r.a,grit);
 		setts.x += floor(setts.y)*.5;
 		vec2 edge = abs(fract(setts)-.5);
-		float seam = smoothstep(.415,.49,max(edge.x,edge.y));
+		float span = max(edge.x,edge.y);
+		float seam = smoothstep(.412,.494,span);
+		vec2 bevel = sign(fract(setts)-.5) * smoothstep(vec2(.345),vec2(.476),edge);
+		pave_slope = bevel * (1.-seam*.68) * .24;
 		float patch = texture(rock,p.xz*.051+vec2(.25,.41)).a;
 		float fault = 1.-smoothstep(.006,.033,abs(.71*patch+.23*grit+.06*r.a-.478));
 		float scar = fault*smoothstep(.42,.64,r.a+.24*scuff.a);
-		basalt *= (.93-.20*seam)*(.99-.52*scar);
-		cover = .35*scuff.a + .37*drift.a + .31*patch + .11*r.a + .16*road - .023 - seam*.033 - scar*.13;
+		basalt *= (1.-.42*seam)*(.99-.52*scar);
+		cover = .35*scuff.a + .37*drift.a + .31*patch + .11*r.a + .118*road + .024 - seam*.041 - scar*.13;
 	}
 	float snow = smoothstep(.455,.80,cover)*smoothstep(.09,.77,n.y);
 	vec3 white = mix(vec3(.40,.441,.50),vec3(.613,.663,.738),clamp(scuff.a*.6+.42*drift.r,0.,1.));
 	float dark = smoothstep(-9.4,0.,p.y);
-	float ao = .69+.31*(1.-smoothstep(.27,.51,abs(fract((p.y+.011)/.591)-.5)));
+	float joint = abs(fract((p.y+.011+.054*(grain.a-.44))/.591)-.5);
+	float ao = 1. - .32*smoothstep(.36,.50,joint);
 	if(n.z>.70 && p.y<0.) {
 		ao *= .80+.38*grit+.21*(r.r-.5);
 		float pilaster = min(min(abs(p.x-3.2), abs(p.x-13.3)),min(abs(p.x+9.),abs(p.x-32.1)));
@@ -62,11 +78,19 @@ void fragment() {
 		basalt *= .83;
 	}
 	ALBEDO = mix(basalt*(.73+.27*dark)*ao,white,snow);
-	EMISSION = basalt * .48 * ao * clamp(n.z*.84-n.x*.66,0.,1.) * (1.-snow);
-	ROUGHNESS = mix(.84,.63,snow);
-	SPECULAR = .18;
-	vec2 slope = mix(bumps.xy-.5,(texture(powder_n,uv*.34).xy-.5)+.36*(texture(ice_n,uv*.118).xy-.5),snow);
-	vec3 tangent = normalize(dFdx(VERTEX));
-	vec3 binormal = normalize(dFdy(VERTEX));
-	NORMAL = normalize(NORMAL*(FRONT_FACING ? 1. : -1.) + (tangent*slope.x+binormal*slope.y)*mix(1.96,1.05,snow));
+	// Skylight grazes the worn lip; the mortar between the blocks stays dark.
+	vec2 cross_slope = mat2(vec2(.60, -.80), vec2(.80, .60)) * (micro.xy-.5);
+	vec2 slope = (bumps.xy-.5)*1.57 + cross_slope*1.05 + pave_slope;
+	vec2 frost = (texture(powder_n,uv*.34).xy-.5)+.36*(texture(ice_n,uv*.118).xy-.5);
+	slope = mix(slope, frost + .41*pave_slope, snow);
+	vec3 perturb = a.y > max(a.x,a.z) ? vec3(slope.x,0.,slope.y) :
+			(a.x > a.z ? vec3(0.,slope.y,slope.x) : vec3(slope,0.));
+	vec3 base = normalize(NORMAL * (FRONT_FACING ? 1. : -1.));
+	vec3 view_detail = mat3(VIEW_MATRIX) * perturb;
+	NORMAL = normalize(base + view_detail - base*dot(base,view_detail));
+	vec3 rough_face = normalize(n+perturb);
+	float sky = clamp(dot(rough_face,vec3(-.59,.64,.66)),0.,1.);
+	EMISSION = basalt * (.38*sky + .12*sky*sky + .047*worn) * ao * (1.-snow);
+	ROUGHNESS = mix(clamp(.74+.57*(micro.b-.68)-.13*worn,.44,.96),.67,snow);
+	SPECULAR = mix(.25,.16,snow);
 }

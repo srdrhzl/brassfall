@@ -15,6 +15,15 @@ func check(ok: bool, label: String) -> void:
 
 func _test() -> void:
 	var main = preload("res://game/main.gd").new()
+	check(main.settings.quality == 2, "new profile defaults to Ultra")
+	var saved := ConfigFile.new()
+	saved.set_value("settings", "quality", 1)
+	check(main._profile_quality(saved) == 2, "old Balanced default upgraded")
+	saved.set_value("settings", "quality", 0)
+	check(main._profile_quality(saved) == 0, "existing Performance preserved")
+	saved.set_value("settings", "quality_version", 1)
+	saved.set_value("settings", "quality", 1)
+	check(main._profile_quality(saved) == 1, "explicit Balanced choice retained")
 	add_child(main)
 	preload("res://tests/opus/focus_guard.gd").attach(main)
 	main._settings()
@@ -32,7 +41,9 @@ func _test() -> void:
 	r.set_physics_process(false)
 	var c = r.cinema
 	check(r.get_node("Film").layer < r.hit_vignette.get_canvas_layer_node().layer, "grade below HUD")
-	check(get_viewport().msaa_3d == Viewport.MSAA_2X, "cinematic AA")
+	check(get_viewport().msaa_3d == Viewport.MSAA_4X, "Ultra AA")
+	check(is_equal_approx(get_viewport().mesh_lod_threshold, 0.55), "Ultra fine detail")
+	check(c.grade.get_shader_parameter("clarity") == true, "Grove detail pass")
 	check(r.crowd_tactics and r.echo_trail.enabled and r.nemesis_enabled, "optional rules")
 	r.wave = 3
 	r._prepare_wave()

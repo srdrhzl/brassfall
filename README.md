@@ -1,4 +1,12 @@
-# Brassfall v23.0 · Zombi ödülleri ve Ejder Nefesi
+# Brassfall v23.1 · Ejder Nefesi ve Ultra grafikler
+
+Ejder Nefesi her atışta tek bir noktada açılır. Altın, beyaz ve kızıl kıvılcımlar dağılıp düşerken söner. Aynı atışın parçaları ortak bir görsel efekt kullanır.
+
+**Ayarlar → Ultra** profilinde 4× MSAA, daha ayrıntılı uzak modeller ve iki haritada da yüzey netliği etkin. Yitik Muhafız ve Ayaz Surları'nda taş kabartıları, çatlaklar, yosun ve kar geçişleri mevcut dokularla yeniden işlendi.
+
+Yeni profiller ve eski Dengeli ayarı Ultra ile başlar. Eski Performans seçimi korunur. Bu sürümde kaydettiğiniz grafik seçimi sonraki açılışlarda geçerlidir.
+
+## Brassfall v23.0 · Zombi ödülleri ve Ejder Nefesi
 
 Güçlendirmeler yalnızca ekranda görünen ve ulaşılabilen bir zombinin öldüğü yerde belirebilir. Dalga başında 3–6 saniye, düşüşler arasında 9–15 saniyelik rastgele bir bekleme vardır. Süre dolunca ilk uygun ölümde şans %24 olur. Her başarısız deneme şansı 7,5 puan artırır. Altıncı uygun ölüm ödülü garantiler. Ödülü almak için sekiz saniye içinde üzerinden geç.
 
