@@ -22,8 +22,8 @@ static func build(parent: Node3D, quality: int) -> void:
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color("4b6a60")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("9fbab9")
-	env.ambient_light_energy = 0.43
+	env.ambient_light_color = Color("a1bacb")
+	env.ambient_light_energy = 0.47
 	env.fog_enabled = true
 	env.fog_light_color = Color("4c6b68")
 	env.fog_light_energy = 0.58
@@ -35,12 +35,12 @@ static func build(parent: Node3D, quality: int) -> void:
 	sky.environment = env
 	root.add_child(sky)
 	var sun := DirectionalLight3D.new()
-	sun.light_color = Color("fff5de")
+	sun.light_color = Color("fff0d2")
 	sun.light_energy = 1.66
 	sun.shadow_enabled = quality > 0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 98.0
-	sun.shadow_normal_bias = 0.62
+	sun.shadow_normal_bias = 0.47
 	sun.shadow_bias = 0.035
 	root.add_child(sun)
 	sun.look_at(Vector3(0.91, -1.14, -0.28), Vector3.UP)

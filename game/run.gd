@@ -884,6 +884,8 @@ func _physics_process(delta: float) -> void:
 	if world != null:
 		world.follow(player.position, _view_reach())
 		_tend_endless(delta)
+	if grove:
+		Grove.Meadow.follow_walker(player.position)
 	projectile_fx.follow_view(player.position)
 	combat_glow.advance(delta)
 	_process_effects(delta)

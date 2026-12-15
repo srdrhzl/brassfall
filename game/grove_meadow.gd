@@ -32,6 +32,7 @@ func plant(root: Node3D, quality: int) -> void:
 		_grasses()
 		_flowers()
 		_fern_banks()
+		_wild_meadow()
 		meadow_cache[quality] = _batches()
 	for batch: Array in meadow_cache[quality]:
 		var node := MultiMeshInstance3D.new()
@@ -126,7 +127,10 @@ func _add(key: String, at: Vector3, scale: Vector3, tint := Color.WHITE, tilt :=
 		exposure = lerpf(.43, .9, light) * (.42+.58*open_sky)
 	tint = Color(tint.r*exposure, tint.g*exposure, tint.b*exposure, 1.0)
 	# Cull whole bands beyond the camera instead of drawing the full valley.
-	key += ":" + str(floori((at.x + 9.0) / 18.0))
+	if key.begins_with("reed"):
+		key += ":" + str(floori((at.x+5.)/10.)) + ":" + str(floori((at.z+6.)/12.))
+	else:
+		key += ":" + str(floori((at.x + 9.0) / 18.0))
 	if not groups.has(key):
 		groups[key] = []
 	var b := Basis.from_euler(Vector3(tilt.x, rng.randf_range(0, TAU), tilt.y))
@@ -140,7 +144,14 @@ func _batches() -> Array:
 		var geom: Mesh
 		var mat: Material
 		var shadow := true
-		if key.begins_with("rock"):
+		if key.begins_with("reed"):
+			if blade_material == null:
+				blade_material = ShaderMaterial.new()
+				blade_material.shader = preload("res://game/meadow_blades.gdshader")
+			geom = _tuft(int(key.right(1)))
+			mat = blade_material
+			shadow = false
+		elif key.begins_with("rock"):
 			geom = Models.mesh(key)
 			mat = _mossy_rock(key)
 			shadow = false
@@ -275,7 +286,7 @@ func _grasses() -> void:
 		var path := _trail(x,z)
 		if path < .86 or (path < 1.45 and rng.randf() < .58):
 			continue
-		var s := rng.randf_range(.40,1.17) * smoothstep(.47,1.4,path)
+		var s := rng.randf_range(.40,1.17) * (.64 if density>.7 else 1.) * smoothstep(.47,1.4,path)
 		var h := s * (1.25 if z < -3.3 or z > 15.3 else .72)
 		var tone := rng.randf_range(.64,1.0)
 		_add("grass%d" % (i%4),Vector3(x,-.02,z),Vector3(s,h,s),Color(tone,tone,tone*.92))
@@ -333,20 +344,32 @@ func _flower_mesh() -> Mesh:
 		return blossom
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var top := Vector3(.065,.34,.04)
+	var top := Vector3(.058,.348,.03)
 	st.set_normal(Vector3.UP)
 	st.set_color(Color(.21,.34,.07))
-	for p: Vector3 in [Vector3(-.012,0,0),Vector3(.012,0,0),top]:
-		st.add_vertex(p)
-	for i in 7:
-		var a := TAU*i/7.0
-		var stem := Vector3(cos(a),.24,sin(a))*.083
-		var edge := Vector3(-sin(a),0,cos(a))*.034
-		st.set_color(Color(.98,.64,.11))
-		st.add_vertex(top)
-		st.set_color(Color.WHITE)
-		st.add_vertex(top+stem-edge)
-		st.add_vertex(top+stem+edge)
+	for j in 3:
+		var lo := float(j)/3.
+		var hi := float(j+1)/3.
+		var side := Vector3(.004,0,.002)
+		var base := top*lo+Vector3(.018*sin(PI*lo),0,0)
+		var upper := top*hi+Vector3(.018*sin(PI*hi),0,0)
+		for p: Vector3 in [base-side,base+side,upper-side,upper-side,base+side,upper+side]:
+			st.add_vertex(p)
+	for i in 12:
+		var angle := TAU*i/12.
+		var radial := Vector3(cos(angle),.18*sin(i*3.2),sin(angle))
+		var side := Vector3(-sin(angle),0,cos(angle))
+		var end := top+radial*(.061+.006*cos(i*2.))
+		var middle := top+radial*.042+Vector3.UP*.009
+		st.set_color(Color(.96,.66,.09))
+		st.add_vertex(top+Vector3.UP*.012)
+		st.add_vertex(top+radial*.020)
+		st.add_vertex(top+radial*.017+side*.011)
+		st.set_color(Color(.93,.89,.73))
+		st.add_vertex(top+radial*.013)
+		st.set_color(Color(1.,.98,.94))
+		for p: Vector3 in [middle-side*.011,middle+side*.011,middle-side*.011,end-side*.007,middle+side*.011,middle+side*.011,end-side*.007,end+side*.007]:
+			st.add_vertex(p)
 	blossom = st.commit()
 	var material := StandardMaterial3D.new()
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -354,3 +377,98 @@ func _flower_mesh() -> Mesh:
 	material.roughness = .78
 	blossom.surface_set_material(0,material)
 	return blossom
+
+static var blade_material: ShaderMaterial
+static var tufts := {}
+
+static func follow_walker(at: Vector3) -> void:
+	if blade_material != null:
+		blade_material.set_shader_parameter("walker",Vector2(at.x,at.z))
+
+# A few indexed meshes are shared by every clump. UV.y is the bend weight.
+func _tuft(kind: int) -> Mesh:
+	if tufts.has(kind):
+		return tufts[kind]
+	var r := RandomNumberGenerator.new()
+	r.seed = 321904 + kind
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var herb := kind == 4
+	var golden := kind == 3
+	var index := 0
+	for i in (11 if herb else 21):
+		var a := r.randf_range(0.,TAU)
+		var dir := Vector3(cos(a),0,sin(a))
+		var foot := dir*r.randf_range(.0,.205 if not herb else .047)
+		var axis := dir.rotated(Vector3.UP,r.randf_range(-.75,.75))
+		var cross_dir := axis.cross(Vector3.UP)
+		var length := r.randf_range(.16,.41) if not herb else r.randf_range(.12,.21)
+		var curve := r.randf_range(.07,.245)
+		var width := r.randf_range(.006,.015) if not herb else r.randf_range(.024,.047)
+		var seed_head := golden and i%6 == 0
+		if seed_head:
+			length = r.randf_range(.46,.65)
+			curve *= .57
+			width = .005
+		var value := r.randf_range(.68,1.17)
+		var tint := Color(.34,.48,.172) if not herb else Color(.21,.415,.16)
+		if kind == 1: tint = Color(.235,.416,.201)
+		if kind == 2: tint = Color(.44,.533,.18)
+		if golden: tint = Color(.505,.51,.214)
+		if i%13 == 0: tint = Color(.56,.46,.208)
+		var dip := r.randf_range(.21,.69) if not seed_head else .05
+		var last := foot
+		for j in 4:
+			var t := float(j)/3.
+			var mid := foot+axis*curve*t*t+Vector3.UP*length*(t-dip*t*t*t)
+			last = mid
+			var half_width := width*((.22+sin(t*PI)*.82) if herb else (1.-.95*t*t))
+			if j == 3: half_width = .0004
+			var side := cross_dir.rotated(Vector3.UP,t*.52)*half_width
+			for k in 2:
+				var sign_side := float(k*2-1)
+				st.set_normal((Vector3.UP*.75+axis*.35+cross_dir*sign_side*.34).normalized())
+				st.set_color(Color(tint.r*value,tint.g*value,tint.b*value))
+				st.set_uv(Vector2(float(k),t))
+				st.add_vertex(mid+side*sign_side)
+			if j>0:
+				for m: int in [-2,-1,0,0,-1,1]: st.add_index(index+m)
+			index+=2
+		if seed_head:
+			for j in 6:
+				var center := last+Vector3.UP*.016*j+axis*.009*j
+				var side := cross_dir*(.014 if j%2 else -.014)
+				st.set_normal(Vector3.UP)
+				st.set_color(Color(.78,.651,.37))
+				st.set_uv(Vector2(.5,1.))
+				for q: Vector3 in [center-side*.23,center+side+Vector3.UP*.021,center+Vector3.UP*.032]:
+					st.add_vertex(q)
+					st.add_index(index)
+					index+=1
+	tufts[kind]=st.commit()
+	return tufts[kind]
+
+func _wild_meadow() -> void:
+	if density < .7: return
+	rng.seed=841263
+	var field := FastNoiseLite.new()
+	field.seed=268
+	field.frequency=.325
+	field.fractal_octaves=3
+	# Narrow the front of the clumps on paths and allow taller meadow
+	# behind the play area. Do not modify any physical collision surface.
+	for i in (30300 if density>.9 else 14600):
+		var x := rng.randf_range(-39.,39.)
+		var z := rng.randf_range(-11.,17.)
+		var path := _trail(x,z)
+		var wet := smoothstep(-.44,.42,field.get_noise_2d(x,z))
+		var edge := smoothstep(.69,1.52,path+.18*wet)
+		if edge<.08 or rng.randf() > .54+.46*wet: continue
+		var herb := rng.randf()<.105
+		var kind := 4 if herb else (1 if wet>.68 else (2 if wet<.34 else 0))
+		if not herb and wet<.55 and rng.randf()<.14: kind=3
+		var h := rng.randf_range(.66,1.25)*(.53+.69*wet)*(.20+.80*edge)
+		if z < -3.4 or z > 14.: h*=1.37
+		var size := rng.randf_range(.67,1.19)*(.53+.47*edge)
+		var tone := rng.randf_range(.83,1.14)
+		_add("reed%d"%kind,Vector3(x,-.018,z),Vector3(size,h,size),Color(tone,tone,tone))

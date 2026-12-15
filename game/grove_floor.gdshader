@@ -43,7 +43,7 @@ void fragment() {
 	float bank = max(smoothstep(1.,14.,-p.y),smoothstep(14.,24.,p.y));
 	float noise = field(p*.42+wide);
 	float sun = smoothstep(.23,.74, noise*.4+wide*.35+small*.25);
-	vec3 moss = mix(vec3(.19,.315,.155),vec3(.47,.61,.32),sun);
+	vec3 moss = mix(vec3(.133,.226,.115),vec3(.389,.478,.211),sun);
 	moss *= clamp(grit*3.4,.53,1.32);
 	moss = mix(moss,fall*.78,smoothstep(.51,.77,fleck+bank*.2)*.76);
 	vec3 dust = mix(earth.rgb, vec3(.70,.635,.54)*earth.g*2.05,.65);
@@ -82,6 +82,8 @@ void fragment() {
 	float grit2 = texture(soil,v*2.18,-.28).g;
 	ground_color *= clamp(.97+.84*(grit2-.42)+.57*(earth.a-.45),.62,1.26);
 	ground_color *= 1.-.41*paving*(1.-slabMask);
+	float undergrowth = smoothstep(.30,.78,small*.45+fine*.22+wide*.33);
+	ground_color *= mix(.73+.24*undergrowth,1.,walk);
 	ground_color = mix(ground_color,face,stone);
 	ALBEDO = max(ground_color*shade*canopy, vec3(.015));
 	vec2 detail = texture(soil_n,v*2.18,-.28).rg-.5;

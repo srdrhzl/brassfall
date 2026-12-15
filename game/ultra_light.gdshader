@@ -55,11 +55,21 @@ void fragment() {
 		float z = mix(CLIP_SPACE_FAR,1.,d);
 		vec3 point = (INV_VIEW_MATRIX * INV_PROJECTION_MATRIX * vec4(SCREEN_UV*2.-1.,z,1.)).xyz;
 		vec3 eye = INV_VIEW_MATRIX[2].xyz;
-		mist = .187*shaft(point,eye,vec2(12.57,-5.09),1.69)
+		vec2 ground = point.xz + vec2(.798,-.246)*point.y;
+		float breeze = .17*sin(TIME*.91+ground.y*.8);
+		float canopy = sin(ground.x*1.33+sin(ground.y*1.5)+breeze)
+			+ .57*sin(dot(ground,vec2(2.31,-2.77))+breeze*2.)
+			+ .34*sin(dot(ground,vec2(5.13,4.2))+.9*sin(ground.x*7.3)+breeze*3.);
+		float shade = smoothstep(-.45,1.15,canopy);
+		shadow += .16*shade;
+		mist = .26*shaft(point,eye,vec2(12.57,-5.09),1.69)
 			+ .072*shaft(point,eye,vec2(9.86,-4.37),.71)
 			+ .171*shaft(point,eye,vec2(-7.2,-8.35),2.38)
 			+ .078*shaft(point,eye,vec2(-10.36,-8.28),1.12)
-			+ .078*shaft(point,eye,vec2(1.01,-10.36),1.38);
+			+ .11*shaft(point,eye,vec2(1.01,-10.36),1.38)
+			+ .14*shaft(point,eye,vec2(5.23,1.71),1.18)
+			+ .085*shaft(point,eye,vec2(3.67,1.11),.52);
+		mist *= (1.12-.52*shade);
 	}
 	float opacity = mist + shadow*(1.-mist);
 	vec3 tint = vec3(.009,.015,.022);
