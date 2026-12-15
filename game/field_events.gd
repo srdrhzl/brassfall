@@ -8,6 +8,8 @@ const SPAN := 23.0
 const GUSTS := {
 	"grove": [56, Vector2(0.10, 0.055), Color(1.0, 0.94, 0.64, 0.68), 1.5, 0.08],
 	"frost": [94, Vector2(0.21, 0.06), Color(0.91, 0.96, 1.0, 0.72), 2.4, -0.80],
+	"citadel": [88, Vector2(0.16, 0.075), Color(0.90, 0.96, 1.0, 0.78), 2.1, -0.74],
+	"oasis": [74, Vector2(0.27, 0.07), Color(0.94, 0.71, 0.39, 0.55), 0.48, 0.12],
 }
 
 var rig: Node3D
@@ -119,6 +121,8 @@ func _gust(id: String) -> GPUParticles3D:
 	var motion := ParticleProcessMaterial.new()
 	motion.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	motion.emission_box_extents = Vector3(2.8, minf(float(spec[3]) * 0.75, 1.4), 15.0)
+	if id in ["citadel", "oasis"]:
+		motion.emission_box_extents.z = 6.0
 	motion.direction = Vector3.RIGHT
 	motion.gravity = Vector3(0, float(spec[4]) * 2.0, 0)
 	motion.spread = 8.0

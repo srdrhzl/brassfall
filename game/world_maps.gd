@@ -1,5 +1,6 @@
 extends RefCounted
 ## Playable arenas. Campaign layouts come from the selected chapter.
+const Assets := preload("res://game/asset_io.gd")
 const MAPS := [
 	{
 		"id": "grove", "name": "Yitik Muhafız", "tag": "ORMAN HARABELERİ  ·  ARENA",
@@ -7,6 +8,7 @@ const MAPS := [
 		"endless": false, "accent": Color("#dddf90"), "sky": Color("#345550"),
 		"ground": [Color("#22372c"), Color("#8eae51"), Color("#dec18a")],
 		"threat": "İki cephe", "light": "Orman güneşi",
+		"preview": "res://game/art/grove27.jpg",
 	},
 	{
 		"id": "frost", "name": "Ayaz Surları", "tag": "KARLI SUR  ·  ARENA",
@@ -14,9 +16,41 @@ const MAPS := [
 		"endless": false, "accent": Color("#abd8ff"), "sky": Color("#557294"),
 		"ground": [Color("#273545"), Color("#c9dded"), Color("#8aa9c5")],
 		"threat": "İki cephe", "light": "Kış güneşi",
+		"preview": "res://game/art/frost27.jpg",
+	},
+	{
+		"id": "citadel", "name": "Taç Kapısı", "tag": "BUZUL KALESİ  ·  ARENA",
+		"desc": "İki taş kralın gölgesindeki avluyu savun. Sürüler iki yandan ve güneyden yaklaşıyor.",
+		"endless": false, "accent": Color("#c8e9f8"), "sky": Color("#7897ac"),
+		"ground": [Color("#36475c"), Color("#e0e9ec"), Color("#b19761")],
+		"threat": "Üç cephe", "light": "Kış güneşi",
+		"plate": "res://game/art/citadel27.png",
+	},
+	{
+		"id": "oasis", "name": "Güneş Vahası", "tag": "ÇÖL TAPINAĞI  ·  ARENA",
+		"desc": "Palmiyelerin gölgesindeki taş geçidi tut. İki uçtan gelen sürüler seni kıyıya sıkıştırmadan yer değiştir.",
+		"endless": false, "accent": Color("#f2c985"), "sky": Color("#947044"),
+		"ground": [Color("#216269"), Color("#f0cf9c"), Color("#4fafab")],
+		"threat": "İki cephe", "light": "Öğle güneşi",
+		"plate": "res://game/art/oasis27.png",
 	},
 ]
 const DEFAULT: String = MAPS[0].id
+static var _plates := {}
+
+
+# Raw images in a packed build bypass Godot's resource cache. Share each
+# texture between its card, the menu backdrop and the playable arena.
+static func plate(id: String) -> Texture2D:
+	if _plates.has(id):
+		return _plates[id]
+	var path := str(find(id).get("plate", ""))
+	if path.is_empty():
+		return null
+	var texture := Assets.texture(path)
+	if texture != null:
+		_plates[id] = texture
+	return texture
 
 
 static func find(id: String) -> Dictionary:

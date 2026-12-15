@@ -23,6 +23,7 @@ const CorpseBake := preload("res://game/corpse_bake.gd")
 const InfectedCreatures := preload("res://game/infected_creatures.gd")
 const PhysicsProps := preload("res://game/physics_props.gd")
 const EndlessWorld := preload("res://game/endless_world.gd")
+const Court := preload("res://game/court27.gd")
 const WorldMaps := preload("res://game/world_maps.gd")
 const Frost := preload("res://game/frost_wall.gd")
 const Grove := preload("res://game/grove.gd")
@@ -398,6 +399,7 @@ var map_id := WorldMaps.DEFAULT
 var map_info: Dictionary = {}
 var frost := false
 var grove := false
+var court: Court
 var grove_opening := 1.0
 var frost_aspect := -1
 var winter_mantle: MeshInstance3D
@@ -538,6 +540,10 @@ func _ready() -> void:
 			Grove.build(self, cinema.quality)
 		else:
 			Frost.build(self)
+	elif map_id in ["citadel", "oasis"]:
+		court = Court.new()
+		court.build(self)
+		camera_offset = Court.OFFSET
 	else:
 		projectile_surfaces.shore_z = -Scenery.shore_distance(layout, ARENA.y) if layout / 5 in [0,3] else -INF
 		Scenery.build(self, layout, tint, ARENA)
@@ -558,7 +564,7 @@ func _ready() -> void:
 	add_child(music)
 	casings.casing_contact.connect(_on_casing_contact)
 	# Both arena layouts use a single dry floor. Keep the callback on mixed maps.
-	if not (frost or grove):
+	if not (frost or grove or court != null):
 		projectile_fx.surface_at = projectile_surfaces.floor_at
 	add_child(infected_audio)
 	add_child(landing_fx)
@@ -581,7 +587,9 @@ func _ready() -> void:
 	player.position = Vector3.ZERO if frost else Vector3(-1.2,0,4.2)
 	if grove:
 		player.position = Grove.START
-	if frost:
+	elif court != null:
+		player.position = court.center
+	if frost or map_id == "citadel":
 		winter_mantle = Frost.cloak(player)
 		player.rotation.y = -PI*.5
 	damaged_scene.setup(self, scenery_enabled and mode == "survival")
@@ -783,6 +791,7 @@ func _warm_effects() -> void:
 
 
 func _max_zoom() -> float:
+	if court != null: return Court.MAX_ZOOM
 	if grove:
 		return Grove.MAX_ZOOM
 	return minf(ZOOM_RANGE.y, FROST_MAX_SIZE / Frost.SIZE) if frost else ZOOM_RANGE.y
@@ -877,7 +886,9 @@ func _advance_terrain26(delta: float) -> void:
 		cloth_bias = cloth_bias.lerp(wind_load,1.-exp(-5.5*delta))
 		var fabric := winter_mantle.mesh.surface_get_material(0) as ShaderMaterial
 		if fabric!=null: fabric.set_shader_parameter("motion",cloth_bias)
-	if frost or grove:
+	if court != null:
+		court.advance(player.position,delta)
+	elif frost or grove:
 		tracks26.advance(player.position, delta, Frost.surface if frost else null, null if frost else Grove.Meadow.blade_material, enemies)
 
 
@@ -976,6 +987,7 @@ func _follow_camera(delta: float) -> void:
 	if cinema.time > 0.0:
 		blend = 1.0 - exp(-delta * 30.0)
 	var normal := minf(Frost.SIZE * zoom_level, FROST_MAX_SIZE) if frost else (Grove.SIZE if grove else 21.0) * zoom_level
+	if court != null: normal = court.view_height(zoom_level)
 	var close_size := minf(normal, maxf(9.5, normal * 0.52))
 	camera.size = lerpf(camera.size, lerpf(normal, close_size, cinema.weight), blend)
 	var anchor := player.get_global_transform_interpolated().origin
@@ -991,14 +1003,26 @@ func _follow_camera(delta: float) -> void:
 	# Follow from where the camera was left if something else placed it since the last frame.
 	if not camera_rest.is_finite() or not camera.global_position.is_equal_approx(camera_placed):
 		camera_rest = camera.global_position
-	var offset := camera_offset if frost or grove else camera_offset * (camera.size / 21.0)
+	var offset := camera_offset if frost or grove or court != null else camera_offset * (camera.size / 21.0)
+	if court != null:
+		anchor = court.frame(anchor, camera.size)
 	camera_rest = camera_rest.lerp(anchor + offset, blend)
+	if court != null:
+		camera_rest = court.frame(camera_rest - offset, camera.size) + offset
 	# Explosions shake the view: a decaying, smoothly wandering offset across the screen plane.
 	camera_shake = move_toward(camera_shake, 0.0, delta * 1.6)
 	var jolt := Vector3.ZERO
 	if camera_shake > 0.0:
 		var clock := Time.get_ticks_msec() * 0.001
 		jolt = (camera.global_basis.x * sin(clock * 47.0) + camera.global_basis.y * sin(clock * 39.0 + 1.3)) * camera_shake * camera_shake * 0.35 * (camera.size / 21.0)
+	if court != null:
+		# Keep impact shake inside the projected facade, even at maximum zoom.
+		var extent := Vector2(camera.size * get_viewport().get_visible_rect().size.aspect(),camera.size)
+		var room := (Vector2(Court.WIDTH,Court.HEIGHT)-extent)*.5 - Vector2(.012,.012)
+		var diff := camera_rest - offset
+		var x := diff.x
+		var y := diff.dot(camera.global_basis.y)
+		jolt = camera.global_basis.x * (clampf(x+jolt.x,-room.x,room.x)-x) + camera.global_basis.y * (clampf(y+jolt.dot(camera.global_basis.y),-room.y,room.y)-y)
 	camera.global_position = camera_rest + jolt
 	camera_placed = camera.global_position
 
@@ -1211,6 +1235,9 @@ func _frost_step(from: Vector3, to: Vector3) -> Vector3:
 
 func _move_in_arena(fighter: Fighter, amount: Vector3, margin: float) -> void:
 	var next := fighter.position + amount
+	if court != null:
+		fighter.position = court.step(fighter.position, next)
+		return
 	if grove:
 		fighter.position = Grove.step(fighter.position, next)
 		return
@@ -1257,6 +1284,7 @@ func _slide_by_wagon(start: Vector3, goal: Vector3, clearance: float) -> Vector3
 ## A short straight walk must reach the pickup before it disappears. Test only
 ## when a token spawns, using the same clearance and obstacles as player movement.
 func can_reach_pickup(goal: Vector3) -> bool:
+	if court != null and not court.inside(goal): return false
 	if grove and not Grove.inside(goal):
 		return false
 	if frost and (absf(goal.x) > FROST_X or absf(goal.z) > FROST_Z):
@@ -1704,7 +1732,7 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 		_finish_tracer(projectile)
 		return false
 	if not contact.is_empty():
-		projectile_fx.surface_impact(projectile.position, contact.normal, contact.surface, projectile.dragon, frost)
+		projectile_fx.surface_impact(projectile.position, contact.normal, contact.surface, projectile.dragon, frost or map_id=="citadel")
 	if not contact.is_empty() and contact.has("collider") and props.owns(contact.collider):
 		var force := float(DAMAGE_POINTS[projectile.loadout]) * (1.5 if _is_shotgun(projectile.loadout) else 3.2)
 		props.shot(contact.collider, projectile.position, direction, force)
@@ -1862,7 +1890,9 @@ func _spawn_bonus(kind: int, location: Vector3, carried: Node3D) -> void:
 		model.scale = Vector3.ONE * CarrierGear.WEAPON_SCALE
 		model.position.y = 1.4
 	var release := model.global_transform
-	if grove:
+	if court != null:
+		release.origin = court.step(court.center, release.origin)
+	elif grove:
 		release.origin = Grove.step(Grove.START, release.origin)
 	elif frost:
 		# A carrier can still be approaching from the unplayable ends of the wall.
@@ -2226,7 +2256,7 @@ func _explode(center: Vector3, radius: float, kind: int, look := -1.0) -> void:
 	if distance < radius:
 		_damage_player(maxi(1, roundi(45.0 * (1.0 - distance / radius))))
 	combat_glow.impact(center, Vector3.UP, &"stone")
-	projectile_fx.surface_impact(center, Vector3.UP, &"stone", true, frost)
+	projectile_fx.surface_impact(center, Vector3.UP, &"stone", true, frost or map_id=="citadel")
 	_play_blast(center, 0.0)
 	for heading in 3:
 		_add_sparks(to_local(center) + Vector3.UP * 0.4, Vector3(1, 0, 0).rotated(Vector3.UP, heading * TAU / 3.0), 10)
@@ -2732,6 +2762,7 @@ func _frost_entry(size: Vector2) -> Vector3:
 
 func _offscreen_point() -> Vector3:
 	var size := get_viewport().get_visible_rect().size
+	if court != null: return court.entry(player.position, random)
 	if frost:
 		return _frost_entry(size)
 	if grove:
@@ -2926,7 +2957,7 @@ func _giant_step(at: Vector3) -> void:
 	var offset := at - player.global_position
 	if offset.length_squared() < 16.0 * 16.0:
 		landing_fx.impact(at)
-		projectile_fx.surface_impact(at, Vector3.UP, &"earth", false, frost)
+		projectile_fx.surface_impact(at, Vector3.UP, &"earth", false, frost or map_id=="citadel")
 		footsteps.play_heavy_step(offset, camera.global_basis.x)
 
 
@@ -2946,7 +2977,9 @@ func _spawn_pack() -> bool:
 	var spawned := 0
 	for index in count:
 		var spot := at + side * (index - (count - 1) * 0.5) * 1.1 - toward * random.randf_range(0.0, 0.8)
-		if frost:
+		if court != null:
+			spot = court.step(court.center, spot)
+		elif frost:
 			spot = _frost_step(at, spot)
 		elif grove:
 			spot = Grove.step(at, spot)
@@ -2968,6 +3001,7 @@ func _bump_props() -> void:
 
 
 func _creature_step(from: Vector3, to: Vector3) -> Vector3:
+	if court != null: return court.step(from, to)
 	if frost:
 		return _frost_step(from, to)
 	if grove:
@@ -3181,7 +3215,9 @@ func _move_enemies(delta: float) -> void:
 				goal = echo_trail.goal(enemy.position, goal)
 			if tactics and goal == here and wagon == null:
 				goal = _flank_goal(enemy, offset, distance, goal)
-			if frost:
+			if court != null:
+				goal = court.step(court.center, goal)
+			elif frost:
 				goal.z = clampf(goal.z, -FROST_Z, FROST_Z)
 			elif grove:
 				goal = Grove.step(Grove.START, goal)
@@ -3251,7 +3287,7 @@ func _move_enemies(delta: float) -> void:
 				_move_in_arena(enemy,enemy.leap_heading*enemy.leap_speed*flight_step,0.4)
 				if enemy.leap_timer==0.0:
 					landing_fx.impact(enemy.position)
-					projectile_fx.surface_impact(enemy.position, Vector3.UP, &"earth", false, frost)
+					projectile_fx.surface_impact(enemy.position, Vector3.UP, &"earth", false, frost or map_id=="citadel")
 					casings.step_on(enemy.position,enemy.leap_heading)
 					enemy.attack_cooldown = 0.48
 					if enemy.position.distance_squared_to(here)<0.85*0.85:
@@ -3505,7 +3541,9 @@ func archive_body(rig: Node3D) -> void:
 		# LOD. This avoids a pose cache whose detail depends on the first death.
 		var source:=MocapZombie.Wardrobe.crowd_mesh(int(rig.get("body_type")),true)
 		corpse_bakes[key] = CorpseBake.start(outfit, skeleton,source)
+	rig.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	rig.reparent(remains)
+	rig.reset_physics_interpolation()
 	rig.set_process(false)
 	pending_bodies.append([key, rig])
 
@@ -3519,6 +3557,9 @@ func _finish_corpse_bakes() -> void:
 		var rig: Node3D = pending_bodies[index][1]
 		if not corpse_meshes.has(key):
 			if not corpse_bakes.has(key):
+				if is_instance_valid(rig):
+					rig.hide()
+					rig.queue_free()
 				pending_bodies.remove_at(index)
 				continue
 			if uploads==0 or not CorpseBake.done(corpse_bakes[key]):
@@ -3527,6 +3568,9 @@ func _finish_corpse_bakes() -> void:
 			var mesh := CorpseBake.finish(corpse_bakes[key])
 			corpse_bakes.erase(key)
 			if mesh == null:
+				if is_instance_valid(rig):
+					rig.hide()
+					rig.queue_free()
 				pending_bodies.remove_at(index)
 				continue
 			corpse_meshes[key] = mesh
@@ -3985,7 +4029,7 @@ func _foot_contact(at: Vector3, is_player: bool, actor_id := 0) -> void:
 		return
 	if not is_player:
 		casings.step_on(at, at.direction_to(player.global_position).slide(Vector3.UP).normalized())
-	var surface := &"earth" if grove else (&"gravel" if frost else projectile_surfaces.step_at(at))
+	var surface := &"earth" if grove or map_id=="oasis" else (&"gravel" if frost or map_id=="citadel" else projectile_surfaces.step_at(at))
 	if _on_body(at):
 		surface = &"body"
 	elif projectile_fx.wet_at(at):

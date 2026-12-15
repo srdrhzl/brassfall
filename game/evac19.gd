@@ -87,7 +87,13 @@ func _banner(run: Node, heading: String, note: String, tint := TEAL) -> void:
 
 func _landing_clear(run: Node, point: Vector3) -> bool:
 	var fuselage := point + CRAFT_OFFSET
-	for sample: Vector3 in [fuselage, fuselage + Vector3(2.22, 0.0, -2.22)]:
+	var tail := Vector3(2.22, 0.0, -2.22)
+	if run.map_id in ["citadel", "oasis"]:
+		# Allow for the full 8.88 m rotor and the tail aligned with the crossing.
+		tail = Vector3.RIGHT * 4.8
+		if not run.court.inside(fuselage, 4.5) or not run.court.inside(fuselage + tail, 1.1):
+			return false
+	for sample: Vector3 in [fuselage, fuselage + tail]:
 		if run.map_id == "grove" and not run.Grove.inside(sample, 2.4):
 			return false
 		if run.world != null:
@@ -106,6 +112,16 @@ func _landing_clear(run: Node, point: Vector3) -> bool:
 func _site(run: Node, distance: float, avoid := Vector3.INF, for_landing := false) -> Vector3:
 	var origin: Vector3 = run.player.position
 	var angle := _rng.randf_range(0.0, TAU)
+	if for_landing and run.map_id in ["citadel", "oasis"]:
+		# Keep the hull over the central lane and leave the boarding marker
+		# on the near side. Vary the site without moving onto water or stairs.
+		var hub: Vector3 = run.court.center - Vector3(0, 0, CRAFT_OFFSET.z)
+		var offset := clampf(origin.x - hub.x + cos(angle) * distance, -6.0, 6.0)
+		for dx: float in [offset, -offset, 0.0, -5.0, 5.0]:
+			var door := hub + Vector3.RIGHT * dx
+			if run.can_reach_pickup(door) and _landing_clear(run, door):
+				return door
+		return hub
 	var fallback := Vector3.INF
 	for ring in [distance, distance * 0.62, 3.8]:
 		for i in 12:
@@ -149,6 +165,8 @@ func _complete_job(run: Node) -> void:
 	elif run.map_id == "frost":
 		# Centre the skids on the walkway and line up the tail with the battlements.
 		landing.z = -CRAFT_OFFSET.z
+		_landing_yaw = PI * 0.5
+	elif run.map_id in ["citadel", "oasis"]:
 		_landing_yaw = PI * 0.5
 	target = landing
 	_marker.position = landing

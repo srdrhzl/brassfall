@@ -172,6 +172,13 @@ static func spawn_lost_limb(parent: Node3D, camera: Camera3D, floor_y: float, of
 	var limb := new()
 	limb.name = "Detached Limb"
 	limb._limb_only = true
+	# Both the skinned part and its flat fallback use these endpoints. An invalid
+	# segment must never be used to stretch a sprite across the arena.
+	if segment.size() != 2 or not segment[0].is_finite() or not segment[1].is_finite() or segment[0].distance_squared_to(segment[1]) > 9.0:
+		parent.add_child(limb)
+		limb.set_process(false)
+		limb.queue_free()
+		return limb
 	limb._severed = part_index
 	limb._camera = camera
 	limb._origin = Vector3(segment[0].x, floor_y, segment[0].z)
@@ -199,8 +206,19 @@ static func spawn_lost_limb(parent: Node3D, camera: Camera3D, floor_y: float, of
 func _bake_limb(source: MeshInstance3D, pivot: Vector3) -> Node3D:
 	if not is_instance_valid(source) or source.skin == null or DisplayServer.get_name() == "headless":
 		return null
+	var source_world := source.global_transform
+	if not source_world.is_finite() or not pivot.is_finite():
+		return null
 	var baked := source.bake_mesh_from_current_skeleton_pose()
 	if baked == null or baked.get_surface_count() == 0:
+		return null
+	# Source assets have different units. Check the posed box in world space
+	# around the joint midpoint, before placing it under the rotating holder.
+	var bounds := source_world * baked.get_aabb()
+	if not bounds.position.is_finite() or not bounds.size.is_finite() or bounds.size.length_squared() <= 0.000001:
+		return null
+	var farthest := (bounds.get_center() - pivot).abs() + bounds.size * 0.5
+	if not farthest.is_finite() or farthest.length_squared() > 2.5 * 2.5:
 		return null
 	var holder := Node3D.new()
 	_rig.add_child(holder)
@@ -210,7 +228,7 @@ func _bake_limb(source: MeshInstance3D, pivot: Vector3) -> Node3D:
 	for surface in baked.get_surface_count():
 		part.set_surface_override_material(surface, source.get_active_material(surface))
 	holder.add_child(part)
-	part.global_transform = source.global_transform
+	part.global_transform = source_world
 	return holder
 
 

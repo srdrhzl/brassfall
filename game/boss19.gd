@@ -20,6 +20,8 @@ const ROLES := [
 const TERRAIN := {
 	"grove": ["HARABE", 1.0, 3.9, 1.0],
 	"frost": ["SUR", 0.85, 4.0, 0.98],
+	"citadel": ["TAÇ KAPISI", 0.97, 4.0, 1.0],
+	"oasis": ["GÜNEŞ VAHASI", 0.92, 3.9, 1.0],
 }
 const ARRIVAL := 15.0
 const WINDUP := 1.35
@@ -275,8 +277,16 @@ func _flank(run) -> Vector3:
 	for i in 6:
 		var turn := (PI * 0.53 + floori(i / 2.0) * 0.56) * (-1 if (i + _casts) % 2 else 1)
 		var spot: Vector3 = run.player.position + heading.rotated(Vector3.UP, turn) * 4.8
+		if run.map_id in ["citadel", "oasis"] and not run.court.inside(spot, 0.85):
+			continue
 		if run.can_reach_pickup(spot) and (run.world == null or run.world.clear_at(spot, 0.65)):
 			return spot
+	if run.map_id in ["citadel", "oasis"]:
+		# If the player is in a corner, give the stalker a clear inward target.
+		var inward: Vector3 = run.court.center - run.player.position
+		var fallback: Vector3 = run.player.position + inward.normalized() * 4.8
+		if not inward.is_zero_approx() and run.court.inside(fallback, 0.85) and run.can_reach_pickup(fallback):
+			return fallback
 	return Vector3.INF
 
 
@@ -343,6 +353,8 @@ func _brood(run, at: Vector3, radius: float) -> void:
 		if run.enemies.size() >= run.LIVE_LIMIT or run.wave_spawned >= run.wave_quota:
 			break
 		var spot: Vector3 = at + side * radius * signum
+		if run.map_id in ["citadel", "oasis"] and not run.court.inside(spot, 0.4):
+			continue
 		if spot.distance_squared_to(run.player.position) < 2.0 or not run.can_reach_pickup(spot):
 			continue
 		var child = run._create_fighter(false)

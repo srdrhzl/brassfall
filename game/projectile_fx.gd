@@ -293,12 +293,16 @@ func _show_impact(point: Vector3, direction: Vector3, force: float) -> void:
 	tween.chain().tween_callback(spray.hide)
 
 func ground_splash(point: Vector3, velocity: Vector3, force := 1.0, surface: StringName = &"ground") -> void:
+	if not point.is_finite() or not velocity.is_finite() or not is_finite(force):
+		return
 	var strength := clampf(force, 0.32, 2.45)
 	var radius := 0.085 * sqrt(strength)
 	_deposit(point, velocity, radius, _floor_hardness(point, surface), true)
 
 
 func _add_droplet(point: Vector3, velocity: Vector3, radius: float, tint: Color, leaves_stain: bool, primary: bool, feeds_pool := false) -> void:
+	if not point.is_finite() or not velocity.is_finite() or not is_finite(radius) or radius <= 0.0 or radius > 1.0:
+		return
 	var drop: Droplet = Droplet.new() if free_drops.is_empty() else free_drops.pop_back()
 	drop.life=2.3
 	drop.position = point
@@ -343,18 +347,31 @@ func advance(delta: float) -> void:
 
 
 func _advance_droplets(delta: float) -> void:
+	if delta <= 0.0:
+		return
 	for i in range(droplets.size() - 1, -1, -1):
 		var drop := droplets[i]
+		var step := minf(delta, drop.life)
 		drop.life -= delta
-		var finish := drop.position + drop.velocity * delta + FALL_ACCELERATION * (0.5 * delta * delta)
+		var finish := drop.position + drop.velocity * step + FALL_ACCELERATION * (0.5 * step * step)
+		# A stray particle from a broken pose must not stay active forever
+		# or feed a non-finite transform to a persistent floor tile.
+		if not finish.is_finite() or step <= 0.0 or (drop.life <= 0.0 and finish.y > FLOOR_Y):
+			droplets[i] = droplets.back()
+			droplets.pop_back()
+			if free_drops.size() < MAX_DROPLETS: free_drops.append(drop)
+			continue
 		if finish.y <= FLOOR_Y:
 			# Solve the floor crossing within the tick so elongated splashes begin at the real landing point.
 			var above := maxf(0.0, drop.position.y - FLOOR_Y)
 			var landing_time := (drop.velocity.y + sqrt(drop.velocity.y * drop.velocity.y + 2.0 * GRAVITY * above)) / GRAVITY
-			var at := drop.position + drop.velocity * clampf(landing_time, 0.0, delta)
+			var at := drop.position + drop.velocity * clampf(landing_time, 0.0, step)
 			var velocity := drop.velocity + FALL_ACCELERATION * landing_time
 			droplets[i] = droplets.back()
 			droplets.pop_back()
+			if not at.is_finite() or not velocity.is_finite():
+				if free_drops.size() < MAX_DROPLETS: free_drops.append(drop)
+				continue
 			if drop.feeds_pool and (not surface_at.is_valid() or surface_at.call(at)!=&"water"):
 				_grow_pool(at,drop.radius)
 			if drop.leaves_stain:
@@ -362,7 +379,7 @@ func _advance_droplets(delta: float) -> void:
 			if free_drops.size() < MAX_DROPLETS: free_drops.append(drop)
 		else:
 			drop.position = finish
-			drop.velocity += FALL_ACCELERATION * delta
+			drop.velocity += FALL_ACCELERATION * step
 
 
 

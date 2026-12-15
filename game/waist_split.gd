@@ -3,6 +3,9 @@ extends Node3D
 signal piece_landed(at: Vector3, velocity: Vector3)
 signal body_settled(at: Vector3, direction: Vector3)
 const WAIST := 0.99
+const FLOOR_Y := preload("res://game/ground_plane.gd").CASING
+const ARCHIVE_AFTER := 4.5
+const MAX_ACTIVE_TIME := 7.5
 const BindPose := preload("res://game/reference_skin.gd")
 # Bind order follows the wardrobe skin. The waist has two separate roots.
 const PARENTS := [-1,-1,1,2,3,4,18,6,7,19,9,10,0,12,13,0,15,16,3,3]
@@ -14,6 +17,12 @@ const CHAIN_ORDER := [0,1,2,3,4,5,18,6,7,8,19,9,10,11,12,13,14,15,16,17]
 var child_anchor := PackedVector3Array()
 var parent_anchor := PackedVector3Array()
 var last_stable: Array[Transform3D] = []
+var _pivot_offsets: Array[Transform3D] = []
+var _safe_world: Array[Transform3D] = []
+var _connected: Array[Transform3D] = []
+var _to_bind: Array[Transform3D] = []
+var _next_pose: Array[Transform3D] = []
+var _age := 0.0
 var skeletons: Array[Skeleton3D] = []
 var touched := [false,false]
 var halves: Array[Node3D] = []
@@ -111,33 +120,52 @@ static func _posed(index: int, data: Dictionary, skin_matrices: Array[Transform3
 		pos += (skin_matrices[bones[4*index+j]]*rest[index])*w
 	return pos
 
+static func _half(index: int) -> int:
+	return 0 if index == 0 or (index >= 12 and index <= 17) else 1
+
+static func _valid_basis(axes: Basis) -> bool:
+	# Includes nonuniform leapers and the larger wave leaders.
+	return axes.is_finite() and absf(axes.determinant()) > 0.0001 \
+		and axes.x.length_squared() < 16.0 and axes.y.length_squared() < 16.0 and axes.z.length_squared() < 16.0
+
 static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vector3) -> Node3D:
 	var body := new()
 	parent.add_child(body)
 	body.axis = direction.slide(Vector3.UP).normalized()
-	if body.axis.is_zero_approx(): body.axis = Vector3.FORWARD
+	if not body.axis.is_finite() or body.axis.is_zero_approx(): body.axis = Vector3.FORWARD
 	var rig: Node3D = actor.get("zombie_rig")
 	var outfit: MeshInstance3D = rig.get("outfit")
 	var style: int = rig.get("body_type")
-	var size := outfit.global_basis.get_scale().abs()
-	var orientation := outfit.global_basis.orthonormalized()
 	var sk: Skeleton3D=rig.get("skeleton")
-	var hip_pose := sk.get_bone_global_pose(outfit.skin.get_bind_bone(0))*outfit.skin.get_bind_pose(0)
-	var center := hip_pose*Vector3.UP*WAIST
+	var model_world := sk.global_transform
+	if not model_world.is_finite() or not _valid_basis(model_world.basis):
+		model_world = Transform3D(Basis.IDENTITY,actor.global_position if actor.global_position.is_finite() else Vector3.ZERO)
+	var size := model_world.basis.get_scale().abs()
+	var orientation := model_world.basis.orthonormalized()
 	var skin_matrices: Array[Transform3D]=[]
+	var invalid_pose := false
 	for i in outfit.skin.get_bind_count():
-		skin_matrices.append(sk.get_bone_global_pose(outfit.skin.get_bind_bone(i))*outfit.skin.get_bind_pose(i))
+		var skin_pose := sk.get_bone_global_pose(outfit.skin.get_bind_bone(i))*outfit.skin.get_bind_pose(i)
+		# Lost limbs intentionally have near-zero scale. Never invert a skin bind.
+		if not skin_pose.is_finite() or skin_pose.origin.length_squared() > 25.0 or skin_pose.basis.get_scale().length_squared() > 16.0:
+			invalid_pose = true
+		skin_matrices.append(skin_pose)
+	if invalid_pose:
+		skin_matrices.fill(Transform3D.IDENTITY)
+	var center := skin_matrices[0]*(Vector3.UP*WAIST)
 	# The current pose and the waist offset live in the binds of the shared rest mesh.
 	var data := prepare(outfit.mesh)
 	var cut := _cap_points(_cut_points(skin_matrices,center,data))
-	var impact_center := sk.to_global(center)
+	var impact_center := model_world*center
+	var initial_pivot := Transform3D(orientation.scaled_local(size),impact_center)
 	var flank := Vector3.UP.cross(body.axis).normalized()
 	var side := -1.0 if randf()<0.5 else 1.0
 	var joint_positions := BindPose.joints(style)
 	var inherited: Vector3 = actor.get("motion_velocity")
+	if not inherited.is_finite(): inherited = Vector3.ZERO
 	for i in PARENTS.size():
-		var joint := sk.to_global(skin_matrices[i]*joint_positions[i])
-		var end := sk.to_global(skin_matrices[i]*BindPose.tip(i,joint_positions))
+		var joint := model_world*(skin_matrices[i]*joint_positions[i])
+		var end := model_world*(skin_matrices[i]*BindPose.tip(i,joint_positions))
 		var bone_axis := joint.direction_to(end)
 		if bone_axis.is_zero_approx(): bone_axis = Vector3.UP
 		var rigid := RigidBody3D.new()
@@ -157,7 +185,7 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 		rigid.global_transform = Transform3D(Basis(Quaternion(Vector3.UP,bone_axis)),(joint+end)*0.5)
 		body.links.append(rigid)
 		body.original.append(rigid.global_transform)
-		var half_index := 0 if i == 0 or (i>=12 and i<=17) else 1
+		var half_index := _half(i)
 		var carry := 0.20 if half_index == 0 else 1.45
 		rigid.linear_velocity = inherited + body.axis*carry
 		rigid.angular_velocity = flank * (-2.8 if half_index==0 else 4.3) + body.axis*side
@@ -165,15 +193,18 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 
 	# Install joints after creating the collarbones (binds 18 and 19).
 	body.last_stable.assign(body.original)
+	body._connected.resize(PARENTS.size())
+	body._next_pose.resize(PARENTS.size())
 	body.child_anchor.resize(PARENTS.size())
 	body.parent_anchor.resize(PARENTS.size())
 	for i in PARENTS.size():
+		body._to_bind.append(body.original[i].affine_inverse()*initial_pivot)
 		var parent_index: int = PARENTS[i]
 		if parent_index < 0: continue
 		var joint := ConeTwistJoint3D.new()
 		body.add_child(joint)
 		var direction_to_tip := body.links[i].global_basis.y
-		joint.global_transform = Transform3D(Basis(Quaternion(Vector3.RIGHT,direction_to_tip)),sk.to_global(skin_matrices[i]*joint_positions[i]))
+		joint.global_transform = Transform3D(Basis(Quaternion(Vector3.RIGHT,direction_to_tip)),model_world*(skin_matrices[i]*joint_positions[i]))
 		body.child_anchor[i] = body.original[i].affine_inverse()*joint.global_position
 		body.parent_anchor[i] = body.original[parent_index].affine_inverse()*joint.global_position
 		joint.set_param(ConeTwistJoint3D.PARAM_SWING_SPAN, deg_to_rad(28.0 if i in [2,3,4,18,19] else 66.0))
@@ -189,8 +220,13 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 		material.set_shader_parameter("cloth",outfit.mesh.surface_get_material(0).albedo_texture)
 		material.set_shader_parameter("upper",upper)
 		var pivot := Node3D.new()
+		# Keep ownership under the rigid link, but never inherit an unsampled
+		# physics transform. The root and all its bones are committed together.
+		pivot.top_level = true
 		body.links[index].add_child(pivot)
-		pivot.global_transform = Transform3D(orientation.scaled_local(size),impact_center)
+		pivot.global_transform = initial_pivot
+		body._pivot_offsets.append(body._to_bind[index])
+		body._safe_world.append(initial_pivot)
 		body.halves.append(pivot)
 		var skeleton := Skeleton3D.new()
 		pivot.add_child(skeleton)
@@ -210,7 +246,7 @@ static func spawn(parent: Node3D, actor: Node3D, wound: Vector3, direction: Vect
 		pivot.add_child(_torn_surface(data,cut,upper))
 		parent.get("projectile_fx").start_bleeding(pivot,upper)
 	body._update_skins()
-	body.get_tree().create_timer(4.5).timeout.connect(body.retire)
+	body.reset_physics_interpolation()
 	actor.hide()
 	actor.queue_free()
 	return body
@@ -237,16 +273,17 @@ static func _cut_points(skin_matrices: Array[Transform3D], center: Vector3, data
 const CAP_ROW := 256
 static var _cap_shader: Shader = preload("res://game/split_cap.gdshader")
 
-# The torn surface is one mesh per outfit: three inset rings per torn triangle. A vertex
-# stores which cut point it follows (x), its inset level (y) and its ring (z); the shader
-# reads the posed cut points from a small texture, so a split builds no geometry.
+# Store the cut-point ID and ring in UV, never in the position. The rest
+# triangles have zero area even when the material is not yet available.
 static func _cap_template(segments: PackedInt32Array) -> ArrayMesh:
 	var outer := [0.0,0.19,0.57]
 	var inner := [0.19,0.57,1.0]
 	var count := segments.size()/2*18
 	var vertices := PackedVector3Array()
+	var lookup := PackedVector2Array()
 	var normals := PackedVector3Array()
 	vertices.resize(count)
+	lookup.resize(count)
 	normals.resize(count)
 	normals.fill(Vector3.UP)
 	var n := 0
@@ -256,13 +293,15 @@ static func _cap_template(segments: PackedInt32Array) -> ArrayMesh:
 		for ring in 3:
 			for v: Vector3 in [Vector3(a,outer[ring],ring),Vector3(b,outer[ring],ring),Vector3(b,inner[ring],ring),
 					Vector3(a,outer[ring],ring),Vector3(b,inner[ring],ring),Vector3(a,inner[ring],ring)]:
-				vertices[n] = v
+				vertices[n] = Vector3(0.0,v.y,0.0)
+				lookup[n] = Vector2(v.x,v.z)
 				n += 1
 	var mesh := ArrayMesh.new()
 	if count > 0:
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = vertices
+		arrays[Mesh.ARRAY_TEX_UV] = lookup
 		arrays[Mesh.ARRAY_NORMAL] = normals
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	return mesh
@@ -272,6 +311,7 @@ static func _cap_points(points: PackedVector3Array) -> ImageTexture:
 	var values := PackedFloat32Array()
 	values.resize(CAP_ROW*rows*3)
 	for e in points.size():
+		if not points[e].is_finite() or points[e].length_squared() > 9.0: continue
 		values[3*e] = points[e].x
 		values[3*e+1] = points[e].y
 		values[3*e+2] = points[e].z
@@ -295,17 +335,20 @@ func _validate_links(delta: float) -> void:
 	for i in links.size():
 		var rigid := links[i]
 		var xf := rigid.global_transform
-		var half_index := 0 if i == 0 or (i>=12 and i<=17) else 1
-		if not xf.is_finite() or xf.origin.distance_to(last_stable[i].origin) > 0.12+12.0*delta:
+		var half_index := _half(i)
+		if not xf.is_finite() or not rigid.linear_velocity.is_finite() or not rigid.angular_velocity.is_finite() \
+				or absf(xf.basis.determinant()-1.0) > 0.05 or not _valid_basis(xf.basis) \
+				or xf.origin.distance_to(last_stable[i].origin) > 0.12+12.0*minf(delta,0.1) \
+				or xf.origin.y < FLOOR_Y-1.0 or xf.origin.distance_squared_to(original[i].origin) > 900.0:
 			broken[half_index] = true
 			continue
 		var parent_index: int = PARENTS[i]
 		if parent_index >= 0:
 			var gap := (xf*child_anchor[i]).distance_to(links[parent_index].global_transform*parent_anchor[i])
-			if gap > 0.18: broken[half_index] = true
+			if not is_finite(gap) or gap > 0.18: broken[half_index] = true
 	for i in links.size():
 		var rigid := links[i]
-		var half_index := 0 if i == 0 or (i>=12 and i<=17) else 1
+		var half_index := _half(i)
 		if broken[half_index]:
 			rigid.global_transform = last_stable[i]
 			rigid.linear_velocity = Vector3.ZERO
@@ -317,27 +360,34 @@ func _validate_links(delta: float) -> void:
 func _update_skins() -> void:
 	# Keep the simulated rotations, but connect the visible bones at their
 	# anatomical pivots. Solver separation must never become visible mesh stretch.
-	var connected: Array[Transform3D] = []
-	connected.resize(links.size())
 	for i: int in CHAIN_ORDER:
 		var xf := last_stable[i]
 		var parent_index: int = PARENTS[i]
 		if parent_index >= 0:
-			xf.origin = connected[parent_index]*parent_anchor[i] - xf.basis*child_anchor[i]
-		connected[i] = xf
+			xf.origin = _connected[parent_index]*parent_anchor[i] - xf.basis*child_anchor[i]
+		_connected[i] = xf
 	for half_index in halves.size():
-		var pivot := halves[half_index]
-		var start := original[half_index]*pivot.transform
-		var inverse := pivot.global_transform.affine_inverse()
+		var world := last_stable[half_index]*_pivot_offsets[half_index]
+		if not world.is_finite() or not _valid_basis(world.basis): continue
+		var inverse := world.affine_inverse()
+		var valid := true
 		for i in links.size():
-			var belongs := 0 if i == 0 or (i>=12 and i<=17) else 1
-			if belongs != half_index: continue
-			var delta_pose := inverse*connected[i]*original[i].affine_inverse()*start
-			skeletons[half_index].set_bone_pose(i,delta_pose)
+			if _half(i) != half_index: continue
+			var delta_pose := inverse*_connected[i]*_to_bind[i]
+			if not delta_pose.is_finite() or delta_pose.origin.length_squared() > 16.0 or not _valid_basis(delta_pose.basis):
+				valid = false
+				break
+			_next_pose[i] = delta_pose
+		if not valid: continue
+		_safe_world[half_index] = world
+		halves[half_index].global_transform = world
+		for i in links.size():
+			if _half(i) == half_index:
+				skeletons[half_index].set_bone_pose(i,_next_pose[i])
 
 func _contact(_floor: Node, half_index: int, rigid: RigidBody3D) -> void:
 	rigid.angular_damp = 2.5
-	if touched[half_index]: return
+	if touched[half_index] or not rigid.global_position.is_finite() or not rigid.linear_velocity.is_finite(): return
 	touched[half_index] = true
 	landed_count += 1
 	var at := rigid.global_position
@@ -350,19 +400,47 @@ func _contact(_floor: Node, half_index: int, rigid: RigidBody3D) -> void:
 func retire() -> void:
 	if is_queued_for_deletion(): return
 	archive_requested = true
-	if not settled or quiet_time < 0.18: return
-	_update_skins()
-	# Keep the final skinned pose as it is; the shared mesh needs no baking.
+	var forced := _age >= MAX_ACTIVE_TIME
+	if not forced and (not settled or quiet_time < 0.18): return
+	# Archive only the last committed pose. A timeout prevents a single noisy
+	# joint or lost contact signal from keeping the entire rig alive forever.
 	var remains: Node = get_parent().get("remains")
 	for i in halves.size():
 		var pivot := halves[i]
-		remains.keep_pose(keys[i]+"cap",pivot.get_child(2) as Node3D)
+		var world := _safe_world[i]
+		if not world.is_finite() or not _valid_basis(world.basis): continue
+		if forced:
+			# Translate the entire half by its lowest capsule, keeping the cap
+			# and all the joints in the same pose if a contact was missed.
+			var bottom := INF
+			for j in links.size():
+				if _half(j) != i: continue
+				var collider := links[j].get_child(0) as CollisionShape3D
+				var shape := collider.shape as CapsuleShape3D
+				var extent := shape.radius + absf(last_stable[j].basis.y.y)*(shape.height*0.5-shape.radius)
+				bottom = minf(bottom,last_stable[j].origin.y-extent)
+			if is_finite(bottom): world.origin.y += FLOOR_Y-bottom
+		pivot.global_transform = world
+		var cap := pivot.get_child(2) as Node3D
+		remains.keep_pose(keys[i]+"cap",cap)
 		remains.keep_pose(keys[i]+"body",pivot)
+		pivot.top_level = false
+		for node: Node3D in [cap,pivot]:
+			node.global_transform = world
+			node.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+			node.reset_physics_interpolation()
+			node.set_meta(&"archived",true)
 	queue_free()
 
 func _physics_process(delta: float) -> void:
+	if is_queued_for_deletion(): return
+	_age += delta
 	_validate_links(delta)
 	_update_skins()
+	if _age >= MAX_ACTIVE_TIME:
+		retire()
+		return
+	if _age >= ARCHIVE_AFTER: archive_requested = true
 	if not settled: return
 	for rigid in links:
 		if not rigid.sleeping and (rigid.linear_velocity.length() > 0.20 or rigid.angular_velocity.length() > 2.5):

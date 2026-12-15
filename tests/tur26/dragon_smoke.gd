@@ -24,7 +24,7 @@ func _verify() -> void:
 	menu.add_child(menu.interface)
 	menu.add_child(menu.curtain)
 	menu.free()
-	for id in ["grove", "frost"]:
+	for id in ["grove", "frost", "citadel", "oasis"]:
 		var r := Run.new()
 		r.map_id = id
 		r.mode = "survival"

@@ -46,6 +46,7 @@ var backdrop_id := ""
 # The short dip to black while a map card rebuilds the backdrop; OYNA cancels it.
 var map_dip: Tween
 var backdrop_camera: Camera3D
+var backdrop_plate: TextureRect
 var backdrop_clock := 0.0
 var menu_music: AudioStreamPlayer
 var music_fade: Tween
@@ -61,6 +62,7 @@ var map_info_tag: Label
 var map_info_desc: Label
 var map_info_chips: HBoxContainer
 var map_cards := {}
+var card_previews := {}
 
 func _exit_tree() -> void:
 	if is_instance_valid(menu_music):
@@ -176,10 +178,17 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
-	if not is_instance_valid(backdrop) or not is_instance_valid(backdrop_camera):
+	if not is_instance_valid(backdrop):
 		return
 	# The menu drifts slowly over the chosen map.
 	backdrop_clock += delta
+	if is_instance_valid(backdrop_plate):
+		# Keep the far skyline in frame and pan inside the image edges.
+		backdrop_plate.pivot_offset = Vector2(backdrop_plate.size.x * (0.49 + 0.39 * sin(backdrop_clock * 0.105)), 0.0)
+		backdrop_plate.scale = Vector2.ONE * (1.055 + 0.022 * sin(backdrop_clock * 0.146))
+		return
+	if not is_instance_valid(backdrop_camera):
+		return
 	var focus: Vector3
 	var offset: Vector3
 	if backdrop_id == "grove":
@@ -249,6 +258,17 @@ func _show_backdrop(id: String) -> void:
 	backdrop = Node3D.new()
 	backdrop.name = "Menu backdrop"
 	add_child(backdrop)
+	var plate := WorldMaps.plate(id)
+	if plate != null:
+		backdrop_plate = TextureRect.new()
+		backdrop_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		backdrop_plate.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		backdrop_plate.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		backdrop_plate.texture = plate
+		backdrop.add_child(backdrop_plate)
+		backdrop_plate.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_process(0.0)
+		return
 	backdrop_camera = Camera3D.new()
 	backdrop_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	backdrop_camera.size = 24.0
@@ -270,6 +290,7 @@ func _free_backdrop() -> void:
 		backdrop.queue_free()
 	backdrop = null
 	backdrop_camera = null
+	backdrop_plate = null
 	backdrop_id = ""
 
 
@@ -606,6 +627,7 @@ func _session_panel(play: Button, pickers: Control, presets: Control) -> void:
 func _map_strip() -> void:
 	var strip := ScrollContainer.new()
 	strip.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	strip.follow_focus = true
 	page.add_child(strip)
 	strip.anchor_left = 0.0
 	strip.anchor_right = 1.0
@@ -617,13 +639,14 @@ func _map_strip() -> void:
 	strip.offset_bottom = -14
 	strip.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 12)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 10)
 	strip.add_child(row)
 	var group := ButtonGroup.new()
 	map_cards.clear()
 	var index := 0
 	for info: Dictionary in WorldMaps.MAPS:
-		var card := _map_card(info, group)
+		var card := _map_card(info, group, index + 1)
 		map_cards[str(info.id)] = card
 		if str(info.id) == map_id:
 			strip.ensure_control_visible.call_deferred(card)
@@ -636,12 +659,13 @@ func _map_strip() -> void:
 		index += 1
 
 
-func _map_card(info: Dictionary, group: ButtonGroup) -> Button:
+func _map_card(info: Dictionary, group: ButtonGroup, number: int) -> Button:
 	var accent: Color = info.get("accent", GOLD)
 	var card := Button.new()
 	card.toggle_mode = true
 	card.button_group = group
-	card.custom_minimum_size = Vector2(178, 124)
+	card.custom_minimum_size = Vector2(184, 128)
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.focus_mode = Control.FOCUS_ALL
 	card.add_theme_stylebox_override("normal", UiTheme.box(Color(0.04, 0.05, 0.05, 0.86), Color("#2c3533"), 1, 8))
 	card.add_theme_stylebox_override("hover", UiTheme.box(Color(0.07, 0.08, 0.08, 0.92), accent, 1, 8))
@@ -650,19 +674,35 @@ func _map_card(info: Dictionary, group: ButtonGroup) -> Button:
 	card.add_theme_stylebox_override("focus", UiTheme.box(Color(0, 0, 0, 0), Color(accent, 0.8), 1, 8))
 	var stack := VBoxContainer.new()
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stack.add_theme_constant_override("separation", 4)
+	stack.add_theme_constant_override("separation", 2)
 	card.add_child(stack)
 	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	stack.offset_left = 10
-	stack.offset_right = -10
-	stack.offset_top = 10
-	stack.offset_bottom = -8
+	stack.offset_left = 8
+	stack.offset_right = -8
+	stack.offset_top = 8
+	stack.offset_bottom = -6
 	var swatch := TextureRect.new()
 	swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	swatch.custom_minimum_size.y = 50
+	swatch.custom_minimum_size.y = 70
 	swatch.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	swatch.texture = _swatch(info)
+	swatch.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	swatch.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	swatch.texture = _map_preview(info)
 	stack.add_child(swatch)
+	var badge := Label.new()
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.text = "%02d" % number
+	badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	badge.add_theme_font_override("font", UiTheme.spaced(700, 1))
+	badge.add_theme_font_size_override("font_size", 13)
+	badge.add_theme_color_override("font_color", accent)
+	var tab := StyleBoxFlat.new()
+	tab.bg_color = Color(0.025, 0.035, 0.04, 0.92)
+	tab.corner_radius_bottom_right = 5
+	badge.add_theme_stylebox_override("normal", tab)
+	badge.size = Vector2(30, 21)
+	swatch.add_child(badge)
 	var name_label := Label.new()
 	name_label.text = str(info.name)
 	name_label.add_theme_font_override("font", UiTheme.spaced(700, 1))
@@ -684,6 +724,33 @@ func _map_card(info: Dictionary, group: ButtonGroup) -> Button:
 		var drop := create_tween()
 		drop.tween_property(swatch, "self_modulate", Color.WHITE, 0.2))
 	return card
+
+
+func _map_preview(info: Dictionary) -> Texture2D:
+	var id := str(info.id)
+	if card_previews.has(id):
+		return card_previews[id]
+	var preview: Texture2D
+	if info.has("plate"):
+		var source := WorldMaps.plate(id)
+		if source != null:
+			# A panorama of the gateway rather than an empty strip of floor.
+			var frame := AtlasTexture.new()
+			frame.atlas = source
+			frame.region = Rect2(0, 0, source.get_width(), source.get_height() * 0.65)
+			preview = frame
+	else:
+		# These small cards need only a fraction of the capture resolution.
+		var image := Image.new()
+		var path := str(info.get("preview", ""))
+		if FileAccess.file_exists(path) and image.load(path) == OK:
+			image.resize(512, maxi(1, roundi(512.0 * image.get_height() / image.get_width())), Image.INTERPOLATE_BILINEAR)
+			image.generate_mipmaps()
+			preview = ImageTexture.create_from_image(image)
+	if preview == null:
+		preview = _swatch(info)
+	card_previews[id] = preview
+	return preview
 
 
 # A small painted landscape for a map card: sky band, horizon glow and ground tones.
@@ -744,7 +811,12 @@ func _describe_map(animate: bool) -> void:
 		chip.queue_free()
 	for pair: Array in [["IŞIK", info.get("light", "")], ["TEHDİT", info.get("threat", "")], ["ALAN", "Sınırsız" if info.get("endless", false) else "Sınırlı"]]:
 		var chip := PanelContainer.new()
-		chip.add_theme_stylebox_override("panel", UiTheme.box(Color(0, 0, 0, 0.35), Color(accent, 0.5), 1, 10))
+		var outline := UiTheme.box(Color(0, 0, 0, 0.35), Color(accent, 0.5), 1, 8)
+		outline.content_margin_left = 9
+		outline.content_margin_right = 9
+		outline.content_margin_top = 5
+		outline.content_margin_bottom = 5
+		chip.add_theme_stylebox_override("panel", outline)
 		var text := Label.new()
 		text.text = "%s  %s" % pair
 		text.add_theme_font_size_override("font_size", 13)

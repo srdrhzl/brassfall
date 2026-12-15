@@ -1,9 +1,9 @@
 extends RefCounted
 ## Per-run visual movement history. No changes to actor transforms or gameplay RNG.
 ## One scalar texel per 3.125 cm of the causeway, updated on footfalls only.
-const W := 3072
-const H := 192
-const PPU := 32.0
+var W := 3072
+var H := 192
+var PPU := 32.0
 const FAR := Vector2(1000.,1000.)
 var _sole: Image
 var _print: ImageTexture

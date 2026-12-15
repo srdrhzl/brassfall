@@ -5,7 +5,15 @@ uniform sampler2D orm : filter_linear_mipmap_anisotropic;
 uniform int style;
 uniform float variation;
 varying vec3 rest;
-void vertex(){rest=vec3(UV2,COLOR.a-.58);}
+void vertex(){
+	rest=vec3(UV2,COLOR.a-.58);
+	// Skinning is local to the 1.82 m wardrobe mesh. The actor's size and
+	// position are applied later. Keep a corrupt sample within the outfit.
+	float radius2=dot(VERTEX,VERTEX);
+	if(isnan(radius2) || isinf(radius2) || radius2>16.0){
+		VERTEX=dot(rest,rest)<=4.0 ? rest : vec3(0.0);
+	}
+}
 float hash(vec2 p){
 	vec3 v=fract(p.xyx*vec3(.1031,.11369,.13787));
 	v+=dot(v,v.yzx+19.19);

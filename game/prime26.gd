@@ -25,7 +25,7 @@ static func prepare(r, label:Label, title:String) -> void:
 	if r.grove:
 		camera.position=home+r.camera_offset+Vector3(0,0,-3.1)
 		r.Grove.Meadow.follow_walker(home)
-	if r.frost:r._advance_terrain26(0.)
+	if r.frost or r.court != null:r._advance_terrain26(0.)
 	# Use the same shadow flags, mesh resources and material variants as live casings.
 	var samples:=Node3D.new()
 	r.add_child(samples)
