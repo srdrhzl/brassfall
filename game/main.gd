@@ -166,7 +166,7 @@ func _bind_inputs() -> void:
 	InputMap.action_add_event("throw_grenade", lob_pad)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("pause_game") and is_instance_valid(run):
+	if event.is_action_pressed("pause_game") and is_instance_valid(run) and screen != "loading":
 		get_viewport().set_input_as_handled()
 		if game_paused: _resume()
 		else: _pause()
@@ -824,12 +824,20 @@ func _launch() -> void:
 	await dip.finished
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_start()
+	var prime := DisplayServer.get_name() != "headless"
+	_start(prime)
+	if prime:
+		var was_paused:=get_tree().paused
+		get_tree().paused=true
+		await preload("res://game/prime26.gd").prepare(run,loading_label,str(info.name) if mode=="survival" else "Brassfall")
+		get_tree().paused=was_paused
+		screen="run"
+		_reveal_arena()
 
 
-func _start() -> void:
+func _start(preparing:=false) -> void:
 	_clear_page()
-	screen = "run"
+	screen = "loading" if preparing else "run"
 	_free_backdrop()
 	_music(false)
 	run = Run.new()
@@ -859,6 +867,10 @@ func _start() -> void:
 	run.process_mode = Node.PROCESS_MODE_PAUSABLE
 	run.finished.connect(_finish, CONNECT_DEFERRED | CONNECT_ONE_SHOT)
 	add_child(run)
+	if not preparing: _reveal_arena()
+
+
+func _reveal_arena() -> void:
 	if fader.color.a > 0.0:
 		var reveal := create_tween()
 		reveal.set_parallel(true)

@@ -38,6 +38,8 @@ var floor_mesh := PlaneMesh.new()
 var floor_shader := Shader.new()
 var pulses: Array[MuzzlePulse] = []
 var wisps: Array[SmokeWisp] = []
+var idle_wisps: Array[SmokeWisp] = []
+var idle_pulses: Array[MuzzlePulse] = []
 
 
 class Burst:
@@ -170,7 +172,9 @@ func _prepare_flash(effect: Node3D, rifle: bool) -> void:
 
 
 func _add_muzzle_light(origin: Vector3, direction: Vector3, rifle: bool, tip: Node3D, reference_stage: bool, has_flare: bool) -> void:
-	var pulse := MuzzlePulse.new()
+	var reused:=has_flare and not idle_pulses.is_empty()
+	var pulse: MuzzlePulse = idle_pulses.pop_back() if reused else MuzzlePulse.new()
+	pulse.age=0.
 	pulse.tip = tip
 	pulse.origin = origin
 	pulse.direction = direction
@@ -180,23 +184,26 @@ func _add_muzzle_light(origin: Vector3, direction: Vector3, rifle: bool, tip: No
 	if not reference_stage:
 		pulse.floor_strength *= 0.70
 	var tint := Color("#ffc272") if rifle else Color("#ffad58")
-	pulse.light = OmniLight3D.new()
-	pulse.light.name = "Muzzle Light"
+	if not reused:
+		pulse.light = OmniLight3D.new()
+		pulse.light.name = "Muzzle Light"
+		add_child(pulse.light)
+		pulse.floor_light = MeshInstance3D.new()
+		pulse.floor_light.name = "Muzzle Floor Light"
+		pulse.floor_light.mesh = floor_mesh
+		pulse.floor_light.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pulse.floor_material = ShaderMaterial.new()
+		pulse.floor_material.shader = floor_shader
+		pulse.floor_material.render_priority = -2
+		pulse.floor_light.material_override = pulse.floor_material
+		add_child(pulse.floor_light)
+	pulse.light.show()
+	pulse.floor_light.show()
 	pulse.light.light_color = tint
 	pulse.light.omni_range = 3.45 if rifle else 4.20
 	pulse.light.omni_attenuation = 1.53
-	add_child(pulse.light)
-	pulse.floor_light = MeshInstance3D.new()
-	pulse.floor_light.name = "Muzzle Floor Light"
-	pulse.floor_light.mesh = floor_mesh
-	pulse.floor_light.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	pulse.floor_light.scale = Vector3(1.37, 1.0, 1.73) if rifle else Vector3(2.09, 1.0, 2.43)
-	pulse.floor_material = ShaderMaterial.new()
-	pulse.floor_material.shader = floor_shader
-	pulse.floor_material.render_priority = -2
 	pulse.floor_material.set_shader_parameter("tint", tint)
-	pulse.floor_light.material_override = pulse.floor_material
-	add_child(pulse.floor_light)
 	if not has_flare:
 		var flame := SphereMesh.new()
 		flame.radial_segments = 10
@@ -244,7 +251,7 @@ func _update_muzzle_light(pulse: MuzzlePulse) -> void:
 
 func _add_barrel_smoke(origin: Vector3, direction: Vector3, rifle: bool, side: Vector3, tip: Node3D) -> void:
 	for index in (2 if rifle else 4):
-		var wisp := SmokeWisp.new()
+		var wisp: SmokeWisp = idle_wisps.pop_back() if not idle_wisps.is_empty() else SmokeWisp.new()
 		wisp.tip = tip
 		wisp.origin = origin
 		wisp.duration = smoke_random.randf_range(1.35, 2.05) if rifle else smoke_random.randf_range(1.75, 2.55)
@@ -257,18 +264,19 @@ func _add_barrel_smoke(origin: Vector3, direction: Vector3, rifle: bool, side: V
 		wisp.rise_speed = smoke_random.randf_range(0.63, 1.0)
 		wisp.jet = direction * wisp.forward_speed
 		wisp.drift = side * wisp.sideways_speed + Vector3.UP * wisp.rise_speed
-		wisp.sprite = Sprite3D.new()
-		wisp.sprite.name = "Barrel Smoke"
-		wisp.sprite.texture = smoke_texture
-		wisp.sprite.hframes = smoke_frames
-		wisp.sprite.vframes = smoke_frames
-		wisp.sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		wisp.sprite.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		wisp.sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+		if wisp.sprite==null:
+			wisp.sprite = Sprite3D.new()
+			wisp.sprite.name = "Barrel Smoke"
+			wisp.sprite.texture = smoke_texture
+			wisp.sprite.hframes = smoke_frames
+			wisp.sprite.vframes = smoke_frames
+			wisp.sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			wisp.sprite.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			wisp.sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+			add_child(wisp.sprite)
 		wisp.sprite.flip_h = index % 2 == 1
 		wisp.sprite.modulate = Color(0.83, 0.81, 0.79, 0.0)
 		wisp.sprite.hide()
-		add_child(wisp.sprite)
 		wisp.sprite.global_position = wisp.origin
 		wisps.append(wisp)
 
@@ -278,8 +286,14 @@ func _process(delta: float) -> void:
 		var pulse := pulses[index]
 		pulse.age += delta
 		if pulse.age >= pulse.duration:
-			pulse.light.queue_free()
-			pulse.floor_light.queue_free()
+			if pulse.fallback==null and idle_pulses.size()<8:
+				pulse.light.hide()
+				pulse.floor_light.hide()
+				pulse.tip=null
+				idle_pulses.append(pulse)
+			else:
+				pulse.light.queue_free()
+				pulse.floor_light.queue_free()
 			if is_instance_valid(pulse.fallback):
 				pulse.fallback.queue_free()
 			pulses.remove_at(index)
@@ -294,7 +308,12 @@ func _process(delta: float) -> void:
 			wisp.drift = tip_basis.x * wisp.sideways_speed + Vector3.UP * wisp.rise_speed
 		wisp.age += delta
 		if wisp.age >= wisp.duration:
-			wisp.sprite.queue_free()
+			if idle_wisps.size()<64:
+				wisp.sprite.hide()
+				wisp.tip=null
+				idle_wisps.append(wisp)
+			else:
+				wisp.sprite.queue_free()
 			wisps.remove_at(index)
 		elif wisp.age >= 0.0:
 			wisp.tip = null

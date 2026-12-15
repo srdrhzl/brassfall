@@ -35,6 +35,7 @@ class Tracer extends Node3D:
 	var anchor: Node3D
 	var anchor_left := 0.0
 	var max_tail := INF
+	var style := 0
 
 	func draw_segment(tail: Vector3, head: Vector3) -> void:
 		var now := Engine.get_physics_frames()
@@ -157,23 +158,54 @@ func surface_impact(at: Vector3, normal: Vector3, surface: StringName, hot: bool
 	impacts.emit(at, normal, surface, hot, snow)
 
 
-func add_tracer(at: Vector3, rifle: bool, primary: bool, dragon := false, phase := 0.0) -> Tracer:
-	var tracer := Tracer.new()
-	tracer.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-	add_child(tracer)
-	tracer.width = 1.8 if rifle or primary else 1.5
-	tracer.view = camera
-	var mat: ShaderMaterial
-	if dragon:
-		mat = ShaderMaterial.new()
-		mat.shader = preload("res://game/dragon_trail.gdshader")
-		mat.set_shader_parameter("phase",phase)
-		mat.render_priority=3
-		tracer.width=17.0 if primary else 12.5
+# A bounded reserve per material. Overflow can still render during bullet time.
+var free_trails := [[],[],[]]
+var trail_allocations := 0
+var free_drops: Array[Droplet] = []
+var batch_origin := Vector3.INF
+
+func release_tracer(tracer: Tracer) -> void:
+	tracer.tick=-1
+	tracer.anchor=null
+	tracer.anchor_left=0.
+	tracer.max_tail=INF
+	tracer.set_process(false)
+	tracer.hide()
+	if free_trails[tracer.style].size()<32:
+		free_trails[tracer.style].append(tracer)
 	else:
-		mat=(streak_material if rifle else pellet_material).duplicate()
-	tracer.streak = _mesh(tracer, streak_quad, mat)
-	tracer.draw_segment(at, at)
+		tracer.queue_free()
+
+
+func add_tracer(at: Vector3, rifle: bool, primary: bool, dragon := false, phase := 0.0) -> Tracer:
+	var style := 2 if dragon else (1 if rifle else 0)
+	var tracer: Tracer
+	var mat: ShaderMaterial
+	if free_trails[style].is_empty():
+		tracer=Tracer.new()
+		trail_allocations+=1
+		tracer.style=style
+		tracer.physics_interpolation_mode=Node.PHYSICS_INTERPOLATION_MODE_OFF
+		add_child(tracer)
+		if dragon:
+			mat=ShaderMaterial.new()
+			mat.shader=preload("res://game/dragon_trail.gdshader")
+			mat.render_priority=3
+		else:
+			mat=(streak_material if rifle else pellet_material).duplicate()
+		tracer.streak=_mesh(tracer,streak_quad,mat)
+	else:
+		tracer=free_trails[style].pop_back()
+		mat=tracer.streak.material_override as ShaderMaterial
+		mat.set_shader_parameter("visibility_weight",1.)
+		tracer.set_process(true)
+		tracer.show()
+	tracer.view=camera
+	tracer.width=1.8 if rifle or primary else 1.5
+	if dragon:
+		mat.set_shader_parameter("phase",phase)
+		tracer.width=17.0 if primary else 12.5
+	tracer.draw_segment(at,at)
 	return tracer
 
 
@@ -266,11 +298,12 @@ func ground_splash(point: Vector3, velocity: Vector3, force := 1.0, surface: Str
 
 
 func _add_droplet(point: Vector3, velocity: Vector3, radius: float, tint: Color, leaves_stain: bool, primary: bool, feeds_pool := false) -> void:
-	var drop := Droplet.new()
+	var drop: Droplet = Droplet.new() if free_drops.is_empty() else free_drops.pop_back()
+	drop.life=2.3
 	drop.position = point
 	drop.velocity = velocity
 	drop.radius = radius
-	drop.color = tint
+	drop.color = tint.srgb_to_linear()
 	drop.feeds_pool = feeds_pool
 	drop.leaves_stain = leaves_stain
 	drop.primary = primary
@@ -292,8 +325,9 @@ func advance(delta: float) -> void:
 		cloud.scale = Vector3.ONE*(0.24+age*0.52)
 		(cloud.material_override as ShaderMaterial).set_shader_parameter("fade",1.0-age/1.8)
 	floor_audio_delay = maxf(0.0, floor_audio_delay - delta)
-	_advance_droplets(delta)
-	_draw_blood()
+	if not droplets.is_empty() or droplet_batch.visible_instance_count>0:
+		_advance_droplets(delta)
+		_draw_blood()
 
 
 func _advance_droplets(delta: float) -> void:
@@ -313,7 +347,7 @@ func _advance_droplets(delta: float) -> void:
 				_grow_pool(at,drop.radius)
 			if drop.leaves_stain:
 				_deposit(at, velocity, drop.radius, _floor_hardness(at, ground_surface), drop.primary)
-		
+			if free_drops.size() < MAX_DROPLETS: free_drops.append(drop)
 		else:
 			drop.position = finish
 			drop.velocity += FALL_ACCELERATION * delta
@@ -423,7 +457,8 @@ func _draw_blood() -> void:
 	var to_local_fx := global_transform.affine_inverse()
 	if droplets.size()>droplet_batch.instance_count:
 		droplet_batch.instance_count=ceili(droplets.size()/512.0)*512
-	droplet_batch.visible_instance_count = droplets.size()
+	if droplet_batch.visible_instance_count!=droplets.size():
+		droplet_batch.visible_instance_count = droplets.size()
 	for i in droplets.size():
 		var drop := droplets[i]
 		var forward := drop.velocity.normalized()
@@ -434,12 +469,13 @@ func _draw_blood() -> void:
 		var shape := Vector3(0.46, 0.42, 0.74 + elongation) * drop.radius * 1.4
 		var basis := Basis.looking_at(forward, up).scaled_local(shape)
 		droplet_batch.set_instance_transform(i, to_local_fx * Transform3D(basis, drop.position))
-		droplet_batch.set_instance_color(i, drop.color.srgb_to_linear())
+		droplet_batch.set_instance_color(i, drop.color)
 
 
 # Airborne droplets are culled with the area around the player, not the world origin.
 func follow_view(center: Vector3) -> void:
-	if droplet_batch != null:
+	if droplet_batch != null and batch_origin.distance_squared_to(center)>=16.:
+		batch_origin=center
 		droplet_batch.custom_aabb = AABB(Vector3(center.x - 70.0, -3.0, center.z - 70.0), Vector3(140.0, 24.0, 140.0))
 		impacts.follow(droplet_batch.custom_aabb)
 

@@ -37,6 +37,7 @@ float shaft(vec3 p, vec3 eye, vec2 gap, float width) {
 	ramp *= 1.-smoothstep(9.,17.,altitude);
 	vec2 x = delta - ray*along;
 	float u = dot(x,x)/(width*width);
+	if (u>7. || ramp<=0.) return 0.;
 	// Softer envelope and two narrow streaks left by the broken canopy.
 	float streak = dot(x,vec2(1.,-.45))/width;
 	float penumbra = exp(-u*1.45);

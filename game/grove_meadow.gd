@@ -127,8 +127,10 @@ func _add(key: String, at: Vector3, scale: Vector3, tint := Color.WHITE, tilt :=
 		exposure = lerpf(.43, .9, light) * (.42+.58*open_sky)
 	tint = Color(tint.r*exposure, tint.g*exposure, tint.b*exposure, 1.0)
 	# Cull whole bands beyond the camera instead of drawing the full valley.
-	if key.begins_with("reed"):
+	if key.begins_with("reed") or key.begins_with("grass"):
 		key += ":" + str(floori((at.x+5.)/10.)) + ":" + str(floori((at.z+6.)/12.))
+	elif key.begins_with("bush") or key.begins_with("shrub") or key.begins_with("rock"):
+		key += ":" + str(floori((at.x+7.)/14.)) + ":" + str(floori((at.z+7.)/14.))
 	else:
 		key += ":" + str(floori((at.x + 9.0) / 18.0))
 	if not groups.has(key):

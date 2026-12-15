@@ -51,10 +51,13 @@ void vertex() {
 	float h = clamp(VERTEX.y / height, 0.0, 1.0);
 	float t = TIME * 1.7 + world.x * 0.21 + world.z * 0.17;
 	vec3 push = vec3(sin(t) + 0.4 * sin(t * 2.3 + 1.0), 0.0, cos(t * 0.8) * 0.6) * sway * h * h;
-	VERTEX += (inverse(mat3(MODEL_MATRIX)) * push);
+	// Plants have orthogonal (possibly scaled) axes. Reuse reciprocal squared lengths.
+	mat3 axes=mat3(MODEL_MATRIX);
+	vec3 inv_size=1./max(vec3(.00000001),vec3(dot(axes[0],axes[0]),dot(axes[1],axes[1]),dot(axes[2],axes[2])));
+	VERTEX += (push*axes)*inv_size;
 	// Inside the canopy is darker than its rim.
 	shade = mix(0.72, 1.0, h);
-	NORMAL = normalize(mix(NORMAL, inverse(mat3(MODEL_MATRIX)) * vec3(0.0, 1.0, 0.0), lean_up));
+	NORMAL = normalize(mix(NORMAL, (vec3(0.,1.,0.)*axes)*inv_size, lean_up));
 }
 void fragment() {
 	vec4 a = texture(albedo_map, UV);

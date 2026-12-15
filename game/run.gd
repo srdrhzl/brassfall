@@ -693,7 +693,7 @@ func _warm_effects() -> void:
 	casings.eject(_ejection_port(false), false, Vector3.ZERO)
 	_process_projectiles(1.0 / 60.0)
 	for kind in 3:
-		var victim := _create_fighter(false)
+		var victim := _create_fighter(false,false,kind)
 		victim.position = spot + Vector3(-2.0 + 2.0 * kind, 0.0, -2.5)
 		if victim.zombie_rig == null:
 			victim.free()
@@ -738,6 +738,7 @@ func _warm_effects() -> void:
 	if echo_trail.enabled and mode == "survival":
 		echo_trail.warm(self, spot)
 	for frame in 3:
+		if frame==1: gun_vfx._process(.17)
 		RenderingServer.force_draw(true, 1.0 / 60.0)
 	echo_trail.reset()
 	for node in temporary:
@@ -4052,7 +4053,10 @@ func _process_effects(delta: float) -> void:
 		effect.time -= delta
 		var node: Node3D = effect.node
 		if effect.time <= 0.0:
-			node.queue_free()
+			if effect.kind=="tracer":
+				projectile_fx.release_tracer(node as ProjectileFX.Tracer)
+			else:
+				node.queue_free()
 			effects.remove_at(i)
 		elif effect.kind == "tracer":
 			var tracer := node as ProjectileFX.Tracer

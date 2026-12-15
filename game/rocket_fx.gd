@@ -777,6 +777,8 @@ func _process(delta: float) -> void:
 
 
 func _advance(layer: Layer, delta: float) -> void:
+	if layer.puffs.is_empty() and layer.multimesh.visible_instance_count == 0:
+		return
 	var live := 0
 	var data := layer.buffer
 	for index in range(layer.puffs.size() - 1, -1, -1):
