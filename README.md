@@ -1,4 +1,19 @@
-# Brassfall v22.1 · Yitik Muhafız ve Ayaz Surları
+# Brassfall v23.0 · Zombi ödülleri ve Ejder Nefesi
+
+Güçlendirmeler yalnızca ekranda görünen ve ulaşılabilen bir zombinin öldüğü yerde belirebilir. Dalga başında 3–6 saniye, düşüşler arasında 9–15 saniyelik rastgele bir bekleme vardır. Süre dolunca ilk uygun ölümde şans %24 olur. Her başarısız deneme şansı 7,5 puan artırır. Altıncı uygun ölüm ödülü garantiler. Ödülü almak için sekiz saniye içinde üzerinden geç.
+
+Hayatta kalmada sekiz güçlendirme karışık sırayla çıkar. Hepsi görülmeden aynı tür tekrar düşmez. Yeni dalga sırayı sıfırlamaz. Şifa Dalgası sekiz saniyede en fazla 40 can verir. Çifte Puan 12 saniye boyunca zombi puanlarını ikiye katlar. Yetenek Kartı bir ek seçim kazandırır. **Q** veya oyun kolunda **Select** ile istediğin zaman seçebilirsin. Hikâye modunda kart düşmez.
+
+20 yetenek ilk yedi seçimde görünür. Aynı oturumda tekrar başladığında ilk elde bir önceki açılışın kartları çıkmaz. Ejder Nefesi hareketli alev ve kıvılcımlar kullanır. Normal atışların görüntüsü korunur.
+
+Ödül ve alev testlerini boş bir test profiliyle çalıştırın.
+
+```sh
+godot --headless --audio-driver Dummy --path . --script res://tests/tur19/rewards23.gd
+godot --headless --audio-driver Dummy --fixed-fps 60 --path . --script res://tests/tur19/dragon23.gd
+```
+
+## Brassfall v22.1 · Yitik Muhafız ve Ayaz Surları
 
 Harita seçiminde yalnızca Yitik Muhafız ve Ayaz Surları bulunur. Yeni oyuncular ve kaldırılan bir haritayı seçmiş oyuncular Yitik Muhafız ile başlar. Geçerli harita ve dalga tercihleri korunur. Hikâye bölümleri kendi sahne düzenlerini kullanır.
 

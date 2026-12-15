@@ -211,7 +211,7 @@ class Projectile:
 	var position: Vector3
 	# Dragon's breath: a burning round that sets walkers alight.
 	var dragon := false
-	var flame_clock := 0.0
+	var flame_gap := 0.0
 	var segment_origin: Vector3
 	# For its first moments a round's trace starts at the barrel tip as the gun recoils and moves,
 	# like the muzzle flash, so pellets always leave from the middle of the flame.
@@ -1476,16 +1476,14 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 	projectile.pellet = index
 	projectile.pellet_count = count
 	projectile.dragon = power_ups != null and power_ups.active(PowerUps.Kind.DRAGON)
-	if not rifle or index == 0:
+	if not projectile.dragon and (not rifle or index == 0):
 		projectile.tracer = projectile_fx.add_tracer(muzzle, false, index == 0)
 		projectile.tracer.anchor = muzzle_marker
 		projectile.tracer.anchor_left = GunVfx.FLASH_FOLLOW
 		if _is_shotgun(loadout) or _is_rifle(loadout):
 			projectile.tracer.max_tail = PELLET_TRACE_LENGTH
-		if projectile.dragon:
-			projectile_fx.ignite(projectile.tracer)
-	if index == 0 and not (_is_shotgun(loadout) or _is_rifle(loadout)):
-		combat_glow.begin_projectile(projectile.tracer.get_instance_id(), muzzle, direction, rifle, true)
+		if index == 0 and not (_is_shotgun(loadout) or _is_rifle(loadout)):
+			combat_glow.begin_projectile(projectile.tracer.get_instance_id(), muzzle, direction, rifle, true)
 	projectiles.append(projectile)
 
 
@@ -1499,11 +1497,6 @@ func _process_projectiles(delta: float) -> void:
 			if not _advance_rocket(projectile, flight):
 				projectiles.remove_at(index)
 			continue
-		if projectile.dragon:
-			projectile.flame_clock -= flight
-			if projectile.flame_clock <= 0.0:
-				projectile.flame_clock = 0.03 if projectile.pellet_count == 1 else 0.06
-				rocket_fx.flame_lick(projectile.position, projectile.direction)
 		var remaining_time := flight
 		while remaining_time > 0.0:
 			var speed := projectile.speed
@@ -1569,6 +1562,10 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 		step = beast.t
 		target = null
 	projectile.position = start + direction * step
+	if projectile.dragon:
+		# Draw only the sweep actually completed, including clipped and deflected segments.
+		projectile.flame_gap = rocket_fx.dragon_segment(start, direction, step, projectile.traveled,
+			projectile.pellet, projectile.flame_gap, camera)
 	projectile.traveled += step
 	if projectile.tracer != null:
 		if projectile.anchor_time > 0.0 and not projectile.ricocheted and is_instance_valid(projectile.anchor):
@@ -2518,7 +2515,7 @@ func _play_hit(fighter: Fighter) -> void:
 func _prepare_wave() -> void:
 	echo_trail.reset()
 	second_pulse.prepare(self)
-	# A stage brings every power-up once: each survival wave, each story chapter.
+	# Keep the same reward rotation and cooldown across waves.
 	if power_ups != null and (mode == "survival" or wave == 1):
 		power_ups.begin_stage()
 	wave_spawned = 0
@@ -3307,6 +3304,10 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 	if mode == "survival" and kill_count % 10 == 0:
 		_show_feedback("SÜRÜ YOĞUNLUĞU ×%.1f" % _intensity())
 	var gained: int = Survival.kill_points(wave) if mode == "survival" else (180 if enemy.officer else 100)
+	if power_ups != null:
+		if power_ups.active(PowerUps.Kind.DOUBLE_SCORE):
+			gained *= 2
+		power_ups.on_zombie_killed(enemy.global_position)
 	score += gained
 	if head:
 		headshots += 1

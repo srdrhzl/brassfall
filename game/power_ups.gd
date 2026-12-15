@@ -1,24 +1,23 @@
 extends Node3D
-## Power-ups: tokens that appear out of nothing near the player, glow and spin in place for
-## five seconds and vanish unless walked over. Each grants a timed effect the run asks about:
-## bullet time, a shield bubble, a mass freeze, dragon's breath rounds or an artillery barrage.
+## Automatic tokens drop at accessible zombie deaths. The rotation survives wave changes.
+## Manual spawns are separate so scripted effects never draw from the random pool.
 
 const PerkIcons := preload("res://game/perk_icons.gd")
 const Synth := preload("res://game/synth.gd")
 const FireFx := preload("res://game/fire_fx.gd")
 
-enum Kind { BULLET_TIME, SHIELD, FREEZE, DRAGON, ARTILLERY }
+enum Kind { BULLET_TIME, SHIELD, FREEZE, DRAGON, ARTILLERY, MEND, DOUBLE_SCORE, PERK }
 
-const IDS := ["pu_bullettime", "pu_shield", "pu_freeze", "pu_dragon", "pu_artillery"]
-const NAMES := ["AĞIR ÇEKİM", "KALKAN", "TOPLU FELÇ", "EJDER NEFESİ", "TOPÇU ATEŞİ"]
-const COLORS := [Color("#8fb8ff"), Color("#5fe0ff"), Color("#bfe9ff"), Color("#ff7a2a"), Color("#ff4a4a")]
-const DURATIONS := [6.0, 6.0, 4.0, 10.0, 10.0]
-const TOKEN_LIFE := 5.0
+const IDS := ["pu_bullettime", "pu_shield", "pu_freeze", "pu_dragon", "pu_artillery", "pu_mend", "pu_double", "pu_perk"]
+const NAMES := ["AĞIR ÇEKİM", "KALKAN", "TOPLU FELÇ", "EJDER NEFESİ", "TOPÇU ATEŞİ", "ŞİFA DALGASI", "ÇİFTE PUAN", "YETENEK KARTI"]
+const COLORS := [Color("#8fb8ff"), Color("#5fe0ff"), Color("#bfe9ff"), Color("#ff7a2a"), Color("#ff4a4a"), Color("#52edac"), Color("#ffcc53"), Color("#ca97ff")]
+const DURATIONS := [6.0, 6.0, 4.0, 10.0, 10.0, 8.0, 12.0, 0.0]
+const TOKEN_LIFE := 8.0
 const PICK_REACH := 1.5
-## Every stage (a survival wave, a story chapter) brings each power-up once, in this order.
-const ORDER := [Kind.BULLET_TIME, Kind.SHIELD, Kind.FREEZE, Kind.DRAGON, Kind.ARTILLERY]
-const STAGE_FIRST := 5.0
-const STAGE_GAP := 9.0
+const MIN_GAP := 9.0
+const MAX_GAP := 15.0
+const MAX_DRY_KILLS := 6
+const HEAL_PER_SECOND := 5
 ## Enemies run at this share of real time in bullet time.
 const SLOW := 0.28
 ## Bullet time: rounds fly this fast (m/s) so they can be watched, rockets at this share.
@@ -40,12 +39,15 @@ const MARKER_COLORS := [Color(1.0, 0.25, 0.2), Color(1.0, 0.55, 0.1), Color(0.75
 var run: Node3D
 var rng: RandomNumberGenerator
 var tokens: Array[Dictionary] = []
-var timers := [0.0, 0.0, 0.0, 0.0, 0.0]
-var spawn_clock := 0.0
-var next_spawn := STAGE_FIRST
-## Power-ups still to come this stage, and whether they come on their own (tests turn it off).
-var queue: Array[int] = []
-var stage := 0
+var timers := PackedFloat32Array()
+var drop_rng := RandomNumberGenerator.new()
+var drop_delay := 0.0
+var dry_kills := 0
+var remaining_kinds: Array[int] = []
+var last_kind := -1
+# Session-only memory keeps an immediate restart from repeating the opening reward.
+static var previous_opener := -1
+static var previous_drop := -1
 var auto_spawn := true
 ## 0..1: how far into bullet time the world is.
 var slow_blend := 0.0
@@ -69,6 +71,8 @@ var ice_mesh: CapsuleMesh
 func setup(owner_run: Node3D, random: RandomNumberGenerator, hud_root: Control) -> void:
 	run = owner_run
 	rng = random
+	timers.resize(IDS.size())
+	drop_rng.seed = hash([random.seed, "power_up_drops"])
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	for index in IDS.size():
 		icons.append(_icon_texture(index))
@@ -151,27 +155,72 @@ func projectile_time(speed: float, rocket: bool) -> float:
 	return lerpf(1.0, slow, slow_blend)
 
 
-## A new stage: every power-up comes once more, in order.
+## A stage can postpone a drop, never schedule one or refill the rotation.
 func begin_stage() -> void:
-	queue.assign(ORDER)
-	stage += 1
-	spawn_clock = 0.0
-	next_spawn = STAGE_FIRST
+	drop_delay = maxf(drop_delay, drop_rng.randf_range(3.0, 6.0))
+
+
+func _draw_kind() -> int:
+	if remaining_kinds.is_empty():
+		for kind in IDS.size():
+			if kind != Kind.PERK or run.perks != null:
+				remaining_kinds.append(kind)
+	var choices: Array[int] = []
+	for kind in remaining_kinds:
+		if active(kind) or kind == last_kind:
+			continue
+		if last_kind < 0 and (kind == previous_opener or kind == previous_drop):
+			continue
+		choices.append(kind)
+	if choices.is_empty():
+		return -1
+	var chosen := choices[drop_rng.randi_range(0, choices.size() - 1)]
+	remaining_kinds.erase(chosen)
+	if last_kind < 0:
+		previous_opener = chosen
+	last_kind = chosen
+	previous_drop = chosen
+	return chosen
+
+
+## Only a confirmed zombie death can roll. Invalid kills never spend a reward.
+func on_zombie_killed(at: Vector3) -> bool:
+	if not auto_spawn or run.ended or run.player.hp <= 0 or run.wave_delay > 0.0:
+		return false
+	if drop_delay > 0.0 or not tokens.is_empty() or run.waiting_relay or run.extracting:
+		return false
+	at.y = 0.0
+	if not at.is_finite() or run.player.global_position.distance_squared_to(at) > 14.0 * 14.0:
+		return false
+	if not run.camera.is_position_in_frustum(at + Vector3.UP) or not run.can_reach_pickup(at):
+		return false
+	# First chance 24%, rising on dry rolls. At most five eligible misses.
+	if dry_kills < MAX_DRY_KILLS - 1 and drop_rng.randf() >= 0.24 + 0.075 * dry_kills:
+		dry_kills += 1
+		return false
+	var kind := _draw_kind()
+	if kind < 0:
+		return false
+	dry_kills = 0
+	drop_delay = drop_rng.randf_range(MIN_GAP, MAX_GAP)
+	spawn(kind, at)
+	return true
 
 
 func advance(delta: float) -> void:
 	if run.ended:
 		return
+	drop_delay = maxf(0.0, drop_delay - delta)
 	for kind in timers.size():
 		if timers[kind] > 0.0:
+			var before := ceili(timers[kind])
 			timers[kind] = maxf(0.0, timers[kind] - delta)
+			if kind == Kind.MEND and run.player.hp > 0:
+				var ticks := before - ceili(timers[kind])
+				if ticks > 0:
+					run.player.hp = mini(100, run.player.hp + HEAL_PER_SECOND * ticks)
 			if timers[kind] == 0.0:
 				_ended(kind)
-	spawn_clock += delta
-	if auto_spawn and not queue.is_empty() and spawn_clock >= next_spawn and not run.enemies.is_empty() and tokens.size() < 2:
-		spawn_clock = 0.0
-		next_spawn = STAGE_GAP
-		spawn(queue.pop_front(), _spawn_point())
 	_tend_tokens(delta)
 	_tend_ice(delta)
 	_tend_shield(delta)
@@ -209,22 +258,9 @@ func warm_nodes(at: Vector3) -> Array[Node]:
 	(made[-1] as Node3D).global_position = at + Vector3(0.0, 1.5, -1.5)
 	run.rocket_fx.marker_smoke(at, MARKER_COLORS[1])
 	run.rocket_fx.tinted_wisp(at + Vector3.UP, Color(0.45, 0.95, 0.2))
-	run.rocket_fx.flame_lick(at + Vector3.UP, Vector3.FORWARD)
+	run.rocket_fx.dragon_segment(at + Vector3.UP, Vector3.FORWARD, 0.2, 0.0, 0, 0.0, run.camera)
 	grade.visible = true
 	return made
-
-
-# Somewhere open within sight, a few strides from the player.
-func _spawn_point() -> Vector3:
-	var home: Vector3 = run.player.global_position
-	for attempt in 10:
-		var angle := rng.randf_range(0.0, TAU)
-		var at := home + Vector3(cos(angle), 0.0, sin(angle)) * rng.randf_range(3.5, 8.0)
-		at.y = 0.0
-		if run.can_reach_pickup(at):
-			return at
-	# If cornered by obstacles, give the token at the player's feet.
-	return home
 
 
 ## A token rises out of a flash at `at`.
@@ -320,7 +356,7 @@ func _tend_tokens(delta: float) -> void:
 		if remaining < 1.5:
 			token.visible = fposmod(age * (6.0 if remaining > 0.6 else 12.0), 1.0) < 0.62
 		var reach := Vector2(hero.x - token.global_position.x, hero.z - token.global_position.z).length()
-		if reach < PICK_REACH and run.player.hp > 0:
+		if age >= 0.25 and reach < PICK_REACH and run.player.hp > 0:
 			tokens.erase(entry)
 			token.queue_free()
 			_activate(int(entry.kind))
@@ -331,8 +367,19 @@ func _tend_tokens(delta: float) -> void:
 
 
 func _activate(kind: int) -> void:
-	timers[kind] = DURATIONS[kind]
-	run._show_feedback("%s · %d sn" % [NAMES[kind], int(DURATIONS[kind])])
+	if kind == Kind.PERK:
+		if run.perks == null:
+			return
+		run.perks.pending += 1
+		run._show_feedback("+1 YETENEK KARTI  ·  %s ile seç" % ("Select" if run.using_pad else "Q"))
+	else:
+		timers[kind] = DURATIONS[kind]
+		var detail: String = NAMES[kind]
+		if kind == Kind.MEND:
+			detail = "ŞİFA DALGASI  ·  +5 can/sn"
+		elif kind == Kind.DOUBLE_SCORE:
+			detail = "ZOMBİ PUANI ×2"
+		run._show_feedback("%s · %d sn" % [detail, int(DURATIONS[kind])])
 	if run.hud_fx != null:
 		run.hud_fx.popup(run.player.global_position + Vector3.UP * 2.2, NAMES[kind], COLORS[kind], true)
 	_play(Synth.power_up_take(), -5.0)

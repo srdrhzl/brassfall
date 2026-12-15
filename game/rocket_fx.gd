@@ -9,6 +9,9 @@ const RPG7 := preload("res://game/rpg7.gd")
 
 const MAX_SMOKE := 900
 const MAX_FIRE := 220
+# Dragon has a dedicated draw and budget. It cannot evict another effect.
+const MAX_BREATH := 420
+const BREATH_BUDGET := 160
 # Spacing of trail particles along the flight path, in metres.
 const SMOKE_SPACING := 0.13
 const FIRE_SPACING := 0.16
@@ -64,6 +67,53 @@ void fragment() {
 }
 """
 
+# Use the full 2:1 proportions of each animated flame. Mix the hot core over the
+# terrain instead of adding it to white snow. Thin glowing embers share this draw.
+const BREATH_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled, world_vertex_coords;
+
+uniform sampler2D sheet : source_color, filter_linear, repeat_disable;
+uniform vec2 grid;
+varying vec4 tint;
+varying vec2 cell;
+varying float spark;
+varying vec2 phase;
+
+void vertex() {
+	vec3 origin = MODEL_MATRIX[3].xyz;
+	float c = cos(INSTANCE_CUSTOM.y);
+	float s = sin(INSTANCE_CUSTOM.y);
+	spark = INSTANCE_CUSTOM.w;
+	phase = origin.xz * vec2(3.79, 5.13) + vec2(origin.y * 7.03);
+	float aspect = mix(0.64, 0.21, spark);
+	vec2 corner = vec2((UV.x - 0.5) * aspect, mix(0.78, 0.50, spark) - UV.y);
+	vec2 turn = mat2(vec2(c, s), vec2(-s, c)) * corner * INSTANCE_CUSTOM.x;
+	VERTEX = origin + INV_VIEW_MATRIX[0].xyz * turn.x + INV_VIEW_MATRIX[1].xyz * turn.y;
+	tint = COLOR;
+	cell = vec2(mod(INSTANCE_CUSTOM.z, grid.x), floor(INSTANCE_CUSTOM.z / grid.x));
+}
+
+void fragment() {
+	vec2 st = UV * 2.0 - 1.0;
+	if (spark > 0.5) {
+		ALBEDO = tint.rgb;
+		ALPHA = tint.a * (1.0 - smoothstep(0.18, 1.0, dot(st, st)));
+	} else {
+		// Break up the bases of neighbouring tongues as the plume spreads.
+		vec2 uv = UV;
+		uv.x += sin(phase.x + uv.y * 13.0 + TIME * 9.0) * 0.037
+				+ sin(phase.y + uv.y * 26.0 - TIME * 17.0) * 0.018;
+		uv.y += sin(phase.y + uv.x * 9.0 + TIME * 11.0) * 0.063;
+		vec4 f = texture(sheet, (cell + clamp(uv, vec2(0.01), vec2(0.99))) / grid);
+		float soft = 1.0 - smoothstep(0.77, 1.0, max(abs(st.x), abs(st.y)));
+		vec3 hot = f.rgb * vec3(1.66, 1.19, 0.83);
+		ALBEDO = min(vec3(1.0), hot * tint.rgb);
+		ALPHA = clamp(f.a * tint.a * soft * 1.18, 0.0, 1.0);
+	}
+}
+"""
+
 const CELL_SHADER := """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
@@ -98,6 +148,7 @@ void fragment() {
 
 
 class Puff:
+	var ember := false
 	var position := Vector3.ZERO
 	var velocity := Vector3.ZERO
 	var drag := 1.0
@@ -156,6 +207,9 @@ class Glow:
 var random := RandomNumberGenerator.new()
 var smoke: Layer
 var fire: Layer
+var breath: Layer
+var breath_rng := RandomNumberGenerator.new()
+var breath_left := BREATH_BUDGET
 var flights: Array[Flight] = []
 var bursts: Array[Burst] = []
 var glows: Array[Glow] = []
@@ -173,6 +227,8 @@ func setup(fire_fx: Node3D, rng: RandomNumberGenerator, floor_y: float) -> void:
 	fire_sheet = fire_fx.small.texture
 	smoke = _layer(MAX_SMOKE, smoke_sheet, Vector2(8, 8), false)
 	fire = _layer(MAX_FIRE, fire_sheet, Vector2(5, 5), true)
+	breath_rng.seed = hash(str(rng.seed) + "dragon")
+	breath = _layer(MAX_BREATH, fire_fx.flame.texture, fire_fx.flame.grid, false, BREATH_SHADER)
 	cells_mesh = honeycomb_mesh()
 	preview = MeshInstance3D.new()
 	preview.mesh = cells_mesh
@@ -183,7 +239,7 @@ func setup(fire_fx: Node3D, rng: RandomNumberGenerator, floor_y: float) -> void:
 	add_child(preview)
 
 
-func _layer(limit: int, sheet: Texture2D, grid: Vector2, additive: bool) -> Layer:
+func _layer(limit: int, sheet: Texture2D, grid: Vector2, additive: bool, source := PUFF_SHADER) -> Layer:
 	var layer := Layer.new()
 	layer.limit = limit
 	var quad := QuadMesh.new()
@@ -196,14 +252,17 @@ func _layer(limit: int, sheet: Texture2D, grid: Vector2, additive: bool) -> Laye
 	layer.multimesh.visible_instance_count = 0
 	layer.buffer.resize(limit * 20)
 	var shader := Shader.new()
-	shader.code = PUFF_SHADER.replace("BLEND", "blend_add" if additive else "blend_mix")
+	shader.code = source.replace("BLEND", "blend_add" if additive else "blend_mix")
 	var material := ShaderMaterial.new()
 	material.shader = shader
 	material.set_shader_parameter("sheet", sheet)
 	material.set_shader_parameter("grid", grid)
-	material.set_shader_parameter("shade_bottom", 0.0 if additive else 1.0)
-	material.set_shader_parameter("recolor", 0.0 if additive else 1.0)
-	material.render_priority = 2 if additive else 1
+	if source == PUFF_SHADER:
+		material.set_shader_parameter("shade_bottom", 0.0 if additive else 1.0)
+		material.set_shader_parameter("recolor", 0.0 if additive else 1.0)
+		material.render_priority = 2 if additive else 1
+	else:
+		material.render_priority = 3
 	var node := MultiMeshInstance3D.new()
 	node.multimesh = layer.multimesh
 	node.material_override = material
@@ -518,7 +577,78 @@ func tinted_wisp(at: Vector3, color: Color, size := 1.0) -> void:
 	puff.cool_time = 0.5
 
 
-## A lick of flame left behind a dragon's breath round.
+## Sample the actual path at irregular distances. Carry the next gap between
+## physics steps so even a slow-motion shot cannot pile up particles in one spot.
+func dragon_segment(start: Vector3, direction: Vector3, distance: float, traveled: float,
+		pellet: int, gap: float, camera: Camera3D) -> float:
+	if breath == null or breath_left == 0 or distance <= 0.0:
+		return gap
+	var scale := clampf(camera.size / 20.0, 1.0, 1.45)
+	var end := minf(distance, 30.0 * scale - traveled)
+	if end <= 0.0:
+		return 0.0
+	var primary := pellet == 0
+	# A few brief pools of warm light follow the flame. Never light each pellet.
+	if primary and glows.size() < 6:
+		for mark in [1.5, 4.8, 8.5]:
+			if traveled <= mark and traveled + end > mark:
+				_glow(start + direction * (mark - traveled), 2.6, 3.8, 0.19)
+				glows[-1].light.light_color = Color(1.0, 0.46, 0.11)
+	if traveled == 0.0 and not primary:
+		gap = breath_rng.randf_range(0.65, 2.8)
+	var local := camera.global_basis.inverse() * direction
+	var back := Vector2(-local.x, -local.y).normalized()
+	var spin := wrapf(back.angle() - PI * 0.5, -PI, PI)
+	var side := direction.cross(Vector3.UP).normalized()
+	while gap < end and breath_left > 0:
+		var along := traveled + gap
+		var strength := 1.0 - smoothstep(12.0 * scale, 30.0 * scale, along)
+		var scatter := minf(0.46, 0.035 + along * 0.054) * (0.65 if primary else 1.0)
+		var at := start + direction * gap + side * breath_rng.randf_range(-scatter, scatter)
+		at.y += breath_rng.randf_range(-scatter, scatter)
+		var ember := not primary and breath_rng.randf() < 0.58
+		var size := scale * lerpf(0.54, 1.0, strength) * minf(1.0, 0.64 + along * 0.13)
+		var delay := minf(0.055, gap * 0.003)
+		_breath_puff(at, direction, spin, size * (1.0 if primary else 0.68), strength, delay, ember)
+		if primary and breath_left > 0 and breath_rng.randf() < 0.38:
+			_breath_puff(at, direction, spin, scale, strength, delay, true)
+		gap += (breath_rng.randf_range(0.115, 0.390) if primary else breath_rng.randf_range(1.45, 3.15)) * scale
+	return maxf(0.0, gap - distance)
+
+
+func _breath_puff(at: Vector3, direction: Vector3, spin: float, scale: float, strength: float,
+		delay: float, ember: bool) -> void:
+	var p := Puff.new()
+	p.position = at
+	p.ember = ember
+	p.age = -delay
+	p.fade_in = 0.0
+	p.peak = strength * breath_rng.randf_range(0.86, 1.0)
+	p.frame = breath_rng.randi_range(0, 63)
+	p.fps = breath_rng.randf_range(26.0, 44.0)
+	p.spin = spin * breath_rng.randf_range(0.81, 1.14) + breath_rng.randf_range(-0.55, 0.55)
+	p.spin_rate = -p.spin * breath_rng.randf_range(1.3, 3.6)
+	p.drag = 4.8
+	p.growth = -1.0
+	p.grow = 0.35
+	p.life = breath_rng.randf_range(0.20, 0.35)
+	p.size = scale * breath_rng.randf_range(1.32, 2.78)
+	p.velocity = direction * breath_rng.randf_range(0.6, 2.7) + Vector3.UP * breath_rng.randf_range(1.3, 3.1)
+	p.color = Color(1.0, breath_rng.randf_range(0.73, 1.0), breath_rng.randf_range(0.48, 0.98))
+	p.cooled = Color(1.0, 0.53, 0.22)
+	p.cool_time = 0.17
+	if ember:
+		p.life = breath_rng.randf_range(0.24, 0.48)
+		p.size = scale * breath_rng.randf_range(0.12, 0.33)
+		p.velocity = direction * breath_rng.randf_range(2.0, 8.0) + Vector3(
+			breath_rng.randf_range(-3.0, 3.0), breath_rng.randf_range(0.5, 6.5), breath_rng.randf_range(-3.0, 3.0))
+		p.spin_rate = breath_rng.randf_range(-4.0, 4.0)
+		p.cooled = Color(1.0, 0.34, 0.05)
+	_add(breath, p)
+	breath_left -= 1
+
+
+## Small flame used by perk combos.
 func flame_lick(at: Vector3, direction: Vector3) -> void:
 	var puff := _fire(at + _scatter(0.03))
 	puff.velocity = -direction * random.randf_range(0.5, 1.2) + Vector3.UP * random.randf_range(0.3, 0.8)
@@ -591,6 +721,9 @@ func _process(delta: float) -> void:
 		_emit_trail(flight, delta)
 	_advance(smoke, delta)
 	_advance(fire, delta)
+	breath_left = BREATH_BUDGET
+	if not breath.puffs.is_empty():
+		_advance(breath, delta)
 	for index in range(bursts.size() - 1, -1, -1):
 		var burst := bursts[index]
 		burst.age += delta
@@ -616,6 +749,8 @@ func _advance(layer: Layer, delta: float) -> void:
 		if puff.age >= puff.life:
 			layer.puffs.remove_at(index)
 	for puff in layer.puffs:
+		if puff.age < 0.0:
+			continue
 		puff.velocity *= exp(-puff.drag * delta)
 		puff.position += (puff.velocity + WIND * 0.4) * delta
 		puff.spin += puff.spin_rate * delta
@@ -629,7 +764,7 @@ func _advance(layer: Layer, delta: float) -> void:
 		data[base + 4] = 0.0; data[base + 5] = 1.0; data[base + 6] = 0.0; data[base + 7] = puff.position.y
 		data[base + 8] = 0.0; data[base + 9] = 0.0; data[base + 10] = 1.0; data[base + 11] = puff.position.z
 		data[base + 12] = tint.r; data[base + 13] = tint.g; data[base + 14] = tint.b; data[base + 15] = fade
-		data[base + 16] = scale; data[base + 17] = puff.spin; data[base + 18] = floorf(frame); data[base + 19] = 0.0
+		data[base + 16] = scale; data[base + 17] = puff.spin; data[base + 18] = floorf(frame); data[base + 19] = 1.0 if puff.ember else 0.0
 		live += 1
 	layer.buffer = data
 	layer.multimesh.buffer = data
@@ -648,7 +783,8 @@ func clear() -> void:
 	for glow in glows:
 		glow.light.queue_free()
 	glows.clear()
-	for layer in [smoke, fire]:
+	breath_left = BREATH_BUDGET
+	for layer in [smoke, fire, breath]:
 		if layer != null:
 			layer.puffs.clear()
 			layer.multimesh.visible_instance_count = 0
