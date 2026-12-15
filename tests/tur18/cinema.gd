@@ -43,6 +43,9 @@ func _test() -> void:
 	check(r.get_node("Film").layer < r.hit_vignette.get_canvas_layer_node().layer, "grade below HUD")
 	check(get_viewport().msaa_3d == Viewport.MSAA_4X, "Ultra AA")
 	check(is_equal_approx(get_viewport().mesh_lod_threshold, 0.55), "Ultra fine detail")
+	var veil = r.camera.get_node("UltraLight")
+	check(veil.mesh.material.get_shader_parameter("woodland") == true, "canopy scattering")
+	check(veil.mesh.material.render_priority < 0 and veil.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "shading before particles")
 	check(c.grade.get_shader_parameter("clarity") == true, "Grove detail pass")
 	check(r.crowd_tactics and r.echo_trail.enabled and r.nemesis_enabled, "optional rules")
 	r.wave = 3
@@ -88,11 +91,17 @@ func _test() -> void:
 	main._remove_run()
 	check(get_viewport().msaa_3d == original_msaa, "viewport restored")
 	await get_tree().process_frame
+	main.settings.quality = 1
+	main._start()
+	check(not main.run.camera.has_node("UltraLight") and main.run.cinema.grade != null, "Balanced keeps standard film")
+	main._remove_run()
+	await get_tree().process_frame
 	main.settings.quality = 0
 	main.settings.camera = false
 	main._start()
 	r = main.run
 	var light := r.get_node("LostGuardian").find_children("*", "DirectionalLight3D", true, false)[0] as DirectionalLight3D
+	check(not r.camera.has_node("UltraLight"), "no depth pass in Performance")
 	check(not light.shadow_enabled and r.cinema.grade == null and r.field_events.rig == null, "performance preset")
 	check(r.cinema.feet.visible_instance_count > 0 and not r.cinema.enabled, "contact shadows remain")
 	r.set_physics_process(false)

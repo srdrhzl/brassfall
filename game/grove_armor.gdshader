@@ -38,7 +38,7 @@ void fragment() {
 	float knee = (1.-smoothstep(-5.6,-3.9,p.x))*smoothstep(2.,4.7,p.z);
 	float growth = .17*normal.y+.29*cover.g+.50*m.a+.19*detail.a-.06*rim;
 	growth += .051*max(0.,3.1-p.y) + .22*COLOR.a;
-	float green = smoothstep(.677,.785,growth);
+	float green = smoothstep(.64,.758,growth + .12*(detail.a-.44));
 	float base = COLOR.r;
 	vec3 metal = mix(vec3(.343,.399,.431),vec3(.48,.39,.31),COLOR.g);
 	metal = mix(metal, vec3(.42,.28,.19), .92*patina);
@@ -70,6 +70,10 @@ void fragment() {
 	float shine = smoothstep(.33,.72,wear+rim*.21)*sun;
 	float exposed = (.63+.37*normal.y)*(1.-.59*back*smoothstep(2.17,2.84,head));
 	float glint = shine * exposed * (1.-green) * (1.-patina*.63);
+	// Broken, stippled patches of lichen collect on the upward-facing plates.
+	float bloom = smoothstep(.44,.58,.53*m.a+.47*cover.a+.08*normal.y);
+	float flecks = smoothstep(.39,.55,detail.r*.68+detail.a*.32);
+	metal = mix(metal, vec3(.42,.48,.24)*base, bloom*flecks*.73);
 	ALBEDO = metal*shade;
 	ROUGHNESS = clamp(.46+.27*patina+.31*green-.11*rim+.45*(grit.b-.68)+.12*(1.-base),.33,.94);
 	METALLIC = .58*(1.-.72*patina)*(1.-green);
@@ -84,6 +88,6 @@ void fragment() {
 	vec3 sky_dir = normalize(vec3(-.31,.76,.63));
 	float catchlight = max(0.,dot(normalize(normal+vec3(slopes.x,.0,slopes.y)),sky_dir));
 	float streak = pow(catchlight,15.)*(.29+.81*wear+.39*rim);
-	EMISSION += vec3(.87,.89,.86)*base*shade*(.56*glint+streak*exposed*(1.-green))*(1.-.52*slab);
+	EMISSION += vec3(.89,.85,.76)*base*shade*(.56*glint+streak*exposed*(1.-green))*(1.-.52*slab);
 }
 

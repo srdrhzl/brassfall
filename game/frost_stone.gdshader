@@ -93,4 +93,28 @@ void fragment() {
 	EMISSION = basalt * (.38*sky + .12*sky*sky + .047*worn) * ao * (1.-snow);
 	ROUGHNESS = mix(clamp(.74+.57*(micro.b-.68)-.13*worn,.44,.96),.67,snow);
 	SPECULAR = mix(.25,.16,snow);
+	// Thin rime on exposed lips. Streaks follow gravity on the wall face,
+	// while the causeway keeps its own footprint and paving masks.
+	float lip = (1.-step(.97,COLOR.g)) * smoothstep(.56,.81,COLOR.g) * smoothstep(.02,.50,n.y);
+	float glaze = smoothstep(.41,.61,drift.a*.35 + scuff.a*.42 + grain.a*.23);
+	float crust = lip * smoothstep(.28,.74,cover+.21*glaze) * (1.-snow);
+	float wet = smoothstep(.33,.61,grit*.51+drift.a*.49) * (1.-snow);
+	vec3 shelf = vec3(.44,.56,.67) * (.53+.58*grain.a);
+	ALBEDO = mix(ALBEDO, shelf, crust*.67);
+	// Side light catches the crystalline grain without filling dark mortar.
+	float bevel = smoothstep(.28,.65,relief+.24*(micro.r-.5));
+	EMISSION += vec3(.13,.177,.23) * ao * bevel * (.20+.80*sky) * (.42+.58*dark) * (1.-snow) * (1.-step(.97,COLOR.g));
+	ROUGHNESS = max(.36, ROUGHNESS-.20*wet);
+	SPECULAR += .10 * wet;
+	if (COLOR.a < .75) {
+		// Translucent impression in the opaque pass, with a pale grazing rim.
+		float fresnel = pow(1.-clamp(dot(base,VIEW),0.,1.), 2.);
+		float band = texture(ice,vec2(p.x*2.8+p.z*.8,p.y*.24)).a;
+		vec3 crystal = mix(vec3(.24,.32,.39),vec3(.71,.82,.87),band*.76+fresnel*.24);
+		ALBEDO = crystal * (.68+.48*sky);
+		NORMAL = normalize(mix(base,NORMAL,.21));
+		EMISSION = crystal * (.42 + .77*fresnel + .22*sky);
+		SPECULAR = .58;
+		ROUGHNESS = .24;
+	}
 }

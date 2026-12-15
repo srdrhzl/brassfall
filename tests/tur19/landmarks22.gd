@@ -40,6 +40,18 @@ func _grove(holder: Node3D) -> bool:
 		var z_max := -INF
 		var valid := true
 		var points: PackedVector3Array = item.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		if path == "SunkenAbbey":
+			check(item.mesh.get_surface_count() == 1, "portal batched with abbey")
+			check(points.size() < 330000, "abbey vertex budget")
+			var keystone := false
+			var clear := true
+			for p: Vector3 in points:
+				if absf(p.x-11.) < .52 and p.z > -4.97:
+					if p.y > 7.2 and p.y < 7.68:
+						keystone = true
+					if p.y > .65 and p.y < 3.6:
+						clear = false
+			check(keystone and clear, "projecting keystone over open doorway")
 		for v: Vector3 in points:
 			var p := item.global_transform * v
 			if not p.is_finite():
@@ -79,6 +91,29 @@ func _frost(holder: Node3D) -> bool:
 			front = minf(front,p.z)
 	check(is_finite(front) and front > 2.25, "relic off walkway")
 	check(skull.y > -3.0 and skull.z > 3.5, "skull above snow line")
+	var walls := arena.find_children("Basalt","MeshInstance3D",true,false)
+	check(walls.size() == 3, "three rampart segments")
+	var blocks: Mesh = walls[0].mesh
+	for wall in walls:
+		check(wall.mesh == blocks, "cached rampart geometry")
+	check(blocks.get_surface_count() == 1, "frost and masonry batched")
+	var data := blocks.surface_get_arrays(0)
+	var vertices: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+	var colors: PackedColorArray = data[Mesh.ARRAY_COLOR]
+	check(vertices.size() < 250000, "rampart vertex budget")
+	var nearest := INF
+	var icicles := 0
+	var powder := 0
+	for i in vertices.size():
+		if colors[i].a < .75:
+			icicles += 1
+		elif colors[i].g > .9 and colors[i].g < .97:
+			powder += 1
+		else:
+			continue
+		nearest = minf(nearest,absf(vertices[i].z))
+	check(icicles > 0 and powder > 0, "distinct ice and snow material channels")
+	check(is_finite(nearest) and nearest > 2.25, "ice and snow clear of walkway")
 	var tiles := arena.find_children("GlacierRavine","MeshInstance3D",true,false)
 	check(tiles.size() == 3, "three contiguous ravine segments")
 	var shared: Mesh = tiles[0].mesh
