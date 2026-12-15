@@ -28,8 +28,15 @@ void fragment() {
 	float up = smoothstep(.49,.74,axis.y*.26+grass.a*.54+crack.a*.54-grain*.16);
 	vec3 moss = mix(vec3(.081,.134,.066),vec3(.33,.44,.19),clamp(grass.g*2.8-.38,0.,1.));
 	float contact = .49+.51*smoothstep(.0,.73,p.y);
-	ALBEDO = mix(rock,moss,up*.89)*chips*contact;
+	// Mineral seams and worn ridges share a height field with the lichen.
+	float bed = dot(vec3(crack.a,dust.a,grain),vec3(.51,.31,.18));
+	float ridge = smoothstep(.46,.59,bed)*smoothstep(.26,.8,axis.y-.56*axis.x);
+	float seam = smoothstep(.27,.43,bed);
+	rock *= mix(.58,1.,seam);
+	rock += vec3(.18,.168,.125) * ridge;
+	float growth = clamp(up*.83+.29*(1.-seam)*grass.a,0.,1.);
+	ALBEDO = mix(rock,moss,growth)*chips*contact;
 	NORMAL_MAP = vec3(clamp(b+(detail.rg-.5)*.69,vec2(.05),vec2(.95)),1.);
 	ROUGHNESS = mix(clamp(.73+.48*(detail.b-.68),.52,.92),.92,up);
-	SPECULAR = .22;
+	SPECULAR = .22 + .16*ridge*(1.-growth);
 }

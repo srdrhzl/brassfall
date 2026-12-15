@@ -77,6 +77,18 @@ void fragment() {
 		vec3 v = mat3(VIEW_MATRIX) * bump;
 		NORMAL = normalize(NORMAL + (v-NORMAL*dot(v,NORMAL)) * mix(1.87,.83,moss));
 		EMISSION = ALBEDO * (.045 + .12 * rim) * (.47 + cut.a) * (1.-.64*moss);
+		// Warm reflected light on the ribbed inner vault. The back wall remains
+		// dark. Roll the bounce off with both distance and height.
+		float inside = smoothstep(-4.63,-2.94,porch)*(1.-smoothstep(-.54,.24,porch));
+		float bounce = inside * (1.-smoothstep(1.82,2.63,abs(pos.x-11.+porch*.22)));
+		bounce *= 1.-smoothstep(3.74,6.85,pos.y);
+		vec3 sunstone = mix(stone,green,moss) * (.41+.59*COLOR.r);
+		EMISSION += sunstone * vec3(.65,.47,.27) * bounce * (.45+.55*rim);
+		// Mineral crests catch broken skylight and roots stay damp.
+		float gloss = smoothstep(.28,.68,height) * (1.-moss);
+		ROUGHNESS = max(.37,ROUGHNESS-.17*gloss);
+		float glint = smoothstep(.54,.87,dot(normalize(axis+bump),vec3(-.60,.76,.24)));
+		EMISSION += vec3(.18,.154,.10) * glint * gloss * foot * distance_tint;
 	}
 	SPECULAR = .21;
 }

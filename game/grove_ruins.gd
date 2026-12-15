@@ -184,6 +184,7 @@ class Mason:
 			var z := .53+i*.46
 			for j in 5:
 				_shard(Vector3(-1.7+j*.8,-.044-i*.058,z),Vector3(.8,.25,.73),.67)
+		_portal()
 		# Exposed rubble core beside the right jamb, then the shade of the choir
 		# on the far side of the opening. Neither plane intersects the walkable strip.
 		for j in 10:
@@ -202,6 +203,31 @@ class Mason:
 		frame = Basis(Vector3.UP,.83)
 		_wall(-5.2,4.4,-.19,4.27,1.32,.85)
 		_pier(-2.4,5.84,.24,false)
+
+	# Projecting ribs continue down the jambs into broken column bases.
+	# Isolate their carving and foliage from the seeded abbey layout.
+	func _portal() -> void:
+		var resume := rng.state
+		rng.seed = 35227
+		_arc(1.85,4.56,.135,.25,.67,.92,15)
+		_arc(2.31,4.56,.12,.34,.55,.98,17)
+		_block([Vector3(-.19,7.37,.43),Vector3(.19,7.37,.43),
+				Vector3(.34,8.29,.43),Vector3(-.34,8.29,.43)],.72,.97,.52)
+		for side: float in [-1.,1.]:
+			var x := side*1.88
+			_column(x,.38,4.52,.133,.92)
+			for level in [0.,.32,4.17,4.46]:
+				_stone(Vector3(x,level+.11,.40),Vector3(.61,.24,.74),.88,.47)
+				_stone(Vector3(x,level+.235,.41),Vector3(.72,.074,.82),.97,.66)
+			for j in 7:
+				var y := rng.randf_range(.46,5.4)
+				var p := Vector3(side*rng.randf_range(2.24,2.63),y,.95)
+				_ivy(p,rng.randf_range(.21,1.13),3)
+		for row in 3:
+			for i in 5:
+				var p := Vector3((i-2)*.64,.12+row*.16,-row*.56+.47)
+				_stone(p,Vector3(.65,.22,.72),.93-row*.17,.42)
+		rng.state = resume
 
 	func _west_wing() -> void:
 		rng.seed = 118490
@@ -416,7 +442,14 @@ class Mason:
 				var roll := Vector3(0,r*.59,rng.randf_range(-.039,.033))
 				var color := Color(.119,.181,.112).lerp(Color(.447,.499,.243),rng.randf())
 				color.a = 0.
-				_quad(q,q+leaf*.79-roll,q+leaf*1.69+Vector3.DOWN*r*.67,q+leaf+roll,color)
+				var tip := q+leaf*1.69+Vector3.DOWN*r*.67
+				if origin.z > -10.:
+					# Two folded lobes share a raised central vein.
+					var vein := q+leaf*.92+Vector3.BACK*r*.34
+					_quad(q,q+leaf*.62-roll,tip,vein,color*.77)
+					_quad(q,vein,tip,q+leaf*.74+roll,color)
+				else:
+					_quad(q,q+leaf*.79-roll,tip,q+leaf+roll,color)
 				q += step
 
 	func _grass(p: Vector3, scale: float) -> void:

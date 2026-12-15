@@ -72,8 +72,8 @@ static func build(parent: Node3D) -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 97.0
-	sun.shadow_normal_bias = 0.55
-	sun.shadow_bias = 0.025
+	sun.shadow_normal_bias = 0.82
+	sun.shadow_bias = 0.16
 	sun.shadow_blur = 1.0
 	root.add_child(sun)
 	sun.look_at(Vector3(-0.96, -1.16, 0.37), Vector3.UP)
@@ -166,6 +166,7 @@ void fragment(){
 
 class Builder:
 	var rng := RandomNumberGenerator.new()
+	var weather := RandomNumberGenerator.new()
 	var points := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
@@ -216,13 +217,67 @@ class Builder:
 			if embedded and j in [0,1,7]:
 				continue
 			var k := (j+1)%8
-			_face(ring[j],ring[k],ring[k+8],ring[j+8],tint)
+			if embedded and j == 4 and tint.b < .7:
+				# A flaked lip between two intact corners. The missing part of
+				# the face exposes a dark, inclined plane at the mortar joint.
+				var t := .17 + tint.b*.49
+				var a := ring[j].lerp(ring[k],t) + Vector3(0,h*.28,-h*.31)
+				var b := ring[j].lerp(ring[k],t+.23) + Vector3(0,h*.91,-h*.95)
+				var u := ring[j+8].lerp(ring[k+8],t+.09)
+				var v := ring[j+8].lerp(ring[k+8],t+.31)
+				_face(ring[j],a,u,ring[j+8],tint)
+				_face(a,b,v,u,tint)
+				_face(b,ring[k],ring[k+8],v,tint)
+			else:
+				_face(ring[j],ring[k],ring[k+8],ring[j+8],tint)
 			_face(ring[j+8],ring[k+8],ring[k+16],ring[j+16],tint)
 		for j in [1,3,5]:
 			_face(ring[16],ring[16+j],ring[17+j],ring[18+j],tint)
 
+	# Powder wraps over the irregular parapet instead of ending at its bevel.
+	# Keep the cover below .97, the material's flag for road paving.
+	func _drift(at: Vector3, width: float, depth: float, rise: float) -> void:
+		var start := points.size()
+		var tint := Color(.94,.96,weather.randf())
+		# Two shared rings and a crown. The normals round over the lip
+		# even where the outline breaks up against exposed stone.
+		for i in 16:
+			var angle := TAU*i/16.
+			var c := cos(angle)
+			var s := sin(angle)
+			var dir := Vector3(signf(c)*sqrt(absf(c))*width,0,signf(s)*sqrt(absf(s))*depth)*.5
+			dir *= weather.randf_range(.86,1.10)
+			var outward := Vector3(c/width,0,s/depth).normalized()
+			points.append(at+dir-Vector3.UP*weather.randf_range(.047,.085))
+			points.append(at+dir*.77+Vector3.UP*rise*weather.randf_range(.46,.80))
+			normals.append((Vector3.UP+outward*1.05).normalized())
+			normals.append((Vector3.UP+outward*.27).normalized())
+			colors.append(tint)
+			colors.append(tint)
+		var crown := points.size()
+		points.append(at+Vector3.UP*rise)
+		normals.append(Vector3.UP)
+		colors.append(tint)
+		for i in 16:
+			var a := start+2*i
+			var b := start+2*((i+1)%16)
+			indices.append_array(PackedInt32Array([a,b,b+1,a,b+1,a+1,a+1,b+1,crown]))
+
+	func _icicles(at: Vector3, span: float, height: float) -> void:
+		var x := -span*.5
+		while x < span*.5:
+			var r := weather.randf_range(.032,.084)
+			var p := at+Vector3(x,0,weather.randf_range(-.038,.002))
+			var tip := p+Vector3(.035,-height*weather.randf_range(.22,1.12),.025)
+			for i in 5:
+				var a := Vector3.RIGHT.rotated(Vector3.UP,TAU*i/5.)*r
+				var b := Vector3.RIGHT.rotated(Vector3.UP,TAU*(i+1)/5.)*r
+				_face(p+a,p+b,tip+b*.09,tip+a*.09,Color(.98,.96,.17,.50))
+			x += r*weather.randf_range(1.63,3.98)
+
 	func build_wall() -> ArrayMesh:
 		rng.seed = 85352
+		weather.seed = 801457
 		# Paved surface and recessed bedding behind the courses.
 		_face(Vector3(-48,-0.006,-3.07),Vector3(48,-0.006,-3.07),Vector3(48,-0.006,3.07),Vector3(-48,-0.006,3.07),Color(0.69,1,0.55))
 		_face(Vector3(48,-12,2.81),Vector3(-48,-12,2.81),Vector3(-48,-0.01,2.81),Vector3(48,-0.01,2.81),Color(0.13,0,0.2))
@@ -254,6 +309,10 @@ class Builder:
 						var cap := rng.randf_range(.20,.38)
 						block(Vector3(x,top+cap*.5,z),Vector3(.99,cap,.76),.59,.49,.15,rng.randf_range(-.146,.146))
 						top += cap
+				if weather.randf() < .72:
+					_drift(Vector3(x,top,z),1.05,.77,weather.randf_range(.065,.16))
+				if side > 0. and raised > .1 and weather.randf() < .51:
+					_icicles(Vector3(x,top-.04,z+.36),.55,.51)
 				for debris in rng.randi_range(1,4):
 					var h := rng.randf_range(.13,.38)
 					block(Vector3(x+rng.randf_range(-.39,.39),top-.034,z+rng.randf_range(-.24,.24)),
@@ -274,6 +333,8 @@ class Builder:
 				block(Vector3(x,y,2.64+depth*.5),Vector3(width,.695,depth),.74 if not band else .87,.54 if level == 0 else .26,.14)
 				if relief > 0.0:
 					block(Vector3(x,y+.02,2.56+depth),Vector3(width*.98,.98,.90),.63,.51,.094,.95)
+			_drift(Vector3(x,1.17,3.30),1.66,1.41,.17)
+			_icicles(Vector3(x,1.13,3.97),1.04,.81)
 			for i in 6:
 				block(Vector3(x+rng.randf_range(-.65,.55),1.23,3.20+rng.randf_range(-.39,.49)),
 					Vector3(.3,.18,.31)*rng.randf_range(.48,1.39),.67,.52,.067)
@@ -293,6 +354,11 @@ class Builder:
 			for i in 5:
 				block(Vector3(gx+(i-2)*1.75,-1.98,3.42),Vector3(1.74,.82,1.0),.74,.27,.08)
 			block(Vector3(gx,-1.44,3.41),Vector3(8.92,.23,1.31),.75,.60,.061)
+			for i in 9:
+				var x: float = gx + (i-4)*.92
+				_drift(Vector3(x,-1.34,3.65),1.39,1.06,weather.randf_range(.08,.17))
+				if i in [0,1,3,6,8]:
+					_icicles(Vector3(x,-1.39,4.09),.94,weather.randf_range(.62,1.35))
 			for step in 10:
 				for i in 5:
 					block(Vector3(gx+(i-2)*1.58,-8.61-step*.16,3.54+step*.49),Vector3(1.56,.45,.63),.59,.62,.071)

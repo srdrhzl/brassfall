@@ -30,6 +30,24 @@ var _prior_lod := 1.0
 var _viewport: Viewport
 
 
+func _sunlight(run: Node) -> void:
+	var surface := QuadMesh.new()
+	surface.size = Vector2(2, 2)
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://game/ultra_light.gdshader")
+	mat.render_priority = -125
+	mat.set_shader_parameter("woodland", run.map_id == "grove")
+	surface.material = mat
+	var veil := MeshInstance3D.new()
+	veil.name = "UltraLight"
+	veil.mesh = surface
+	veil.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	veil.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	# A camera-space quad with its bounds wholly inside the view frustum.
+	veil.position.z = -1.0
+	run.camera.add_child(veil)
+
+
 func setup(run: Node) -> void:
 	_viewport = run.get_viewport()
 	_prior_lod = _viewport.mesh_lod_threshold
@@ -37,6 +55,7 @@ func setup(run: Node) -> void:
 	if quality == 2:
 		_prior_msaa = _viewport.msaa_3d
 		_viewport.msaa_3d = Viewport.MSAA_4X
+		_sunlight(run)
 	if quality > 0:
 		var layer := CanvasLayer.new()
 		layer.layer = 1

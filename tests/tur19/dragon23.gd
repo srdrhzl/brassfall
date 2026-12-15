@@ -115,9 +115,33 @@ func _scenario(r: Run) -> bool:
 	check(fx.breath.puffs.all(func(p): return p.position.is_equal_approx(short_flight.position)), "close burst stops at impact")
 	fx._process(0.15)
 	check(not fx.breath.puffs.is_empty() and fx.breath.puffs.all(func(p): return p.ember), "only sparks remain by 150 ms")
-	fx._process(0.32)
+	var forks := fx.breath.puffs.filter(func(p): return p is FX.Fork)
+	check(forks.size() >= 3 and forks.size() <= 18 and forks.size() % 3 == 0, "limited sets of three tips")
+	check(forks.all(func(p): return p.age < 0.0), "forks hidden until after the first flash")
+	fx._process(0.10)
+	check(forks.all(func(p): return p.age > 0.0 and p.position.distance_to(short_flight.position) > 0.05), "tips leave the center")
+	check(forks.size() >= 2 and forks[0].position.distance_to(forks[1].position) > 0.02, "sibling sparks separate")
+	check(fx.breath.puffs.all(func(p): return p.ember), "forks introduce no new flash")
+	fx._process(0.22)
 	check(fx.breath.puffs.any(func(p): return p.velocity.y < 0.0), "sparks fall")
 	fx._process(0.40)
+	# Jump past every split, then replay the same interval in 60 Hz steps.
+	var replay := fx.breath_rng.state
+	fx.dragon_burst(start, Vector3.RIGHT, cam)
+	fx._process(0.25)
+	var coarse := fx.breath.puffs.filter(func(p): return p is FX.Fork)
+	fx.clear()
+	fx.breath_rng.state = replay
+	fx.dragon_burst(start, Vector3.RIGHT, cam)
+	for i in 15:
+		fx._process(1.0 / 60.0)
+	var fine := fx.breath.puffs.filter(func(p): return p is FX.Fork)
+	var consistent := not coarse.is_empty() and coarse.size() == fine.size()
+	for i in mini(coarse.size(), fine.size()):
+		if coarse[i].position.distance_to(fine[i].position) > 0.0001:
+			consistent = false
+	check(consistent, "tips keep the same trajectory across long frames")
+	fx.clear()
 	for tick in 5:
 		for j in 64:
 			fx.dragon_burst(start, Vector3.RIGHT, cam)
