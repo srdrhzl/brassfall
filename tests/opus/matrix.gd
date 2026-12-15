@@ -1,6 +1,5 @@
 extends Node
-# Round 14: Matrix bullet time (rounds crawl, showing only their usual white tracer), every power-up once
-# per stage in order, perk offers that bring every perk round, and smaller perk cards.
+# Bullet time, kill-only drops, perk rotation and card layout.
 const PowerUps := preload("res://game/power_ups.gd")
 const Perks := preload("res://game/perks.gd")
 var main
@@ -13,9 +12,6 @@ var fails := 0
 var events := {}
 var stills := {1.7: "ar_1", 2.1: "ar_2", 2.5: "ar_3", 2.9: "ar_4", 5.3: "shotgun_1", 5.7: "shotgun_2", 6.2: "shotgun_3", 13.6: "cards"}
 var traveled_at := {}
-var seen_order: Array[int] = []
-var second_order: Array[int] = []
-var ordering := 0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -35,12 +31,12 @@ func go() -> void:
 	add_child(main)
 	preload("res://tests/opus/focus_guard.gd").attach(main)
 	main.mode = "survival"
-	main.map_id = "dust"
+	main.map_id = "grove"
 	main._start()
 	r = main.run
 	r.wave_delay = 999.0
 	r.zoom_level = 0.75
-	check(r.power_ups.queue == [0, 1, 2, 3, 4], "a new stage queues all five power-ups in order (%s)" % str(r.power_ups.queue))
+	check(r.power_ups.tokens.is_empty(), "no token at stage start")
 	r.power_ups.auto_spawn = false
 	_crowd(9, 9.0, 13.0)
 	started = true
@@ -128,29 +124,17 @@ func _process(delta: float) -> void:
 	if _once("end_sg", 6.8):
 		r.power_ups.timers[PowerUps.Kind.BULLET_TIME] = 0.0
 		r.power_ups._ended(PowerUps.Kind.BULLET_TIME)
-	# Stage order: tokens come one by one in the fixed order, five and no more.
-	if _once("order", 7.6):
+	# The old timer must not emit rewards, even with targets standing nearby.
+	if _once("idle", 7.6):
 		r.power_ups.clear()
-		_crowd(4, 12.0, 14.0)
-		r.power_ups.begin_stage()
 		r.power_ups.auto_spawn = true
-		ordering = 1
-	if ordering > 0 and not get_tree().paused:
-		for entry in r.power_ups.tokens:
-			(seen_order if ordering == 1 else second_order).append(int(entry.kind))
-		if not r.power_ups.tokens.is_empty():
-			r.power_ups.clear()
-		r.power_ups.spawn_clock = r.power_ups.next_spawn
-	if _once("order_check", 9.0):
-		check(seen_order == [0, 1, 2, 3, 4], "one stage brings each power-up once, in order (%s)" % str(seen_order))
-		check(r.power_ups.queue.is_empty(), "nothing more this stage")
-		ordering = 2
+		r.power_ups.begin_stage()
+		r.power_ups.advance(30.0)
+		check(r.power_ups.tokens.is_empty(), "elapsed time alone produces nothing")
 		r.wave += 1
 		r._prepare_wave()
 		r.wave_delay = 999.0
-	if _once("order_check2", 10.4):
-		check(second_order == [0, 1, 2, 3, 4], "the next wave brings all five again (%s)" % str(second_order))
-		ordering = 0
+		check(r.power_ups.tokens.is_empty(), "new wave does not grant a token")
 		r.power_ups.auto_spawn = false
 	# Perk offers come round every perk before any repeats.
 	if _once("perk_rotation", 10.6):

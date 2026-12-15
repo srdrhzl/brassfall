@@ -58,6 +58,7 @@ var pending := 0
 var ranks := {}
 var taken: Array[String] = []
 ## How often each perk has been offered this run, so every one comes round.
+static var last_opening: Array[String] = []
 var shown := {}
 var _pending_offer: Array[String] = []
 
@@ -111,6 +112,8 @@ func offer(rng: RandomNumberGenerator) -> Array[String]:
 	if pending > 0 and not _pending_offer.is_empty():
 		return _pending_offer.duplicate()
 	var picks := _offer_picks(rng)
+	if shown.is_empty():
+		last_opening = picks.duplicate()
 	for id in picks:
 		shown[id] = int(shown.get(id, 0)) + 1
 	if pending > 0:
@@ -129,6 +132,10 @@ func _offer_picks(rng: RandomNumberGenerator) -> Array[String]:
 	# Perks shown least so far come first, so every perk comes round before any repeats;
 	# among those, a group not yet in the offer where one is left.
 	var pool := open.duplicate()
+	# Keep the previous opening out of the first hand only. It is eligible again on hand two.
+	if shown.is_empty() and pool.size() >= count + last_opening.size():
+		for id in last_opening:
+			pool.erase(id)
 	while not pool.is_empty() and picks.size() < count:
 		var fewest := 1 << 30
 		for id in pool:

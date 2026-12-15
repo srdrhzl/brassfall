@@ -210,6 +210,21 @@ static func draw(canvas: CanvasItem, id: String, at: Vector2, r: float, color: C
 				canvas.draw_circle(at - dir * r * 0.74, r * 0.08, Color(color, 0.6))
 			canvas.draw_circle(at, r * 0.24, color)
 			canvas.draw_circle(at, r * 0.08, Color(0, 0, 0, 0.45))
+		"pu_mend":
+			canvas.draw_circle(at, r * 0.83, Color(color, 0.18))
+			canvas.draw_arc(at, r * 0.84, 0, TAU, 48, color, w, true)
+			for extent in [Vector2(1.14, 0.38), Vector2(0.38, 1.14)]:
+				canvas.draw_rect(Rect2(at - extent * r * 0.5, extent * r), color)
+		"pu_double":
+			for sign_x in [-1, 1]:
+				canvas.draw_line(at + Vector2(-0.83, 0.36 * sign_x) * r, at + Vector2(-0.24, -0.36 * sign_x) * r, color, w * 1.5, true)
+			canvas.draw_polyline(_poly(at, r, [Vector2(0.03, -0.36), Vector2(0.2, -0.57), Vector2(0.63, -0.57), Vector2(0.79, -0.4), Vector2(0.79, -0.14), Vector2(0.07, 0.48), Vector2(0.07, 0.57), Vector2(0.87, 0.57)]), color, w * 1.6, true)
+		"pu_perk":
+			var card := Rect2(at + Vector2(-0.4,-0.47) * r, Vector2(1.02,1.32) * r)
+			canvas.draw_rect(card, Color(color, 0.2))
+			canvas.draw_rect(card, color, false, w, true)
+			canvas.draw_polyline(_poly(at, r, [Vector2(-0.69,0.56), Vector2(-0.69,-0.76), Vector2(0.32,-0.76)]), color, w, true)
+			canvas.draw_colored_polygon(_star(at + Vector2(0.11,0.18) * r, r * 0.42, r * 0.18, 5), color)
 		"pu_bullettime":
 			# An hourglass with a slowed round crawling past.
 			var glass := _poly(at + Vector2(-0.2, 0) * r, r, [Vector2(-0.4, -0.7), Vector2(0.4, -0.7), Vector2(0.07, 0), Vector2(0.4, 0.7), Vector2(-0.4, 0.7), Vector2(-0.07, 0)])

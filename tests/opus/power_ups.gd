@@ -1,6 +1,6 @@
 extends Node
 # Power-ups and the new perks in a survival run: each token appears, spins, is picked up and
-# shows its effect; one token is left alone to check it vanishes after five seconds.
+# shows its effect; one token is left alone to check it vanishes after eight seconds.
 const PowerUps := preload("res://game/power_ups.gd")
 var main
 var r
@@ -35,12 +35,11 @@ func go() -> void:
 	add_child(main)
 	preload("res://tests/opus/focus_guard.gd").attach(main)
 	main.mode = "survival"
-	main.map_id = "dust"
+	main.map_id = "grove"
 	main._start()
 	r = main.run
 	r.wave_delay = 999.0
 	r.zoom_level = 0.75
-	r.power_ups.next_spawn = 9999.0
 	r.power_ups.auto_spawn = false
 	_crowd(12, 7.0, 11.0)
 	started = true
@@ -87,12 +86,12 @@ func _process(delta: float) -> void:
 	clock += delta
 	if clock < 2.5 or clock > 6.5:
 		r.player.hp = 100
-	# Token far away: must vanish after five seconds.
+	# Token far away: must vanish after eight seconds.
 	if _once("lone", 0.2):
 		r.power_ups.spawn(PowerUps.Kind.DRAGON, r.player.position + Vector3(-12, 0, 9))
 		lone_token = r.power_ups.tokens[-1]
-	if _once("lone_check", 5.4):
-		check(not r.power_ups.tokens.has(lone_token), "an untouched token vanishes after 5 s")
+	if _once("lone_check", PowerUps.TOKEN_LIFE + 0.4):
+		check(not r.power_ups.tokens.has(lone_token), "an untouched token vanishes after its lifetime")
 	# Shield.
 	if _once("shield_token", 1.0):
 		_token(PowerUps.Kind.SHIELD, Vector3(2.5, 0, 1.0))
