@@ -42,6 +42,42 @@ static func prepare(r, label:Label, title:String) -> void:
 	if sample.zombie_rig!=null:
 		sample.zombie_rig.locomote(&"walk",.5,.13)
 		sample.zombie_rig.mark_entry(at+Vector3.RIGHT*2.5,Vector3.RIGHT,r.HitRegion.TORSO)
+	# Late waves add animals, a leader and archived pose batches with different
+	# materials. Show them under real lights without touching the live lists.
+	if sample.zombie_rig!=null:
+		var preview:=preload("res://game/boss19.gd").new()
+		preview.role=5
+		preview._ink=Color("#ff6d83")
+		preview._carapace(sample.zombie_rig.skeleton)
+		preview._circle(sample,preview._ink,.74,.055)
+		var posed:=MultiMesh.new()
+		posed.transform_format=MultiMesh.TRANSFORM_3D
+		posed.mesh=BoxMesh.new()
+		posed.instance_count=1
+		posed.set_instance_transform(0,Transform3D.IDENTITY)
+		var tile:=MultiMeshInstance3D.new()
+		tile.multimesh=posed
+		tile.material_override=sample.zombie_rig.outfit.mesh.surface_get_material(0)
+		tile.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		samples.add_child(tile)
+		tile.global_position=at
+	# Prepare leaper attachments and the leaders' material variants before
+	# a late-wave encounter. Their temporary instances never become targets.
+	var jumper=r._create_fighter(false,false,0)
+	jumper.position=home-Vector3.RIGHT*2.
+	if jumper.zombie_rig!=null:
+		jumper.zombie_rig.make_leaper()
+		jumper.zombie_rig.detail(true)
+	jumper.reparent(samples)
+	jumper.reset_physics_interpolation()
+	var animal_seed:int=r.creatures.random.state
+	for kind in r.pack_kinds:
+		var animal=r.creatures.spawn(kind,home+Vector3.RIGHT,Vector3.FORWARD)
+		if animal!=null:
+			r.creatures.living.erase(animal)
+			animal.reparent(samples)
+			animal.reset_physics_interpolation()
+	r.creatures.random.state=animal_seed
 	if is_instance_valid(weather.rig):
 		# Use a temporary copy. A paused emitter cannot advance to its first visible particle.
 		var breeze:=weather.gust.duplicate() as GPUParticles3D

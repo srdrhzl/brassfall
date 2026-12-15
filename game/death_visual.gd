@@ -59,6 +59,7 @@ var _burst_pieces: Array[BurstPiece] = []
 var _actor: Node3D
 var _rig: Node3D
 var _native_motion: Node3D
+var _shadow_locked:=false
 var _camera: Camera3D
 var _origin: Vector3
 var _fall_axis: Vector3
@@ -381,7 +382,11 @@ func _process(delta: float) -> void:
 		return
 	if _native_death_time > 0.0:
 		landed = _elapsed >= _native_death_time
-		_update_native_shadow(opacity)
+		if not _shadow_locked:
+			_update_native_shadow(opacity)
+			if landed and _elapsed > _native_death_time + .08 and _native_motion is Node3D:
+				var player:=_native_motion.get("animation") as AnimationPlayer
+				_shadow_locked=is_instance_valid(player) and not player.is_playing()
 		return
 	if _elapsed < REPLACE_TIME:
 		return

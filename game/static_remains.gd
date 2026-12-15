@@ -3,6 +3,7 @@ extends Node3D
 # Static remains share a draw call per mesh and terrain tile. Crowded tiles
 # retain their cover while replacing the oldest overlapping instances.
 var tiles := {}
+var movable_cells := {}
 
 func stamp(key: String, mesh: Mesh, world: Transform3D, capacity: int, tile_size: float, movable := false) -> void:
 	var cell := Vector2i(floori(world.origin.x/tile_size),floori(world.origin.z/tile_size))
@@ -21,6 +22,13 @@ func stamp(key: String, mesh: Mesh, world: Transform3D, capacity: int, tile_size
 		var poses: Array[Transform3D] = []
 		if movable: poses.resize(capacity)
 		tiles[id] = {"batch":batch,"next":0,"poses":poses}
+		if movable:
+			if not movable_cells.has(key): movable_cells[key]={}
+			movable_cells[key][cell]=tiles[id]
+			tiles[id].kind=key
+			tiles[id].cell=cell
+		elif mesh.has_meta("archived"):
+			batch.lod_bias=0.12
 	var tile: Dictionary = tiles[id]
 	var batch: MultiMeshInstance3D = tile.batch
 	var mm := batch.multimesh
@@ -50,14 +58,18 @@ func forget_far(center: Vector3, radius: float) -> void:
 			for node: Variant in tile.slots:
 				if is_instance_valid(node):
 					(node as Node).queue_free()
+		if tile.has("kind"):movable_cells[tile.kind].erase(tile.cell)
 		tiles.erase(id)
 
 func scuff(key: String, at: Vector3, heading: Vector3, tile_size: float) -> void:
+	if not movable_cells.has(key):return
+	var by_cell:Dictionary=movable_cells[key]
 	var center := Vector2i(floori(at.x/tile_size),floori(at.z/tile_size))
 	for dx in range(-1,2):
 		for dz in range(-1,2):
-			var tile: Dictionary = tiles.get(key+"@"+str(center+Vector2i(dx,dz)),{})
-			if tile.is_empty(): continue
+			var cell:=center+Vector2i(dx,dz)
+			if not by_cell.has(cell):continue
+			var tile:Dictionary=by_cell[cell]
 			var batch: MultiMeshInstance3D = tile.batch
 			var local := batch.to_local(at)
 			for i in batch.multimesh.visible_instance_count:

@@ -39,6 +39,8 @@ void fragment() {
 	outline += 0.038 * noise(body * 21.0 + seed);
 	float radius = length(body);
 	float pool = 1.0 - smoothstep(outline - 0.040, outline + 0.018 + (1.0 - hardness) * 0.017, radius);
+	float shape;
+	if (!use_radial) {
 	float flecks = 0.0;
 	for (int i = 0; i < 5; i++) {
 		float id = float(i);
@@ -49,8 +51,8 @@ void fragment() {
 		vec2 oval = (p - center) / vec2(0.027 + row * 0.028, 0.051 + row * 0.034);
 		flecks = max(flecks, 1.0 - smoothstep(0.67, 1.00, length(oval)));
 	}
-	float shape = max(max(pool, flecks * 0.84), smoothstep(0.03, 0.38, texture(splatter, UV).g));
-	if (use_radial) {
+	shape = max(max(pool, flecks * 0.84), smoothstep(0.03, 0.38, texture(splatter, UV).g));
+	} else {
 		float radial = texture(radial_mask, UV).g;
 		shape = max(smoothstep(0.018,0.31,radial), pool * (1.0-smoothstep(0.16,0.47,radius)));
 	}

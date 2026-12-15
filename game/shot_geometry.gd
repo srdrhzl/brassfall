@@ -7,13 +7,18 @@ static func segment_interval(origin: Vector3, direction: Vector3, joints: Packed
 	var length := segment.length()
 	if length < 0.12:
 		return Vector2(INF, INF)
+	# Bound the ellipsoid by a sphere. Test the entire line, preserving
+	# inside hits and non-unit directions, before building the local frame.
+	var middle := (joints[0] + joints[1]) * 0.5
+	var bound := maxf(maxf(width,depth), length * 0.5 + margin) + 0.002
+	if (origin-middle).cross(direction).length_squared() > bound*bound*direction.length_squared():
+		return Vector2(INF,INF)
 	var vertical := segment / length
 	var perpendicular := Vector3.FORWARD if absf(vertical.dot(across_hint)) > 0.85 else across_hint
 	if absf(vertical.dot(perpendicular)) > 0.85:
 		perpendicular = Vector3.RIGHT
 	var across := perpendicular.slide(vertical).normalized()
 	var axes := Basis(across, vertical, across.cross(vertical)).transposed()
-	var middle := (joints[0] + joints[1]) * 0.5
 	return ellipsoid_interval(axes * (origin - middle), axes * direction, Vector3(width, length * 0.5 + margin, depth))
 
 

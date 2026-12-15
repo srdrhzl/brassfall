@@ -114,3 +114,45 @@ static func _load_character(tag: String) -> ArrayMesh:
 	material.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
 	mesh.surface_set_material(0,material)
 	return mesh
+
+# Repack the artist's first LOD once. The compatibility renderer otherwise
+# skins every vertex in the highest LOD even when most indices are unused.
+static var crowd_meshes:Dictionary={}
+static func crowd_mesh(style:int,settled:=false) -> ArrayMesh:
+	var key:=style+(4 if settled else 0)
+	if crowd_meshes.has(key):return crowd_meshes[key]
+	var source:ArrayMesh=meshes[style]
+	var lods:Dictionary=source.get_meta("lods",{})
+	var error:=0.035 if settled else 0.015
+	if not lods.has(error):return source
+	var ids:PackedInt32Array=lods[error].duplicate()
+	var a:=source.surface_get_arrays(0)
+	var remap:=PackedInt32Array()
+	remap.resize(a[Mesh.ARRAY_VERTEX].size())
+	remap.fill(-1)
+	var kept:=PackedInt32Array()
+	for j in ids.size():
+		var old:=ids[j]
+		if remap[old]==-1:
+			remap[old]=kept.size()
+			kept.append(old)
+		ids[j]=remap[old]
+	for attr in [Mesh.ARRAY_VERTEX,Mesh.ARRAY_NORMAL,Mesh.ARRAY_TEX_UV,Mesh.ARRAY_TEX_UV2,Mesh.ARRAY_COLOR,Mesh.ARRAY_TANGENT,Mesh.ARRAY_BONES,Mesh.ARRAY_WEIGHTS]:
+		if a[attr]==null:continue
+		var src:Variant=a[attr]
+		var copy:Variant=src.duplicate()
+		var count:=4 if attr in [Mesh.ARRAY_TANGENT,Mesh.ARRAY_BONES,Mesh.ARRAY_WEIGHTS] else 1
+		copy.resize(kept.size()*count)
+		for k in kept.size():
+			var n:=kept[k]
+			if count==1:copy[k]=src[n]
+			else:
+				for j in 4:copy[4*k+j]=src[4*n+j]
+		a[attr]=copy
+	a[Mesh.ARRAY_INDEX]=ids
+	var reduced:=ArrayMesh.new()
+	reduced.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,a)
+	reduced.surface_set_material(0,source.surface_get_material(0))
+	reduced.set_meta("lods",{})
+	crowd_meshes[key]=reduced
+	return reduced

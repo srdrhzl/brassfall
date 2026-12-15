@@ -6,12 +6,13 @@ const WaistSplit := preload("res://game/waist_split.gd")
 
 
 # Captures the current pose and starts skinning a copy of the outfit off the main thread.
-static func start(outfit: MeshInstance3D, skeleton: Skeleton3D) -> Dictionary:
-	var data := WaistSplit.prepare(outfit.mesh)
+static func start(outfit: MeshInstance3D, skeleton: Skeleton3D, source:ArrayMesh=null) -> Dictionary:
+	if source==null:source=outfit.mesh
+	var data := WaistSplit.prepare(source)
 	var matrices: Array[Transform3D] = []
 	for i in outfit.skin.get_bind_count():
 		matrices.append(skeleton.get_bone_global_pose(outfit.skin.get_bind_bone(i)) * outfit.skin.get_bind_pose(i))
-	var job := {"data": data, "source": outfit.mesh, "result": []}
+	var job := {"data": data, "source": source, "result": []}
 	job.task = WorkerThreadPool.add_task(_skin.bind(data, matrices, job.result), false, "Corpse pose")
 	return job
 
@@ -37,6 +38,7 @@ static func finish(job: Dictionary) -> ArrayMesh:
 	var source: ArrayMesh = job.source
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], source.get_meta("lods", {}))
 	mesh.surface_set_material(0, source.surface_get_material(0))
+	mesh.set_meta("archived",true)
 	return mesh
 
 

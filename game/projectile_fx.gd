@@ -123,6 +123,7 @@ var floor_audio_delay := 0.0
 
 
 func _ready() -> void:
+	_manual_draw=DisplayServer.get_name()=="headless"
 	random.randomize()
 	bead.radial_segments = 8
 	bead.rings = 4
@@ -310,6 +311,14 @@ func _add_droplet(point: Vector3, velocity: Vector3, radius: float, tint: Color,
 	droplets.append(drop)
 
 
+var _need_flush := false
+var _manual_draw := false
+
+func _process(_dt:float) -> void:
+	if _need_flush:
+		_need_flush=false
+		_draw_blood()
+
 func advance(delta: float) -> void:
 	impacts.advance(delta, camera)
 	_bleed(delta)
@@ -327,7 +336,10 @@ func advance(delta: float) -> void:
 	floor_audio_delay = maxf(0.0, floor_audio_delay - delta)
 	if not droplets.is_empty() or droplet_batch.visible_instance_count>0:
 		_advance_droplets(delta)
-		_draw_blood()
+		if _manual_draw or not is_inside_tree() or not Engine.is_in_physics_frame():
+			_draw_blood()
+		else:
+			_need_flush=true
 
 
 func _advance_droplets(delta: float) -> void:
@@ -400,8 +412,6 @@ func _deposit(at: Vector3, velocity: Vector3, radius: float, hardness: float, pr
 
 func _add_stain(at: Vector3, forward: Vector3, width: float, length: float, hardness: float, momentum: float, opacity: float) -> void:
 	if surface_at.is_valid() and surface_at.call(at-Vector3.BACK*maxf(width,length)) == &"water": return
-	var key := Vector2i(floori(at.x * 8.0), floori(at.z * 8.0))
-	wet_cells[key] = true
 	var cell := Vector2i(floori(at.x/4.0),floori(at.z/4.0))
 	if not stain_tiles.has(cell):
 		var batch := stain_batch if stain_tiles.is_empty() else _create_batch(stain_batch.mesh,stain_material,MAX_STAINS,true,"Blood Stains")
@@ -418,10 +428,14 @@ func _add_stain(at: Vector3, forward: Vector3, width: float, length: float, hard
 	batch.set_instance_transform(index, global_transform.affine_inverse() * pose)
 	batch.set_instance_color(index, Color(1.0, 1.0, 1.0, opacity))
 	batch.set_instance_custom_data(index, Color(0.15, random.randf(), hardness, momentum))
-	batch.visible_instance_count = mini(MAX_STAINS,batch.visible_instance_count+1)
-	for x in range(-ceili(width * 4.0), ceili(width * 4.0) + 1):
-		for z in range(-ceili(length * 4.0), ceili(length * 4.0) + 1):
-			var sample := pose * Vector3(x / maxf(8.0 * width, 0.01), 0, z / maxf(8.0 * length, 0.01))
+	if batch.visible_instance_count<MAX_STAINS:batch.visible_instance_count+=1
+	var w:=ceili(width*4.)
+	var h:=ceili(length*4.)
+	var du:=maxf(8.*width,.01)
+	var dv:=maxf(8.*length,.01)
+	for x in range(-w,w+1):
+		for z in range(-h,h+1):
+			var sample := pose * Vector3(x / du, 0, z / dv)
 			wet_cells[Vector2i(floori(sample.x * 8.0), floori(sample.z * 8.0))] = true
 
 # Nearby drips feed a single patch. Keep its orientation and outline stable as its area grows.

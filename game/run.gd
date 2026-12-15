@@ -557,7 +557,9 @@ func _ready() -> void:
 	add_child(casing_audio)
 	add_child(music)
 	casings.casing_contact.connect(_on_casing_contact)
-	projectile_fx.surface_at = projectile_surfaces.floor_at
+	# Both arena layouts use a single dry floor. Keep the callback on mixed maps.
+	if not (frost or grove):
+		projectile_fx.surface_at = projectile_surfaces.floor_at
 	add_child(infected_audio)
 	add_child(landing_fx)
 	add_child(footsteps)
@@ -626,6 +628,8 @@ func _warm_infected() -> void:
 		var rig := MocapZombie.attach(holder, false, style)
 		if rig != null and rig.outfit != null:
 			WaistSplit.prepare(rig.outfit.mesh)
+			WaistSplit.prepare(MocapZombie.Wardrobe.crowd_mesh(style))
+			WaistSplit.prepare(MocapZombie.Wardrobe.crowd_mesh(style,true))
 			CarrierGear.fit(rig)
 	holder.free()
 	pack_kinds.clear()
@@ -1115,6 +1119,9 @@ func _cursor_aim_point(point: Vector2, muzzle_height: float, aim_along_path := f
 			for enemy in enemies:
 				if muzzle.distance_squared_to(enemy.global_position) > reach_squared:
 					continue
+				if is_finite(nearest_hit):
+					var limit:=nearest_hit+3.5*enemy.bulk
+					if muzzle.distance_squared_to(enemy.global_position+Vector3.UP)>limit*limit:continue
 				var rough := camera.unproject_position(enemy.position+Vector3.UP)
 				var projected := rough-pixel_start
 				
@@ -1136,6 +1143,7 @@ func _cursor_aim_point(point: Vector2, muzzle_height: float, aim_along_path := f
 				var radius := foot_margin + center_pixel.distance_to(feet_pixel)
 				if relative.dot(screen_axis) < -radius or absf(relative.cross(screen_axis)) > radius:
 					continue
+				if enemy.zombie_rig!=null:enemy.zombie_rig.begin_probe()
 				for anchor in [center, _head_target(enemy).origin, enemy.global_position + Vector3.UP * 0.24]:
 					var along := (camera.unproject_position(anchor)-pixel_start).dot(screen_axis)
 					if along <= 0.0:
@@ -1151,6 +1159,7 @@ func _cursor_aim_point(point: Vector2, muzzle_height: float, aim_along_path := f
 					if entry < minf(nearest_hit, reach):
 						nearest_hit = entry
 						intercept = hit
+				if enemy.zombie_rig!=null:enemy.zombie_rig.probing=false
 			if intercept.is_finite():
 				return intercept
 		aiming_at_empty_space = true
@@ -2411,8 +2420,8 @@ func _leg_part(side: int) -> StringName:
 
 
 func _leg_segment(enemy: Fighter, side: int) -> PackedVector3Array:
-	if is_instance_valid(enemy.zombie_rig) and enemy.zombie_rig.has_method("limb_segment"):
-		var posed: PackedVector3Array = enemy.zombie_rig.call("limb_segment", _leg_part(side))
+	if is_instance_valid(enemy.zombie_rig):
+		var posed: PackedVector3Array = enemy.zombie_rig.limb_segment(_leg_part(side))
 		if posed.size() == 2:
 			return posed
 	var joint := enemy.left_leg if side < 0 else enemy.right_leg
@@ -2891,6 +2900,8 @@ func _spawn_enemy() -> void:
 		if enemy.leaper: enemy.zombie_rig.make_leaper()
 		if mode == "survival" and not officer and enemy.bonus == 0 and not enemy.leaper and not enemy.sprinter and random.randf() < Survival.giant_share(wave):
 			_make_giant(enemy)
+	if enemy.zombie_rig!=null and not enemy.giant and not officer and enemies.size()>=35 and camera.size>13.:
+		enemy.zombie_rig.detail(true)
 	enemies.append(enemy)
 	wave_spawned += 1
 	if officer:
@@ -3098,11 +3109,13 @@ func _move_enemies(delta: float) -> void:
 	var crawl_rate := lerpf(0.84, 1.11, pressure)
 	var chase_rate := lerpf(0.88, 1.19, pressure)
 	var crowded := enemies.size() >= (24 if behind else 40)
-	var near_range := 6.0 if crowded else 10.0
+	var near_range := (4.0 if behind else 5.0) if crowded else 10.0
 	var active_run := is_physics_processing()
 	var survival := mode == "survival"
 	var tactics := survival and crowd_tactics
-	var all_steer := enemies.size() < 45
+	var all_steer := enemies.size() < 36
+	var packed_crowd:=enemies.size()>=36
+	var detail_slots:=4 if crowd_ticks==1 else 0
 	var here := player.position
 	var bucket_count := 0
 	enemy_cells.clear()
@@ -3128,6 +3141,13 @@ func _move_enemies(delta: float) -> void:
 		if squad.active: here = squad.target(enemy.position).position
 		var offset := here - enemy.position
 		var distance := offset.length()
+		# Preserve full geometry near the player, on bosses, and for close-ups.
+		# Hysteresis avoids toggling either side of the distance threshold.
+		if detail_slots>0 and enemy.zombie_rig!=null and (drawn_frame+enemy.pose_phase)%3==0:
+			var compact:=packed_crowd and not enemy.giant and not enemy.officer and camera.size>13.0 and distance>(3.0 if enemy.zombie_rig.lighter else 4.0)
+			if compact!=enemy.zombie_rig.lighter:
+				enemy.zombie_rig.detail(compact)
+				detail_slots-=1
 		enemy.stagger = maxf(0.0, enemy.stagger - delta)
 		if enemy.knock.length_squared() > 0.0001:
 			_move_in_arena(enemy, enemy.knock * delta, 0.4)
@@ -3152,7 +3172,8 @@ func _move_enemies(delta: float) -> void:
 		var has_crawl_strike := enemy.crawling and enemy.zombie_rig != null and enemy.zombie_rig.has_crawl_strike
 		var attack_reach := (1.60 if has_crawl_strike else (1.05 if enemy.crawling else 0.96)) * enemy.bulk
 		var stop_distance := (1.38 * enemy.bulk) if has_crawl_strike else attack_reach * 0.81
-		if all_steer or distance<4.0 or enemy.separation_heading.is_zero_approx() or (frame+enemy.pose_phase)%4==0:
+		var period:=1 if all_steer or distance<=attack_reach+.48 else (2 if distance<4.0 else 4)
+		if period==1 or enemy.separation_heading.is_zero_approx() or (frame+enemy.pose_phase)%period==0:
 			var goal := here
 			if senses.enabled and enemy != boss19.target:
 				goal = senses.goal(self, enemy, here)
@@ -3172,7 +3193,7 @@ func _move_enemies(delta: float) -> void:
 			var desired_heading := CrowdSteering.separate(enemy,route,enemy_cells)
 			if distance > attack_reach + .48 and not enemy.separation_heading.is_zero_approx() and desired_heading.dot(enemy.separation_heading) > .12:
 				# Time since this actor last sampled its neighbours. Do not lag on sharp turns.
-				var interval := delta * (1.0 if all_steer or distance < 4.0 else 4.0)
+				var interval := delta * period
 				var eased := enemy.separation_heading.lerp(desired_heading, 1.0-exp(-16.0*interval))
 				desired_heading = eased.normalized()*desired_heading.length()
 			enemy.separation_heading = desired_heading
@@ -3263,7 +3284,7 @@ func _move_enemies(delta: float) -> void:
 			# largest per-tick cost of a late wave (about 0.08 ms per infected).
 			var pose_stride := 1
 			if crowded and distance >= 4.0:
-				pose_stride = 18 if not visible_pose else (3 if distance >= 14.0 else (2 if distance >= 6.0 else 1))
+				pose_stride = 18 if not visible_pose else (3 if distance >= 14.0 else (2 if distance >= near_range else 1))
 				# Preserve nearby motion and reactions. Only stagger distant walk cycles.
 				if visible_pose and distance >= 10.0 and cinema.quality < 2:
 					pose_stride = 4 if cinema.quality == 0 or distance > 16.0 else 3
@@ -3271,7 +3292,7 @@ func _move_enemies(delta: float) -> void:
 			# Near, visible infected are posed on every rendered frame for smooth limbs above 60 fps.
 			var per_frame := visible_pose and distance < near_range and active_run
 			var due := per_frame or full_rate or (frame + enemy.pose_phase) % 18 == 0 or enemy.pose_elapsed >= 0.30
-			if due and (per_frame or enemy.posed_frame != drawn_frame):
+			if due and (enemy.posed_frame != drawn_frame or (per_frame and enemy.zombie_rig.clip!=animation)):
 				enemy.zombie_rig.locomote(animation, speed / enemy.bulk, enemy.pose_elapsed, per_frame)
 				enemy.pose_elapsed = 0.0
 				enemy.posed_frame = drawn_frame
@@ -3319,10 +3340,10 @@ func _advance_enemy_swing(enemy: Fighter, pressure: float, delta: float) -> void
 		enemy.zombie_rig.advance_attack(enemy.swing_time - previous)
 	else:
 		_animate_fighter(enemy, 0.0, delta)
-	var hands_now := _enemy_hands(enemy)
 	if not enemy.swing_connected:
+		var hands_now := _enemy_hands(enemy)
 		_check_enemy_contact(enemy, previous, hands_now)
-	enemy.swing_hands = hands_now
+		enemy.swing_hands = hands_now
 	if enemy.swing_time >= enemy.swing_duration:
 		enemy.swing_time = -1.0
 		enemy.attack = 0.0
@@ -3480,19 +3501,29 @@ func archive_body(rig: Node3D) -> void:
 	# A new pose is skinned on a worker thread; the body stays in place until it is ready.
 	var skeleton: Skeleton3D = rig.get("skeleton")
 	if not corpse_bakes.has(key):
-		corpse_bakes[key] = CorpseBake.start(outfit, skeleton)
+		# Archive from the same fixed bind mesh irrespective of the last live
+		# LOD. This avoids a pose cache whose detail depends on the first death.
+		var source:=MocapZombie.Wardrobe.crowd_mesh(int(rig.get("body_type")),true)
+		corpse_bakes[key] = CorpseBake.start(outfit, skeleton,source)
 	rig.reparent(remains)
 	rig.set_process(false)
 	pending_bodies.append([key, rig])
 
 
 func _finish_corpse_bakes() -> void:
+	var uploads:=1
+	var remaining:=3
 	for index in range(pending_bodies.size() - 1, -1, -1):
+		if remaining==0:break
 		var key: String = pending_bodies[index][0]
 		var rig: Node3D = pending_bodies[index][1]
 		if not corpse_meshes.has(key):
-			if not CorpseBake.done(corpse_bakes[key]):
+			if not corpse_bakes.has(key):
+				pending_bodies.remove_at(index)
 				continue
+			if uploads==0 or not CorpseBake.done(corpse_bakes[key]):
+				continue
+			uploads-=1
 			var mesh := CorpseBake.finish(corpse_bakes[key])
 			corpse_bakes.erase(key)
 			if mesh == null:
@@ -3503,6 +3534,7 @@ func _finish_corpse_bakes() -> void:
 			var outfit: MeshInstance3D = rig.get("outfit")
 			remains.stamp(key,corpse_meshes[key],outfit.global_transform,16,4.0)
 			rig.queue_free()
+			remaining-=1
 		pending_bodies.remove_at(index)
 
 
@@ -3953,9 +3985,7 @@ func _foot_contact(at: Vector3, is_player: bool, actor_id := 0) -> void:
 		return
 	if not is_player:
 		casings.step_on(at, at.direction_to(player.global_position).slide(Vector3.UP).normalized())
-	var surface := &"gravel" if frost else projectile_surfaces.step_at(at)
-	if grove:
-		surface = &"earth"
+	var surface := &"earth" if grove else (&"gravel" if frost else projectile_surfaces.step_at(at))
 	if _on_body(at):
 		surface = &"body"
 	elif projectile_fx.wet_at(at):

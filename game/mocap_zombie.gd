@@ -170,13 +170,15 @@ func _initialize_clips() -> void:
 		animation.add_animation_library(&"", library)
 	for name in [&"idle", &"walk", &"chase", &"chase_fast", &"crawl"]:
 		if animation.has_animation(name):
-			animation.get_animation(name).loop_mode = Animation.LOOP_LINEAR
+			var loop_clip:=animation.get_animation(name)
+			if loop_clip.loop_mode!=Animation.LOOP_LINEAR:loop_clip.loop_mode=Animation.LOOP_LINEAR
 	for name in SMOOTHED_CLIPS:
 		if animation.has_animation(name):
 			smooth_clip(animation.get_animation(name), SMOOTHED_CLIPS[name])
 	for name in [&"melee", &"crawl_melee", &"walk_to_crawl", &"death_back", &"death_hit_back", &"crawl_death"]:
 		if animation.has_animation(name):
-			animation.get_animation(name).loop_mode = Animation.LOOP_NONE
+			var once_clip:=animation.get_animation(name)
+			if once_clip.loop_mode!=Animation.LOOP_NONE:once_clip.loop_mode=Animation.LOOP_NONE
 	var left := _find_bone([&"LeftHandMiddle3", &"LeftHandMiddle2", &"LeftHand"])
 	var right := _find_bone([&"RightHandMiddle3", &"RightHandMiddle2", &"RightHand"])
 	hands = PackedInt32Array([left, right])
@@ -393,10 +395,11 @@ func _shape_gait(state: StringName,speed: float,delta: float) -> void:
 		var index := gait_bones[i]
 		var rot := skeleton.get_bone_pose_rotation(index)
 		gait_rest.append(rot)
-		var axis := (skeleton.get_bone_global_pose(index).basis.inverse()*Vector3.RIGHT).normalized()
+		var inverse:=skeleton.get_bone_global_pose(index).basis.inverse()
+		var axis := (inverse*Vector3.RIGHT).normalized()
 		var pose := rot*Quaternion(axis,angles[i])
 		if i==0 or i==5:
-			var side := (skeleton.get_bone_global_pose(index).basis.inverse()*Vector3.BACK).normalized()
+			var side := (inverse*Vector3.BACK).normalized()
 			pose=pose*Quaternion(side,roll*(1. if i==0 else -1.47))
 		skeleton.set_bone_pose_rotation(index,pose)
 
@@ -524,6 +527,12 @@ func hand_positions() -> PackedVector3Array:
 
 
 func torso_segment() -> PackedVector3Array:
+	if probing:
+		if torso_cache.is_empty():torso_cache=_sample_torso()
+		return torso_cache
+	return _sample_torso()
+
+func _sample_torso() -> PackedVector3Array:
 	if _hips_index < 0 or _neck_index < 0:
 		return PackedVector3Array()
 	return PackedVector3Array([
@@ -585,7 +594,23 @@ func limb_mesh(part: StringName) -> MeshInstance3D:
 	return model.find_child(name, true, false) as MeshInstance3D
 
 
+# A cursor query can re-test the same volume from several screen samples.
+# The owner enables this only for the duration of one synchronous query.
+var probing:=false
+var segments:Dictionary={}
+var torso_cache:=PackedVector3Array()
+func begin_probe() -> void:
+	segments.clear()
+	torso_cache.clear()
+	probing=true
+
 func limb_segment(part: StringName) -> PackedVector3Array:
+	if probing:
+		if not segments.has(part):segments[part]=_sample_limb(part)
+		return segments[part]
+	return _sample_limb(part)
+
+func _sample_limb(part:StringName) -> PackedVector3Array:
 	var pair: Vector2i = _limb_pairs.get(part, Vector2i(-1, -1))
 	if pair.x < 0 or pair.y < 0:
 		return PackedVector3Array()
@@ -635,6 +660,7 @@ func _process(delta: float) -> void:
 		animation.advance(delta)
 	for index in collapsed_bones:
 		skeleton.set_bone_pose_scale(index, Vector3.ONE * 0.001)
+	if dead and not animation.is_playing():set_process(false)
 
 # Rest-pose samples put each mark on the visible clothing, even where the gameplay
 # collision ellipsoid extends beyond it. Sample sets and patch art are shared.
@@ -668,11 +694,14 @@ func mark_entry(point: Vector3, direction: Vector3, region: int) -> void:
 		var inverse_bind := outfit.skin.get_bind_pose(bind)
 		var world := skeleton.global_transform * skeleton.get_bone_global_pose(bone) * inverse_bind
 		if absf(world.basis.determinant()) < 0.00001: continue
-		var local := world.affine_inverse() * point
-		var incoming := (world.basis.inverse() * direction).normalized()
+		var inv:=world.affine_inverse()
+		var local := inv * point
+		var incoming := (inv.basis * direction).normalized()
 		var samples: PackedVector3Array = surface_samples[body_type].get(bind,PackedVector3Array())
 		for i in range(0,samples.size(),2):
-			var cost := local.distance_squared_to(samples[i]) + 0.06 * maxf(0.0,incoming.dot(samples[i+1]))
+			var gap:=local.distance_squared_to(samples[i])
+			if gap>=best:continue
+			var cost := gap + 0.06 * maxf(0.0,incoming.dot(samples[i+1]))
 			if cost < best:
 				best = cost
 				best_bind = bind
@@ -708,3 +737,11 @@ func mark_entry(point: Vector3, direction: Vector3, region: int) -> void:
 	anchor.add_child(patch)
 	var up := Vector3.RIGHT if absf(facing.y)>0.9 else Vector3.UP
 	patch.transform = Transform3D(Basis.looking_at(facing,up,true).scaled(Vector3.ONE*0.145),entry+0.009*facing)
+
+var lighter:=false
+func detail(compact:bool) -> void:
+	if lighter==compact or not is_instance_valid(outfit):return
+	var mat:=outfit.get_surface_override_material(0)
+	outfit.mesh=Wardrobe.crowd_mesh(body_type) if compact else Wardrobe.meshes[body_type]
+	if mat!=null:outfit.set_surface_override_material(0,mat)
+	lighter=compact
