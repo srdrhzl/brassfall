@@ -32,6 +32,9 @@ var head_index := -1
 var head_bind := Basis.IDENTITY
 var head_original := Quaternion.IDENTITY
 var head_adjusted := false
+var breath_phase := 0.0
+var head_inertia := 0.0
+var gait_load := 0.0
 ## The neck above the chest: it takes NECK_SHARE of the head-levelling turn, so the jaw and chin
 ## skin (bound partly to the neck) turn with the face instead of being dragged into a long snout.
 var neck_index := -1
@@ -206,6 +209,9 @@ func move(step: Vector3, jogging: bool, delta: float, yaw_rate := 0.0) -> void:
 	kick *= exp(-delta*10.5)
 	var distance := step.length()
 	var speed := distance / delta
+	gait_load = lerpf(gait_load,clampf(speed/3.6,0.,1.),1.-exp(-6.*delta))
+	breath_phase = fmod(breath_phase + delta*(1.66+1.49*gait_load),TAU)
+	head_inertia = lerpf(head_inertia,clampf(yaw_rate*.022,-.083,.083),1.-exp(-9.*delta))
 	var moving := distance > 0.0001
 	var next_clip: StringName = (&"jog" if jogging else &"walk") if moving else &"idle"
 	var crouching := reads_player_input and Input.is_action_pressed("crouch")
@@ -310,7 +316,9 @@ func _level_head() -> void:
 		var neck_turn := Quaternion.IDENTITY.slerp(turn, NECK_SHARE)
 		_rotate_bone(neck_index, neck_turn)
 		turn = turn * neck_turn.inverse()
-	_rotate_bone(head_index, turn)
+	var nod := .012*sin(breath_phase)+gait_load*.017*sin(3.0*breath_phase)
+	var local_x := (skeleton.global_basis.inverse()*global_basis.x).normalized()
+	_rotate_bone(head_index, Quaternion(vertical,-head_inertia)*Quaternion(local_x,nod)*turn)
 	head_adjusted = true
 
 

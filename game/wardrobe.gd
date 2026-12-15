@@ -7,6 +7,25 @@ const FILES := ["woman", "lean", "heavy", "survivor"]
 const LABELS := ["Infected woman","Lean infected","Heavy infected","Orange survivor"]
 static var meshes := {}
 static var skins := {}
+static var looks := {}
+static var counters := [0,0,0,0]
+const Trim := preload("res://game/cast_trim.gd")
+static func _look(mesh: ArrayMesh,style: int) -> Material:
+	var index: int = 0 if style==3 else counters[style]%3
+	counters[style]+=1
+	var key := style*3+index
+	if not looks.has(key):
+		var source := mesh.surface_get_material(0) as StandardMaterial3D
+		var mat := ShaderMaterial.new()
+		mat.shader=preload("res://game/cast_detail.gdshader")
+		mat.set_shader_parameter("base_map",source.albedo_texture)
+		mat.set_shader_parameter("relief_map",source.normal_texture)
+		mat.set_shader_parameter("orm",source.roughness_texture)
+		mat.set_shader_parameter("style",style)
+		mat.set_shader_parameter("variation",float(index)*.367)
+		looks[key]=mat
+	return looks[key]
+
 
 static func dress(sk: Skeleton3D, style: int) -> MeshInstance3D:
 	if not meshes.has(style):
@@ -18,7 +37,8 @@ static func dress(sk: Skeleton3D, style: int) -> MeshInstance3D:
 	var layer := MeshInstance3D.new()
 	layer.name = LABELS[style]
 	layer.mesh = meshes[style]
-	layer.lod_bias = 1.0 if style == 3 else 0.55
+	layer.lod_bias = 1.6 if style == 3 else 0.89
+	layer.set_surface_override_material(0,_look(meshes[style],style))
 	layer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	layer.skin = skins[style]
 	# Keep anchors and attachment transforms active when replacing the mannequin.
@@ -31,6 +51,7 @@ static func dress(sk: Skeleton3D, style: int) -> MeshInstance3D:
 		part.hide()
 	sk.add_child(layer)
 	layer.skeleton = NodePath("..")
+	if style==3: Trim.attach(sk,layer.skin)
 	return layer
 
 static func _texture(path: String) -> Texture2D:
@@ -70,6 +91,17 @@ static func _load_character(tag: String) -> ArrayMesh:
 		lods[error] = file.get_buffer(file.get_32()*4).to_int32_array()
 	data[Mesh.ARRAY_TANGENT] = FileAccess.get_file_as_bytes(path+".tan").to_float32_array()
 	var mesh := ArrayMesh.new()
+	# Keep masks in bind space while the skin is animated.
+	var flat := PackedVector2Array()
+	var depth := PackedColorArray()
+	flat.resize(count)
+	depth.resize(count)
+	for i in count:
+		var v: Vector3=data[Mesh.ARRAY_VERTEX][i]
+		flat[i]=Vector2(v.x,v.y)
+		depth[i]=Color(1.,1.,1.,v.z+.58)
+	data[Mesh.ARRAY_TEX_UV2]=flat
+	data[Mesh.ARRAY_COLOR]=depth
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data,[],lods)
 	# Split halves rebuild this surface and reuse the same detail levels.
 	mesh.set_meta("lods",lods)

@@ -112,6 +112,8 @@ static func attach(actor: Node3D, officer: bool, style: int = 1) -> Node3D:
 	rig._initialize_clips()
 	for bone in ["Spine1","LeftArm","RightArm","LeftUpLeg","RightUpLeg"]:
 		rig.gait_bones.append(rig.skeleton.find_bone(bone))
+	rig.gait_bones.append(rig.skeleton.find_bone("Neck"))
+	rig.gait_time = float(style)*1.71
 	return rig
 
 
@@ -356,12 +358,21 @@ func _shape_gait(state: StringName,speed: float,delta: float) -> void:
 		4: angles = [0.25+0.04*cycle,-0.18*cycle,0.25,0.05*cycle,-0.21*lift]
 		_: angles = [0.03,0.04*cycle,-0.04*cycle,0.02*cycle,-0.02*cycle]
 	if leaping_form: angles[0]+=0.27
+	# Counterbalance the shoulders with a delayed, asymmetric head bob.
+	var weight := clampf(speed*1.8,0.,1.)
+	var roll: float = sin(gait_time-.51)*[.052,.076,.096][body_type]*weight
+	angles[0]+=absf(cycle)*weight*.046
+	angles.append((.036*sin(gait_time*2.-.61)+.038*body_type)*weight)
 	for i in gait_bones.size():
 		var index := gait_bones[i]
 		var rot := skeleton.get_bone_pose_rotation(index)
 		gait_rest.append(rot)
 		var axis := (skeleton.get_bone_global_pose(index).basis.inverse()*Vector3.RIGHT).normalized()
-		skeleton.set_bone_pose_rotation(index, rot*Quaternion(axis,angles[i]))
+		var pose := rot*Quaternion(axis,angles[i])
+		if i==0 or i==5:
+			var side := (skeleton.get_bone_global_pose(index).basis.inverse()*Vector3.BACK).normalized()
+			pose=pose*Quaternion(side,roll*(1. if i==0 else -1.47))
+		skeleton.set_bone_pose_rotation(index,pose)
 
 func _step_contacts(continued: bool) -> void:
 	var floor_height := global_position.y

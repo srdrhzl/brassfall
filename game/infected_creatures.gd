@@ -185,17 +185,24 @@ render_mode cull_back;
 uniform vec3 fur : source_color;
 varying vec3 local;
 float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+float fur_noise(vec3 p){
+	vec3 i=floor(p), f=fract(p);
+	f=f*f*(3.-2.*f);
+	vec3 u=vec3(1,0,0),v=vec3(0,1,0),w=vec3(0,0,1);
+	return mix(mix(mix(hash(i),hash(i+u),f.x),mix(hash(i+v),hash(i+u+v),f.x),f.y),
+	mix(mix(hash(i+w),hash(i+w+u),f.x),mix(hash(i+w+v),hash(i+u+v+w),f.x),f.y),f.z);
+}
 void vertex() { local = VERTEX; }
 void fragment() {
-	vec3 cell = floor(local * 9.0);
-	float spot = hash(cell);
-	float mange = hash(floor(local * 23.0));
-	vec3 color = fur * mix(0.72, 1.12, mange);
-	// Torn, blood soaked patches of an infected animal.
-	color = mix(color, vec3(0.32, 0.03, 0.02), step(0.78, spot));
-	color = mix(color, vec3(0.55, 0.47, 0.40), step(0.93, mange) * 0.6);
-	ALBEDO = color;
-	ROUGHNESS = mix(0.85, 0.35, step(0.78, spot));
+	vec3 p=local;
+	p.y+=p.x*.24;
+	float coat=fur_noise(p*vec3(15.,96.,71.));
+	float patch=fur_noise(p*6.)*.68+fur_noise(p*17.)*.32;
+	float wear=smoothstep(.60,.76,patch+.10*(coat-.5));
+	vec3 color=fur*(.62+.68*coat+.27*patch);
+	ALBEDO=mix(color,vec3(.155,.035,.018)*(.52+coat),wear);
+	ROUGHNESS=mix(.83,.46,wear);
+	EMISSION=color*.22*pow(1.-clamp(dot(NORMAL,VIEW),0.,1.),2.);
 }
 """
 	var material := ShaderMaterial.new()
