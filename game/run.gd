@@ -391,6 +391,7 @@ var corpse_meshes := {}
 var corpse_bakes := {}
 var creatures := InfectedCreatures.new()
 var props := PhysicsProps.new()
+var tracks26 := preload("res://game/terrain26_tracks.gd").new()
 var camera_shake := 0.0
 # Survival map; endless maps stream their world around the player.
 var map_id := WorldMaps.DEFAULT
@@ -400,6 +401,7 @@ var grove := false
 var grove_opening := 1.0
 var frost_aspect := -1
 var winter_mantle: MeshInstance3D
+var cloth_bias := Vector2.ZERO
 var world: EndlessWorld
 var flashlight: SpotLight3D
 var leash_clock := 0.0
@@ -745,6 +747,11 @@ func _warm_effects() -> void:
 		_finish_tracer(projectile)
 	projectiles.clear()
 	rocket_fx.clear()
+	# Preloading must not trail a plume or flash into the first playable frame.
+	gun_vfx._process(3.0)
+	for flash in gun_vfx.spas_flash.shots:
+		flash.sprite.queue_free()
+	gun_vfx.spas_flash.shots.clear()
 	rocket_fx.show_preview(spot, ROCKET_RADIUS, false)
 	projectile_fx.wounds.resize(kept_wounds)
 	projectile_fx.spray_slot = kept_spray
@@ -858,6 +865,17 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed:
 		using_pad = false
 
+func _advance_terrain26(delta: float) -> void:
+	if is_instance_valid(winter_mantle):
+		var local_motion := player.basis.transposed() * player_velocity
+		var wind_load := Vector2(clampf(-local_motion.x*.22,-1.,1.),clampf(-local_motion.z*.21,-.4,1.))
+		cloth_bias = cloth_bias.lerp(wind_load,1.-exp(-5.5*delta))
+		var fabric := winter_mantle.mesh.surface_get_material(0) as ShaderMaterial
+		if fabric!=null: fabric.set_shader_parameter("motion",cloth_bias)
+	if frost or grove:
+		tracks26.advance(player.position, delta, Frost.surface if frost else null, null if frost else Grove.Meadow.blade_material, enemies)
+
+
 func _physics_process(delta: float) -> void:
 	if ended:
 		return
@@ -886,6 +904,7 @@ func _physics_process(delta: float) -> void:
 		_tend_endless(delta)
 	if grove:
 		Grove.Meadow.follow_walker(player.position)
+	_advance_terrain26(delta)
 	projectile_fx.follow_view(player.position)
 	combat_glow.advance(delta)
 	_process_effects(delta)
@@ -1501,6 +1520,8 @@ func _aim_weapon() -> void:
 	var swing := Basis(swing_rotation)
 	if is_instance_valid(mocap):
 		mocap.rotate_upper_body(swing)
+		if selected_weapon == 0 and is_instance_valid(weapon):
+			mocap.support_pose(weapon,moving_grip.position.z)
 	else:
 		weapon.global_basis = swing * weapon.global_basis
 
@@ -1534,12 +1555,12 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 	projectile.pellet_count = count
 	projectile.dragon = power_ups != null and power_ups.active(PowerUps.Kind.DRAGON)
 	if projectile.dragon and index == 0:
-		projectile.burst_distance = rocket_fx.breath_rng.randf_range(3.9, 5.6)
-	if not projectile.dragon and (not rifle or index == 0):
-		projectile.tracer = projectile_fx.add_tracer(muzzle, false, index == 0)
+		projectile.burst_distance = 0.0
+	if projectile.dragon or not rifle or index == 0:
+		projectile.tracer = projectile_fx.add_tracer(muzzle, false, index == 0, projectile.dragon, float(salvo+index*7))
 		projectile.tracer.anchor = muzzle_marker
 		projectile.tracer.anchor_left = GunVfx.FLASH_FOLLOW
-		if _is_shotgun(loadout) or _is_rifle(loadout):
+		if not projectile.dragon and (_is_shotgun(loadout) or _is_rifle(loadout)):
 			projectile.tracer.max_tail = PELLET_TRACE_LENGTH
 		if index == 0 and not (_is_shotgun(loadout) or _is_rifle(loadout)):
 			combat_glow.begin_projectile(projectile.tracer.get_instance_id(), muzzle, direction, rifle, true)
@@ -1632,9 +1653,11 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 		if projectile.anchor_time > 0.0 and not projectile.ricocheted and is_instance_valid(projectile.anchor):
 			projectile.segment_origin = projectile.anchor.global_position
 		var tail := projectile.segment_origin
-		if _is_shotgun(projectile.loadout) or _is_rifle(projectile.loadout):
+		if not projectile.dragon and (_is_shotgun(projectile.loadout) or _is_rifle(projectile.loadout)):
 			tail = projectile.position.move_toward(tail, PELLET_TRACE_LENGTH)
 		projectile.tracer.draw_segment(tail, projectile.position)
+		if projectile.dragon and projectile.pellet == 0 and not projectile.ricocheted:
+			cinema.illuminate(tail, projectile.position)
 		combat_glow.move_projectile(projectile.tracer.get_instance_id(), projectile.position, direction)
 	if not beast.is_empty():
 		_creature_shot(projectile, beast)
@@ -1670,6 +1693,8 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 			return true
 		_finish_tracer(projectile)
 		return false
+	if not contact.is_empty():
+		projectile_fx.surface_impact(projectile.position, contact.normal, contact.surface, projectile.dragon, frost)
 	if not contact.is_empty() and contact.has("collider") and props.owns(contact.collider):
 		var force := float(DAMAGE_POINTS[projectile.loadout]) * (1.5 if _is_shotgun(projectile.loadout) else 3.2)
 		props.shot(contact.collider, projectile.position, direction, force)
@@ -2191,6 +2216,7 @@ func _explode(center: Vector3, radius: float, kind: int, look := -1.0) -> void:
 	if distance < radius:
 		_damage_player(maxi(1, roundi(45.0 * (1.0 - distance / radius))))
 	combat_glow.impact(center, Vector3.UP, &"stone")
+	projectile_fx.surface_impact(center, Vector3.UP, &"stone", true, frost)
 	_play_blast(center, 0.0)
 	for heading in 3:
 		_add_sparks(to_local(center) + Vector3.UP * 0.4, Vector3(1, 0, 0).rotated(Vector3.UP, heading * TAU / 3.0), 10)
@@ -2258,7 +2284,7 @@ func _strike_surface(projectile: Projectile, normal: Vector3, surface: StringNam
 	projectile.position = point + normal * RICOCHET_OFFSET
 	projectile.segment_origin = projectile.position
 	if had_tracer:
-		projectile.tracer = projectile_fx.add_tracer(projectile.position, false, false)
+		projectile.tracer = projectile_fx.add_tracer(projectile.position, false, false, projectile.dragon, float(projectile.pellet*7))
 		if projectile.pellet == 0 and not (_is_shotgun(projectile.loadout) or _is_rifle(projectile.loadout)):
 			combat_glow.begin_projectile(projectile.tracer.get_instance_id(), projectile.position, outgoing, projectile.pellet_count == 1, false)
 	return true
@@ -2268,6 +2294,9 @@ func _finish_tracer(projectile: Projectile) -> void:
 	if projectile.tracer != null:
 		combat_glow.end_projectile(projectile.tracer.get_instance_id())
 		var fade := 0.115 if _is_shotgun(projectile.loadout) or _is_rifle(projectile.loadout) else ProjectileFX.TRACER_FADE
+		if projectile.dragon:
+			fade = .29
+			projectile.tracer.anchor = null
 		effects.append({"node": projectile.tracer, "time": fade, "duration": fade, "kind": "tracer"})
 		projectile.tracer = null
 
@@ -2885,6 +2914,7 @@ func _giant_step(at: Vector3) -> void:
 	var offset := at - player.global_position
 	if offset.length_squared() < 16.0 * 16.0:
 		landing_fx.impact(at)
+		projectile_fx.surface_impact(at, Vector3.UP, &"earth", false, frost)
 		footsteps.play_heavy_step(offset, camera.global_basis.x)
 
 
@@ -2973,6 +3003,8 @@ func _creature_shot(projectile: Projectile, hit: Dictionary) -> void:
 	var fraction := points / (10.0 * projectile.pellet_count) * projectile.power * (perks.damage_scale() if perks != null else 1.0)
 	if projectile.ricocheted:
 		fraction *= RICOCHET_DAMAGE
+	if projectile.dragon:
+		fraction *= DRAGON_DAMAGE
 	if hit.head:
 		fraction *= HEAD_DAMAGE_SCALE
 	var point := projectile.position
@@ -3136,7 +3168,13 @@ func _move_enemies(delta: float) -> void:
 				route = _wagon_waypoint(enemy.position,goal)-enemy.position
 			elif world != null:
 				route = world.detour(enemy.position, goal, 0.4 * enemy.bulk)
-			enemy.separation_heading = CrowdSteering.separate(enemy,route,enemy_cells)
+			var desired_heading := CrowdSteering.separate(enemy,route,enemy_cells)
+			if distance > attack_reach + .48 and not enemy.separation_heading.is_zero_approx() and desired_heading.dot(enemy.separation_heading) > .12:
+				# Time since this actor last sampled its neighbours. Do not lag on sharp turns.
+				var interval := delta * (1.0 if all_steer or distance < 4.0 else 4.0)
+				var eased := enemy.separation_heading.lerp(desired_heading, 1.0-exp(-16.0*interval))
+				desired_heading = eased.normalized()*desired_heading.length()
+			enemy.separation_heading = desired_heading
 			if tactics and enemy.giant and not enemy.crawling:
 				enemy.separation_heading = enemy.separation_heading.lerp(route.normalized(), 0.7)
 		var steering := enemy.separation_heading
@@ -3191,6 +3229,7 @@ func _move_enemies(delta: float) -> void:
 				_move_in_arena(enemy,enemy.leap_heading*enemy.leap_speed*flight_step,0.4)
 				if enemy.leap_timer==0.0:
 					landing_fx.impact(enemy.position)
+					projectile_fx.surface_impact(enemy.position, Vector3.UP, &"earth", false, frost)
 					casings.step_on(enemy.position,enemy.leap_heading)
 					enemy.attack_cooldown = 0.48
 					if enemy.position.distance_squared_to(here)<0.85*0.85:

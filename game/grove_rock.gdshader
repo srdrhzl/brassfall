@@ -35,8 +35,14 @@ void fragment() {
 	rock *= mix(.58,1.,seam);
 	rock += vec3(.18,.168,.125) * ridge;
 	float growth = clamp(up*.83+.29*(1.-seam)*grass.a,0.,1.);
+	// Runoff follows vertical mineral joints. Exposed ridges stay dry
+	// and catch a warmer edge from the sky.
+	float runoff = texture(strata,vec2(p.x*.97+p.z*1.26,p.y*.137+crack.a*.13)).a;
+	float wet = smoothstep(.38,.62,runoff*.52+(.89-bed)*.48)*(.3+.7*(1.-ridge))*(1.-growth);
+	rock *= mix(vec3(1.),vec3(.55,.63,.70),wet);
+	rock += vec3(.12,.10,.07)*ridge*smoothstep(.36,.64,dust.a);
 	ALBEDO = mix(rock,moss,growth)*chips*contact;
 	NORMAL_MAP = vec3(clamp(b+(detail.rg-.5)*.69,vec2(.05),vec2(.95)),1.);
-	ROUGHNESS = mix(clamp(.73+.48*(detail.b-.68),.52,.92),.92,up);
-	SPECULAR = .22 + .16*ridge*(1.-growth);
+	ROUGHNESS = mix(mix(clamp(.73+.48*(detail.b-.68),.52,.92),.92,up),.29,wet);
+	SPECULAR = .22 + .16*ridge*(1.-growth)+wet*.28;
 }

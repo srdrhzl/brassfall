@@ -6,6 +6,7 @@ uniform sampler2D powder : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D powder_n : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D ice : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D ice_n : repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D impressions : hint_default_black, repeat_disable, filter_linear;
 varying vec3 p;
 varying vec3 n;
 
@@ -125,6 +126,28 @@ void fragment() {
 	EMISSION += vec3(.13,.177,.23) * ao * bevel * (.20+.80*sky) * (.42+.58*dark) * (1.-snow) * (1.-step(.97,COLOR.g));
 	ROUGHNESS = max(.36, ROUGHNESS-.20*wet);
 	SPECULAR += .10 * wet;
+	if (abs(p.y)<.035 && n.y>.75 && abs(p.z)<2.83 && abs(p.x)<47.9) {
+		// Damp, compressed snow reveals the underlying stone. The raised
+		// lip and hollow read correctly from either end of the causeway.
+		vec2 stride_uv = p.xz/vec2(96.,6.) + .5;
+		float sole = texture(impressions,stride_uv).r;
+		float imprint = sole * (.65+.35*snow);
+		float rim = 4.*sole*(1.-sole);
+		ALBEDO = mix(ALBEDO,basalt*vec3(.44,.57,.71),imprint*.91);
+		ALBEDO += vec3(.106,.127,.156)*rim*(.6+.4*snow);
+		EMISSION *= 1.-.63*imprint;
+		// A low glaze runs through the joints and wind-polished patches.
+		float ice_skin = smoothstep(.37,.65,.51*drift.a+.49*grain.a) * (1.-.78*snow);
+		float gloss = max(imprint,ice_skin*.67);
+		ROUGHNESS = mix(ROUGHNESS,.26,gloss);
+		SPECULAR = mix(SPECULAR,.52,gloss);
+		vec3 slope_view = vec3(dFdx(sole),-dFdy(sole),0.);
+		NORMAL = normalize(NORMAL+slope_view*.38);
+	}
+	// Scattered facets catching the low winter sun.
+	float flake=smoothstep(.78,.92,micro.x*.74+bumps.y*.26);
+	float glimmer=flake*pow(max(0.,dot(normalize(NORMAL),normalize(vec3(.32,.12,1.)))),8.);
+	EMISSION+=vec3(.87,.88,1.)*.6*glimmer*snow;
 	if (COLOR.a < .75) {
 		// Translucent impression in the opaque pass, with a pale grazing rim.
 		float fresnel = pow(1.-clamp(dot(base,VIEW),0.,1.), 2.);

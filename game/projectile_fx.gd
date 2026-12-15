@@ -1,6 +1,8 @@
 extends Node3D
 
 const Assets = preload("res://game/asset_io.gd")
+const SurfaceFX := preload("res://game/impact26.gd")
+var impacts := SurfaceFX.new()
 
 
 signal floor_splash(at: Vector3)
@@ -148,15 +150,29 @@ func _ready() -> void:
 		spray_mesh.material = spray_material
 	stain_material = wet
 	stain_batch = _create_batch(ground, wet, MAX_STAINS, true, "Blood Stains")
+	impacts.setup(_create_batch)
 
 
-func add_tracer(at: Vector3, rifle: bool, primary: bool) -> Tracer:
+func surface_impact(at: Vector3, normal: Vector3, surface: StringName, hot: bool, snow: bool) -> void:
+	impacts.emit(at, normal, surface, hot, snow)
+
+
+func add_tracer(at: Vector3, rifle: bool, primary: bool, dragon := false, phase := 0.0) -> Tracer:
 	var tracer := Tracer.new()
 	tracer.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(tracer)
 	tracer.width = 1.8 if rifle or primary else 1.5
 	tracer.view = camera
-	tracer.streak = _mesh(tracer, streak_quad, (streak_material if rifle else pellet_material).duplicate())
+	var mat: ShaderMaterial
+	if dragon:
+		mat = ShaderMaterial.new()
+		mat.shader = preload("res://game/dragon_trail.gdshader")
+		mat.set_shader_parameter("phase",phase)
+		mat.render_priority=3
+		tracer.width=17.0 if primary else 12.5
+	else:
+		mat=(streak_material if rifle else pellet_material).duplicate()
+	tracer.streak = _mesh(tracer, streak_quad, mat)
 	tracer.draw_segment(at, at)
 	return tracer
 
@@ -262,6 +278,7 @@ func _add_droplet(point: Vector3, velocity: Vector3, radius: float, tint: Color,
 
 
 func advance(delta: float) -> void:
+	impacts.advance(delta, camera)
 	_bleed(delta)
 	for i in range(water_clouds.size()-1,-1,-1):
 		var cloud := water_clouds[i]
@@ -424,6 +441,7 @@ func _draw_blood() -> void:
 func follow_view(center: Vector3) -> void:
 	if droplet_batch != null:
 		droplet_batch.custom_aabb = AABB(Vector3(center.x - 70.0, -3.0, center.z - 70.0), Vector3(140.0, 24.0, 140.0))
+		impacts.follow(droplet_batch.custom_aabb)
 
 
 # Endless maps: forget stains, pools and wet ground far behind the player.
@@ -459,7 +477,7 @@ func forget_far(center: Vector3, radius: float) -> void:
 			wet_cells.erase(key)
 
 
-func _create_batch(geometry: Mesh, material: Material, capacity: int, custom: bool, label: String) -> MultiMesh:
+func _create_batch(geometry: Mesh, material: Material, capacity: int, custom: bool, label: String, manual_motion := false) -> MultiMesh:
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.use_colors = true
@@ -469,6 +487,8 @@ func _create_batch(geometry: Mesh, material: Material, capacity: int, custom: bo
 	batch.visible_instance_count = 0
 	batch.custom_aabb = AABB(Vector3(-42.0, -3.0, -42.0), Vector3(84.0, 18.0, 84.0))
 	var view := MultiMeshInstance3D.new()
+	if manual_motion:
+		view.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	view.name = label
 	view.multimesh = batch
 	view.material_override = material

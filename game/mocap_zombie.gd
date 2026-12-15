@@ -9,7 +9,25 @@ const OFFICER_PATH := "res://game/art/Zombie.scn"
 const MODEL_SCALE := 1.24
 # Median backward movement of the supporting ankle or hand in each in-place clip.
 const MOVEMENT_SPEEDS := {&"walk": 0.187, &"chase": 0.448, &"chase_fast": 0.93, &"crawl": 0.167}
-const HIT_REACTION_DURATION := 0.32
+const HIT_REACTION_DURATION := 0.42
+
+# The chest responds first, then the head catches up. Keep both in world
+# space while the infected turns. Integrate exactly even on sparse crowd ticks.
+class Sway:
+	var angle := Vector3.ZERO
+	var rate := Vector3.ZERO
+
+	func advance(delta: float, damping: float, frequency: float) -> void:
+		var c := cos(frequency * delta)
+		var s := sin(frequency * delta) / frequency
+		var fade := exp(-damping * delta)
+		var next_angle := (angle * c + (rate + angle * damping) * s) * fade
+		rate = (rate * c - (rate * damping + angle * (frequency * frequency + damping * damping)) * s) * fade
+		angle = next_angle
+
+	func reset() -> void:
+		angle = Vector3.ZERO
+		rate = Vector3.ZERO
 # The strike ends on frame 72 of the 30 fps crawl loop.
 const CRAWL_STRIKE_END_IN_LOOP := 71.0 / 30.0
 # Measured ankle heights above the ground in the walk and chase clips.
@@ -52,10 +70,12 @@ const SEGMENT_BONES := {
 }
 var _limb_pairs: Dictionary[StringName, Vector2i] = {}
 var _spine_index := -1
-var _reaction_axis := Vector3.ZERO
 var _reaction_time := 0.0
-var _reaction_strength := 0.0
+var _chest_sway := Sway.new()
+var _head_sway := Sway.new()
+var _support_roll := 0.0
 var _unmodified_spine := Quaternion.IDENTITY
+var _unmodified_neck := Quaternion.IDENTITY
 var _reaction_applied := false
 var strike_index := 0
 var clip: StringName = &"idle"
@@ -346,7 +366,9 @@ static func _claw_cluster(talon: CylinderMesh, back: bool) -> ArrayMesh:
 
 
 func _shape_gait(state: StringName,speed: float,delta: float) -> void:
-	if not state in [&"walk",&"chase",&"chase_fast"] or speed<=0.004: return
+	if not state in [&"walk",&"chase",&"chase_fast"] or speed<=0.004:
+		_support_roll = 0.0
+		return
 	gait_time += delta*(5.0 if state==&"walk" else 8.0)*(1.0+0.055*gait_style)
 	var cycle := sin(gait_time)
 	var lift := maxf(0.0,cycle)
@@ -360,7 +382,11 @@ func _shape_gait(state: StringName,speed: float,delta: float) -> void:
 	if leaping_form: angles[0]+=0.27
 	# Counterbalance the shoulders with a delayed, asymmetric head bob.
 	var weight := clampf(speed*1.8,0.,1.)
-	var roll: float = sin(gait_time-.51)*[.052,.076,.096][body_type]*weight
+	# Delay the trunk's weight transfer behind actual ankle contacts. Both feet
+	# down or both airborne means no extra roll. The neck counterbalances below.
+	var support := float(_foot_lifted[0]) - float(_foot_lifted[1])
+	_support_roll = lerpf(_support_roll, support, 1.0 - exp(-11.0 * delta))
+	var roll: float = (0.63*sin(gait_time-.51)+0.86*_support_roll)*[.052,.076,.096][body_type]*weight
 	angles[0]+=absf(cycle)*weight*.046
 	angles.append((.036*sin(gait_time*2.-.61)+.038*body_type)*weight)
 	for i in gait_bones.size():
@@ -431,36 +457,60 @@ func advance_attack(delta: float) -> void:
 
 func react_to_hit(direction: Vector3, strength: float) -> void:
 	var axis := Vector3.UP.cross(direction)
-	if _spine_index < 0 or axis.is_zero_approx() or collapse_left > 0.0:
+	if dead or _spine_index < 0 or axis.is_zero_approx() or collapse_left > 0.0:
 		return
-	_reaction_axis = axis.normalized()
-	_reaction_strength = strength * (0.65 if clip in [&"crawl", &"crawl_melee"] else 1.0)
+	# Consecutive impulses add without resetting the pose or stacking indefinitely.
+	var impulse := axis.normalized() * strength * (0.65 if clip in [&"crawl", &"crawl_melee"] else 1.0)
+	_chest_sway.rate = (_chest_sway.rate + impulse * 49.0).limit_length(15.0)
+	_head_sway.rate = (_head_sway.rate + impulse * 32.0).limit_length(9.2)
 	_reaction_time = HIT_REACTION_DURATION
 
 
 func _clear_hit_pose() -> void:
 	if _reaction_applied:
 		skeleton.set_bone_pose_rotation(_spine_index, _unmodified_spine)
+		if _neck_index >= 0:
+			skeleton.set_bone_pose_rotation(_neck_index, _unmodified_neck)
 		_reaction_applied = false
 
 
-func _advance_pose(delta: float) -> void:
+func _restore_motion_layers() -> void:
 	for i in gait_rest.size(): skeleton.set_bone_pose_rotation(gait_bones[i],gait_rest[i])
 	gait_rest.clear()
 	_clear_hit_pose()
+
+
+func _advance_pose(delta: float) -> void:
+	_restore_motion_layers()
 	animation.advance(delta)
 	for index in collapsed_bones:
 		skeleton.set_bone_pose_scale(index, Vector3.ONE * 0.001)
 	if _reaction_time <= 0.0:
 		return
 	_reaction_time = maxf(0.0, _reaction_time - delta)
-	var phase := 1.0 - _reaction_time / HIT_REACTION_DURATION
-	var weight := smoothstep(0.0, 0.16, phase) * (1.0 - smoothstep(0.16, 1.0, phase))
-	var spine_world := skeleton.global_basis * skeleton.get_bone_global_pose(_spine_index).basis
-	var local_axis := (spine_world.inverse() * _reaction_axis).normalized()
+	if _reaction_time <= 0.0:
+		_chest_sway.reset()
+		_head_sway.reset()
+		return
+	_chest_sway.advance(delta, 14.0, 24.0)
+	_head_sway.advance(delta, 11.0, 14.0)
+	var fade := smoothstep(0.0, 0.08, _reaction_time)
+	var chest := _chest_sway.angle.limit_length(0.32)
+	var lag := ((_head_sway.angle - chest) * 0.82).limit_length(0.15)
 	_unmodified_spine = skeleton.get_bone_pose_rotation(_spine_index)
-	skeleton.set_bone_pose_rotation(_spine_index, _unmodified_spine * Quaternion(local_axis, weight * _reaction_strength))
+	_sway_bone(_spine_index, _unmodified_spine, chest * fade)
+	if _neck_index >= 0:
+		_unmodified_neck = skeleton.get_bone_pose_rotation(_neck_index)
+		_sway_bone(_neck_index, _unmodified_neck, lag * fade)
 	_reaction_applied = true
+
+
+func _sway_bone(index: int, base: Quaternion, displacement: Vector3) -> void:
+	if displacement.length_squared() < 0.00000001:
+		return
+	var axes := skeleton.global_basis * skeleton.get_bone_global_pose(index).basis
+	var axis := (axes.inverse() * displacement).normalized()
+	skeleton.set_bone_pose_rotation(index, (base * Quaternion(axis, displacement.length())).normalized())
 
 
 func hand_positions() -> PackedVector3Array:
@@ -548,7 +598,7 @@ func limb_segment(part: StringName) -> PackedVector3Array:
 
 func play_death(direction: Vector3, crawling: bool) -> float:
 	_set_render_driven(false)
-	_clear_hit_pose()
+	_restore_motion_layers()
 	_reaction_time = 0.0
 	dead = true
 	var low_pose := clip in [&"crawl", &"crawl_melee"] or (clip == &"walk_to_crawl" and animation.current_animation_position >= 1.4)

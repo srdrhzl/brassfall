@@ -67,7 +67,7 @@ void fragment() {
 }
 """
 
-# One draw for the whole firework. XYZ carries the recent displacement, W the radius.
+# One draw for the forward spark fan. XYZ carries the recent displacement, W the radius.
 # Project the tail into camera space so sparks also read when travelling towards us.
 const BREATH_SHADER := """
 shader_type spatial;
@@ -98,19 +98,19 @@ void fragment() {
 	float halo = exp(-r2 * 4.9);
 	if (flash > 0.5) {
 		vec2 ray = abs(coord);
-		float star = exp(-min(ray.x, ray.y) * 64.0) * exp(-r2 * 5.5);
+		float star = exp(-r2*11.0);
 		ALBEDO = tint.rgb * (head * 2.0 + halo * 0.34 + star * 0.82);
 	} else {
 		float t = clamp(-coord.x / max(span, 0.0001), 0.0, 1.0);
-		// Break long spokes into pearls towards the cool end of the trail.
-		float gap = abs(fract(coord.x * 0.74 + 0.5) - 0.5);
-		float pearl = 1.0 - smoothstep(0.015, 0.18, gap);
-		float width = mix(0.17, 0.048, t) + 0.085 * pearl;
-		float y = coord.y / width;
-		float tail = exp(-y * y) * (1.0 - t)
-			* (1.0 - smoothstep(0.0, 0.18, coord.x)) * smoothstep(0.0, 0.5, span);
-		vec3 hot = mix(tint.rgb, vec3(1.0, 0.96, 0.85), 0.32);
-		ALBEDO = hot * head * 2.0 + tint.rgb * (halo * 0.33 + tail * (0.68 + pearl));
+		float cap=(1.-smoothstep(.0,.19,coord.x))*smoothstep(-span-.15,-span+.09,coord.x);
+		float width=mix(.142,.049,t);
+		float y=coord.y/width;
+		float grain=.79+.21*sin(5.7*coord.x+span);
+		float strand=exp(-y*y)*cap*(1.-.73*t)*grain;
+		float glow=exp(-coord.y*coord.y*6.4)*cap*(1.-t*.74);
+		vec3 hot=mix(tint.rgb,vec3(1.,.977,.884),.58);
+		ALBEDO=hot*(2.15*head+1.83*strand)+tint.rgb*(.34*halo+.117*glow);
+
 	}
 	ALPHA = tint.a;
 }
@@ -170,11 +170,6 @@ class Puff:
 	var cool_time := 0.3
 	var peak := 1.0
 	var fade_in := 0.04
-
-
-# A delayed tip is budgeted at launch but hidden until its parent spoke splits.
-class Fork extends Puff:
-	var offset := Vector3.ZERO
 
 
 class Layer:
@@ -585,86 +580,50 @@ func tinted_wisp(at: Vector3, color: Color, size := 1.0) -> void:
 	puff.cool_time = 0.5
 
 
-## A single, short-lived cluster per shot. Secondary pellets share its visual.
+## One independent, forward-facing shower per visual event.
 func dragon_burst(at: Vector3, direction: Vector3, camera: Camera3D) -> void:
 	if breath == null or breath_left <= 0:
 		return
-	var size := clampf(camera.size / 16.0, 1.0, 1.7)
+	var size := clampf(camera.size / 15.0, 1.0, 1.75)
+	var axis := direction.normalized()
+	var side := axis.cross(Vector3.UP).normalized()
+	if side.is_zero_approx():
+		side = Vector3.RIGHT
+	var up := side.cross(axis).normalized()
 	if glows.size() < 5:
-		_glow(at, 3.6, 4.6, 0.16)
-		glows[-1].light.light_color = Color(1.0, 0.55, 0.19)
+		_glow(at + axis*1.55, 5.2, 5.1, .145)
+		glows[-1].light.light_color = Color(1.,.72,.35)
+		_glow(at + axis*4.95, 4.7, 5.35, .218)
+		glows[-1].light.light_color = Color(1.,.79,.43)
 	var core := Puff.new()
-	core.position = at
-	core.life = 0.135
-	core.size = 1.05 * size
-	core.color = Color(1.0, 0.61, 0.24)
-	_add(breath, core)
-	breath_left -= 1
-	var phase := breath_rng.randf() * TAU
-	var side := direction.cross(Vector3.UP).normalized()
-	var up := side.cross(direction).normalized()
-	var seeds: Array[Puff] = []
-	for i in mini(44, breath_left):
+	core.position = at + axis*.29
+	core.life = .109
+	core.size = 1.16*size
+	core.color = Color(1.,.76,.41)
+	_add(breath,core)
+	breath_left-=1
+	var phase := breath_rng.randf()*TAU
+	for i in mini(106,breath_left):
 		var spark := Puff.new()
-		spark.ember = true
-		spark.position = at
-		# A golden-angle distribution keeps space between spokes. The smaller
-		# spray follows a few frames later and cools more quickly.
-		var angle := phase + i * 2.399963 + breath_rng.randf_range(-0.12, 0.12)
-		var scatter := breath_rng.randf_range(-0.96, 0.96)
-		var spoke := direction * cos(angle) + up * sin(angle)
-		var outward := spoke * sqrt(1.0 - scatter * scatter) + side * scatter
-		var small := i >= 36
-		var speed := breath_rng.randf_range(4.5, 9.0) if small else breath_rng.randf_range(9.5, 15.5)
-		spark.velocity = outward * speed + direction * 3.6 + Vector3.UP * 2.3
-		spark.drag = breath_rng.randf_range(2.9, 4.6)
-		spark.age = -breath_rng.randf_range(0.052, 0.135) if small else 0.0
-		spark.life = breath_rng.randf_range(0.23, 0.40) if small else breath_rng.randf_range(0.40, 0.65)
-		spark.size = breath_rng.randf_range(0.094, 0.16) * size * (0.70 if small else 1.0)
-		spark.color = Color(1.0, breath_rng.randf_range(0.47, 0.88), 0.13)
-		if i % 5 == 0:
-			spark.color = Color(1.0, 0.94, 0.72)
-		elif i % 3 == 0:
-			spark.color = Color(1.0, 0.23, 0.055)
-		spark.cooled = Color(1.0, 0.33, 0.04) if i % 5 == 0 else Color(0.94, 0.09, 0.024)
-		spark.spin = breath_rng.randf() * TAU
-		_add(breath, spark)
-		breath_left -= 1
-		if not small and spark.velocity.y > -1.5 and i % 3 == 0 and seeds.size() < 6:
-			seeds.append(spark)
-	for seed_spark in seeds:
-		_fork_spark(seed_spark, camera.global_basis)
-
-
-# Project the spoke to its exact split time using the same drag and gravity as
-# the live update. A long frame still gives the tips just the time after the split.
-func _fork_spark(parent: Puff, view: Basis) -> void:
-	if breath_left <= 0:
-		return
-	var delay := breath_rng.randf_range(0.16, 0.235)
-	var tip := Puff.new()
-	tip.velocity = parent.velocity
-	tip.drag = parent.drag
-	_drift(tip, delay)
-	if parent.position.y + tip.position.y < ground_y:
-		return
-	var phase := breath_rng.randf() * TAU
-	for i in mini(3, breath_left):
-		var child := Fork.new()
-		child.ember = true
-		child.position = parent.position
-		child.offset = tip.position
-		child.age = -delay
-		child.life = breath_rng.randf_range(0.19, 0.31)
-		child.drag = 3.9
-		child.spin = phase + TAU * i / 3.0
-		var axis := view.x * cos(child.spin) + view.y * sin(child.spin)
-		child.velocity = tip.velocity * 0.65 + axis * breath_rng.randf_range(4.2, 7.1)
-		child.size = parent.size * 0.84
-		child.color = Color(0.47, 0.84, 1.0) if i == 0 else Color(1.0, 0.9, 0.46)
-		child.cooled = Color(0.52, 0.36, 1.0) if i == 0 else Color(1.0, 0.27, 0.045)
-		_add(breath, child)
-		breath_left -= 1
+		spark.ember=true
+		var angle := phase + i*2.399963 + breath_rng.randf_range(-.13,.13)
+		var radius := pow(breath_rng.randf(),.69)
+		var transverse := side*cos(angle)+up*sin(angle)
+		var dust := i >= 59
+		var center := i < 14
+		var spread := radius*(.079 if center else (.296 if dust else .232))
+		spark.position=at+transverse*radius*.048
+		spark.velocity=(axis+transverse*spread+up*.026)*breath_rng.randf_range(39.,66.)
+		spark.drag=breath_rng.randf_range(5.8,8.4) if dust else breath_rng.randf_range(3.7,5.8)
+		spark.age=-breath_rng.randf_range(0.,.074 if dust else .023)
+		spark.life=breath_rng.randf_range(.245,.515) if dust else breath_rng.randf_range(.128,.252)
+		spark.size=breath_rng.randf_range(.090,.159)*size*(.63 if dust else (1.4 if center else 1.))
+		spark.color=Color(1.,breath_rng.randf_range(.75,.96),breath_rng.randf_range(.39,.76))
+		spark.cooled=Color(1.,.34,.051)
+		spark.spin=breath_rng.randf()*TAU
+		spark.grow=breath_rng.randf_range(.009,.032) if dust else breath_rng.randf_range(.062,.133)
+		_add(breath,spark)
+		breath_left-=1
 
 
 static func _drift(p: Puff, dt: float) -> void:
@@ -680,8 +639,6 @@ func _advance_breath(delta: float) -> void:
 	var live := 0
 	for i in range(breath.puffs.size() - 1, -1, -1):
 		var p := breath.puffs[i]
-		if p is Fork and p.age < 0.0 and p.age + delta >= 0.0:
-			p.position += p.offset
 		var dt := minf(delta, maxf(0.0, p.age + delta))
 		p.age += delta
 		if p.age >= p.life:
@@ -699,7 +656,10 @@ func _advance_breath(delta: float) -> void:
 			if p.position.y < ground_y:
 				breath.puffs.remove_at(i)
 				continue
-			trail = p.velocity * minf(p.age, lerpf(0.122, 0.018, t))
+			# Exact displacement under exponential damping. A streak cannot extend behind its source.
+			var history := minf(p.age,p.grow*(1.0-smoothstep(.24,.95,t)*.87))
+			var terminal := Vector3.DOWN * (19.0/p.drag)
+			trail = terminal*history+(p.velocity-terminal)*((exp(p.drag*history)-1.)/p.drag)
 			radius = p.size * (1.0 - 0.48 * t)
 			tint = p.color.lerp(p.cooled, t * t)
 			alpha = (1.0 - smoothstep(0.34, 1.0, t)) * (0.86 + 0.14 * sin(p.spin + 54.0 * p.age))

@@ -101,6 +101,13 @@ void fragment(){
 	NORMAL_MAP_DEPTH=mix(1.23,.91,skin);
 	ROUGHNESS=clamp(.36+.59*masks.g-.12*skin-.32*damp-.14*trim,.29,.94);
 	SPECULAR=.24+.11*skin+.19*damp;
+	// Soft sky bounce on the upper silhouette, with a directional satin edge.
+	vec3 wn=normalize(mat3(INV_VIEW_MATRIX)*NORMAL);
+	float sky=smoothstep(-.24,.71,wn.y);
+	float edge_light=smoothstep(.05,.93,dot(wn,normalize(vec3(-.76,.51,-.48))));
+	vec3 rim_light=vec3(1.,.79,.48)*(.11+.19*skin+.14*trim)*edge_light;
+	glint+=rim*(rim_light+vec3(.055,.082,.106)*sky);
+	glint+=vec3(.048,.062,.073)*sky*(.38+.62*masks.r)*(.32+.68*skin);
 	EMISSION=glint+color*(.082+.065*skin);
 	// Seam faces have their own UV island. Never interpolate another
 	// garment's atlas across the gap when an elbow or hip bends.

@@ -3,9 +3,9 @@ extends RefCounted
 const DURATION := 1.60
 const LOOKS := {
 	# shadow lift, midtone tint, directional haze, contrast and saturation
-	"grove": [Vector3(0.002, 0.017, 0.022), Vector3(0.012, 0.018, 0.009), Vector3(0.08, 0.13, 0.12), 0.09, 0.76],
+	"grove": [Vector3(0.002, 0.017, 0.022), Vector3(0.012, 0.018, 0.009), Vector3(0.08, 0.13, 0.12), 0.126, 0.855],
 	"classic": [Vector3(-0.023, 0.012, 0.026), Vector3(0.029, 0.012, -0.008), Vector3(0.33, 0.30, 0.25), 0.18, 1.03],
-	"frost": [Vector3(-0.014, 0.003, 0.022), Vector3(-0.008, 0.004, 0.018), Vector3(0.21, 0.35, 0.50), 0.13, 0.97],
+	"frost": [Vector3(-0.014, 0.003, 0.022), Vector3(-0.008, 0.004, 0.018), Vector3(0.21, 0.35, 0.50), 0.155, 0.94],
 }
 const CONTACT := """
 shader_type spatial;
@@ -28,6 +28,17 @@ var last_wave := -1
 var _prior_msaa := -1
 var _prior_lod := 1.0
 var _viewport: Viewport
+var veil_material: ShaderMaterial
+var heat := 0.
+var air26: Node3D
+
+func illuminate(from:Vector3, to:Vector3) -> void:
+	if veil_material == null: return
+	heat = 1.
+	veil_material.set_shader_parameter("light_origin", from)
+	veil_material.set_shader_parameter("light_end", to)
+	veil_material.set_shader_parameter("light_power", 1.)
+
 
 
 func _sunlight(run: Node) -> void:
@@ -37,6 +48,13 @@ func _sunlight(run: Node) -> void:
 	mat.shader = preload("res://game/ultra_light.gdshader")
 	mat.render_priority = -125
 	mat.set_shader_parameter("woodland", run.map_id == "grove")
+	mat.set_shader_parameter("winter", run.map_id == "frost")
+	mat.set_shader_parameter("weather", run.weather_enabled)
+	veil_material = mat
+	if run.map_id in ["grove","frost"] and run.weather_enabled:
+		air26 = preload("res://game/air26.gd").new()
+		run.add_child(air26)
+		air26.setup(run.map_id == "frost")
 	surface.material = mat
 	var veil := MeshInstance3D.new()
 	veil.name = "UltraLight"
@@ -132,6 +150,9 @@ func try_closeup(run: Node, at: Vector3) -> bool:
 
 func advance(run: Node, delta: float) -> void:
 	update_contacts(run)
+	if heat > 0.:
+		heat = move_toward(heat,0.,delta*3.9)
+		veil_material.set_shader_parameter("light_power", heat*heat)
 	if time <= 0.0:
 		return
 	if run.ended or not is_equal_approx(Engine.time_scale, 0.4) or delta >= time * 0.4:

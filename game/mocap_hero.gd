@@ -35,6 +35,11 @@ var head_adjusted := false
 var breath_phase := 0.0
 var head_inertia := 0.0
 var gait_load := 0.0
+# World-space balance. The actor root and its foot contacts stay on the authored path.
+var _carried_velocity := Vector3.ZERO
+var _lean := Vector3.ZERO
+var _lean_rate := Vector3.ZERO
+var _stance_shift := 0.0
 ## The neck above the chest: it takes NECK_SHARE of the head-levelling turn, so the jaw and chin
 ## skin (bound partly to the neck) turn with the face instead of being dragged into a long snout.
 var neck_index := -1
@@ -208,13 +213,14 @@ func move(step: Vector3, jogging: bool, delta: float, yaw_rate := 0.0) -> void:
 		reload_applied = false
 	kick *= exp(-delta*10.5)
 	var distance := step.length()
-	var speed := distance / delta
+	var speed := distance / maxf(delta, 0.00001)
 	gait_load = lerpf(gait_load,clampf(speed/3.6,0.,1.),1.-exp(-6.*delta))
 	breath_phase = fmod(breath_phase + delta*(1.66+1.49*gait_load),TAU)
 	head_inertia = lerpf(head_inertia,clampf(yaw_rate*.022,-.083,.083),1.-exp(-9.*delta))
 	var moving := distance > 0.0001
 	var next_clip: StringName = (&"jog" if jogging else &"walk") if moving else &"idle"
 	var crouching := reads_player_input and Input.is_action_pressed("crouch")
+	_balance(step, delta, yaw_rate, crouching)
 	if crouching:
 		next_clip = &"W2_CrouchWalk_Aim_F_Loop" if moving else &"W2_Crouch_Aim_Idle_v2"
 	var pace := 1.0
@@ -249,7 +255,7 @@ func move(step: Vector3, jogging: bool, delta: float, yaw_rate := 0.0) -> void:
 		spine_twisted = false
 	_restore_head()
 	animation.advance(delta)
-	if spine >= 0 and not is_zero_approx(rotation.y):
+	if spine >= 0 and (not is_zero_approx(rotation.y) or _lean.length_squared() > 0.0000001):
 		_twist_torso()
 	_level_head()
 	_sync_weapon_mount()
@@ -294,6 +300,26 @@ func rotate_upper_body(swing: Basis) -> void:
 	_hold_dual()
 
 
+# Left wrist contact for the survival two-handed model. Solve in rig space
+# after upper-body retargeting and leave the authored wrist rotation intact.
+func support_pose(holder: Node3D, slide: float) -> void:
+	if arm_bones.size()!=7 or arm_bones.has(-1) or _carrying() or _dual_held() or reload_left > 0. or reload_applied:
+		return
+	_release_arms()
+	arm_saved.clear()
+	for index in arm_bones:
+		arm_saved.append(skeleton.get_bone_pose_rotation(index))
+	arms_posed=true
+	var palm := arm_bones[5]
+	var authored := skeleton.get_bone_global_pose(palm).basis.orthonormalized()
+	var frame := skeleton.global_transform.affine_inverse()*holder.global_transform
+	var target := frame * Vector3(-.088,-.065,-.312+slide)
+	var pole := skeleton.get_bone_global_pose(left_elbow).origin + frame.basis*Vector3(-.035,-.083,.036)
+	_reach(left_arm,left_elbow,palm,target,pole)
+	var solved := skeleton.get_bone_global_pose(palm).basis.orthonormalized()
+	_rotate_bone(palm,(authored*solved.transposed()).get_rotation_quaternion())
+
+
 func _restore_head() -> void:
 	if head_adjusted:
 		skeleton.set_bone_pose_rotation(head_index, head_original)
@@ -322,10 +348,38 @@ func _level_head() -> void:
 	head_adjusted = true
 
 
+func _balance(step: Vector3, delta: float, yaw_rate: float, crouching: bool) -> void:
+	if delta <= 0.0:
+		return
+	# Acceleration banks the trunk into a new direction. Braking reverses the
+	# bias, without carrying the pose across teleports or a suspended frame.
+	var velocity := Vector3(step.x, 0.0, step.z) / delta
+	if delta > 0.25 or velocity.length_squared() > 144.0:
+		_carried_velocity = Vector3.ZERO
+		_lean = Vector3.ZERO
+		_lean_rate = Vector3.ZERO
+		_stance_shift = 0.0
+		return
+	var drive := velocity - _carried_velocity
+	_carried_velocity = _carried_velocity.lerp(velocity, 1.0 - exp(-6.5 * delta))
+	var right := get_parent_node_3d().global_basis.x.normalized()
+	var inside := clampf(-yaw_rate * 0.014, -0.05, 0.05) * gait_load
+	var goal := velocity * 0.016 + drive * 0.054 + right * (_stance_shift + inside)
+	goal = goal.limit_length(0.195) * (0.56 if crouching else 1.0)
+	# Closed-form critically damped spring for a constant target over this tick.
+	var offset := _lean - goal
+	var slope := _lean_rate + offset * 24.0
+	var falloff := exp(-24.0 * delta)
+	_lean = goal + (offset + slope * delta) * falloff
+	_lean_rate = (_lean_rate - slope * (24.0 * delta)) * falloff
+
+
 func _twist_torso() -> void:
 	spine_rotation = skeleton.get_bone_pose_rotation(spine)
-	var local_up := (skeleton.global_basis.inverse() * Vector3.UP).normalized()
-	_rotate_bone(spine, Quaternion(local_up, -rotation.y))
+	var to_rig := skeleton.global_basis.orthonormalized().transposed()
+	var local_up := to_rig * Vector3.UP
+	var balance := Quaternion(local_up, (to_rig * (Vector3.UP + _lean)).normalized())
+	_rotate_bone(spine, balance * Quaternion(local_up, -rotation.y))
 	spine_twisted = true
 
 
@@ -355,6 +409,8 @@ func _step_contacts(speed: float) -> void:
 		if speed >= MIN_AUDIBLE_STEP_SPEED and contact and foot_down[i] == 0:
 			foot_planted.emit(at)
 		foot_down[i] = 1 if contact else 0
+	# Bias the next pose over the supporting leg, not an independent sine clock.
+	_stance_shift = (int(foot_down[1]) - int(foot_down[0])) * 0.043 * gait_load
 
 
 ## Takes the launcher off the weapon mount and onto the shoulder. Its heading relative to the

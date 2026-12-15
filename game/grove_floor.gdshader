@@ -85,6 +85,14 @@ void fragment() {
 	float undergrowth = smoothstep(.30,.78,small*.45+fine*.22+wide*.33);
 	ground_color *= mix(.73+.24*undergrowth,1.,walk);
 	ground_color = mix(ground_color,face,stone);
+	// Rain remains in the low joints after the raised paving dries.
+	// Share the broad passing light with the reed canopies.
+	float soak = smoothstep(.43,.68,.49*wide+.31*small+.20*fine+.27*(.5-earth.a));
+	float damp = clamp(soak*(.33+.67*walk)*(1.-stone*.53)+paving*(1.-slabMask)*.46,0.,1.);
+	float phase = dot(p,vec2(.91,.57))-TIME*1.76;
+	float moving = .55+.45*sin(phase*.57+.67*sin(p.y*.58-TIME*.84));
+	ground_color *= mix(vec3(.90,.94,.99),vec3(1.08,1.045,.96),moving);
+	ground_color *= mix(vec3(1.),vec3(.59,.65,.69),damp);
 	ALBEDO = max(ground_color*shade*canopy, vec3(.015));
 	vec2 detail = texture(soil_n,v*2.18,-.28).rg-.5;
 	vec2 dirtN = texture(soil_n,v).rg-.5;
@@ -94,6 +102,6 @@ void fragment() {
 	normal = mix(normal,(rockN.rg-.5)*1.28+lip*.22,stone);
 	NORMAL_MAP = vec3(.5+normal*vec2(1.,-1.),1.);
 	NORMAL_MAP_DEPTH = .94;
-	ROUGHNESS = mix(.92-.15*walk,clamp(rockN.b,.47,.88),stone);
-	SPECULAR = .15+.14*stone;
+	ROUGHNESS = mix(mix(.92-.15*walk,clamp(rockN.b,.47,.88),stone),.32,damp);
+	SPECULAR = .15+.14*stone+.29*damp;
 }
