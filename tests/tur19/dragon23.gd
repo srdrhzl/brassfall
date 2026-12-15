@@ -47,8 +47,8 @@ func _verify() -> void:
 
 func _scenario(r: Run) -> bool:
 	var fx := r.rocket_fx
-	check(fx.breath.limit == FX.MAX_BREATH, "dedicated flame capacity")
-	check(r.fire_fx.flame.texture != null, "flame texture")
+	check(fx.breath.limit == FX.MAX_BREATH, "dedicated spark capacity")
+	check(r.cinema.quality == 2 and r.get_viewport().msaa_3d == Viewport.MSAA_4X, "Ultra preset enabled")
 	var cam := r.camera
 	var start := r.player.position + Vector3.UP * 1.25
 	var focus := r.player.position + Vector3.RIGHT * 5.25
@@ -76,7 +76,11 @@ func _scenario(r: Run) -> bool:
 	check(plain.speed == dragon.speed and plain.direction == dragon.direction, "flight preserved")
 	var state := r.random.state
 	dragon.reach = 9.0
-	r._advance_projectile(dragon, 0.1)
+	r._advance_projectile(dragon, 0.25 / dragon.speed)
+	check(fx.breath.puffs.is_empty(), "no continuous flame from launch")
+	r._advance_projectile(dragon, 0.10)
+	if dragon.burst_distance > 0.0:
+		r._advance_projectile(dragon, 0.10)
 	check(r.random.state == state, "independent visual random stream")
 	check(not fx.breath.puffs.is_empty() and fx.breath.puffs.size() < FX.BREATH_BUDGET, "bounded emission")
 	var clipped := true
@@ -85,7 +89,17 @@ func _scenario(r: Run) -> bool:
 			clipped = false
 	check(clipped, "no samples through impact")
 	check(fx.breath.puffs.any(func(p): return p.ember), "embers present")
-	check(fx.breath.puffs.any(func(p): return not p.ember and p.frames == 64 and p.fps > 0), "animated flame")
+	var center: Vector3 = fx.breath.puffs[0].position
+	check(center.distance_to(start) >= 3.89 and center.distance_to(start) <= 5.61, "separate burst point")
+	check(fx.breath.puffs.all(func(p): return p.position == center), "one cluster, no trail along path")
+	check(fx.breath.puffs.filter(func(p): return not p.ember).size() == 1, "one short flash")
+	var count := fx.breath.puffs.size()
+	r._launch_projectile(start, Vector3.RIGHT, false, 1, 8)
+	var secondary := r.projectiles.pop_back() as Run.Projectile
+	r._advance_projectile(secondary, 0.1)
+	check(fx.breath.puffs.size() == count and dragon.burst_distance < 0.0, "one burst per volley")
+	check(fx.breath.puffs.any(func(p): return p.velocity.y > 6.0) and fx.breath.puffs.any(func(p): return p.velocity.y < -2.0), "vertical fan")
+	check(fx.breath.puffs.any(func(p): return p.velocity.z > 3.0) and fx.breath.puffs.any(func(p): return p.velocity.z < -3.0), "depth spread")
 	for frame in 35:
 		await process_frame
 		if not output.is_empty() and frame in [1, 3, 6, 11, 16, 24]:
@@ -94,9 +108,19 @@ func _scenario(r: Run) -> bool:
 			check(root.get_texture().get_image().save_png(path) == OK, "capture " + path)
 	fx._process(0.75)
 	check(fx.breath.puffs.is_empty() and fx.breath.multimesh.visible_instance_count == 0, "finished trail retired")
+	r._launch_projectile(start, Vector3.RIGHT, true, 0, 1)
+	var short_flight := r.projectiles.pop_back() as Run.Projectile
+	short_flight.reach = 0.8
+	r._advance_projectile(short_flight, 0.1)
+	check(fx.breath.puffs.all(func(p): return p.position.is_equal_approx(short_flight.position)), "close burst stops at impact")
+	fx._process(0.15)
+	check(not fx.breath.puffs.is_empty() and fx.breath.puffs.all(func(p): return p.ember), "only sparks remain by 150 ms")
+	fx._process(0.32)
+	check(fx.breath.puffs.any(func(p): return p.velocity.y < 0.0), "sparks fall")
+	fx._process(0.40)
 	for tick in 5:
 		for j in 64:
-			fx.dragon_segment(start, Vector3.RIGHT, 70.0, 0.0, j % 8, 0.0, cam)
+			fx.dragon_burst(start, Vector3.RIGHT, cam)
 		check(fx.breath_left == 0 and fx.breath.puffs.size() <= FX.MAX_BREATH, "burst budget")
 		fx._process(1.0 / 60.0)
 	check(fx.fire.puffs.is_empty() and fx.smoke.puffs.is_empty(), "other batches remain available")

@@ -49,7 +49,7 @@ var menu_music: AudioStreamPlayer
 var music_fade: Tween
 var settings := {
 	"fullscreen": false, "vsync": true, "fps": 0, "volume": 0.85,
-	"quality": 1, "camera": true, "weather": true, "percussion": true,
+	"quality": 2, "camera": true, "weather": true, "percussion": true,
 	"pulse": true, "nemesis": false, "echo": false, "tactics": false,
 }
 var last_stats: Dictionary = {}
@@ -191,12 +191,21 @@ func _process(delta: float) -> void:
 
 # ---------------------------------------------------------------- settings
 
+# Existing profiles used Balanced as the default. Honour later choices on every load.
+func _profile_quality(file: ConfigFile) -> int:
+	var value := clampi(int(file.get_value("settings", "quality", 2)), 0, 2)
+	if value == 1 and not file.has_section_key("settings", "quality_version"):
+		return 2
+	return value
+
+
 func _load_settings() -> void:
 	var file := ConfigFile.new()
 	if file.load(SETTINGS) != OK:
 		return
 	for key: String in settings:
 		settings[key] = file.get_value("settings", key, settings[key])
+	settings.quality = _profile_quality(file)
 	map_id = str(file.get_value("survival", "map", map_id))
 	start_wave = clampi(int(file.get_value("survival", "start_wave", start_wave)), 1, Survival.MAX_WAVE)
 	_apply_settings()
@@ -206,6 +215,7 @@ func _save_settings() -> void:
 	var file := ConfigFile.new()
 	for key: String in settings:
 		file.set_value("settings", key, settings[key])
+	file.set_value("settings", "quality_version", 1)
 	file.set_value("survival", "map", map_id)
 	file.set_value("survival", "start_wave", start_wave)
 	if file.save(SETTINGS) != OK:
@@ -894,7 +904,7 @@ func _switch(key: String, caption: String) -> void:
 func _settings() -> void:
 	_page("settings", "BRASSFALL", "Ayarlar")
 	var presets := OptionButton.new()
-	for title in ["Performans", "Dengeli", "Sinematik  ·  2× MSAA"]:
+	for title in ["Performans", "Dengeli", "Ultra  ·  4× MSAA"]:
 		presets.add_item(title)
 	presets.selected = clampi(int(settings.quality), 0, 2)
 	presets.item_selected.connect(func(index: int):

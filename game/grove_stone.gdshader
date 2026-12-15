@@ -23,23 +23,25 @@ void fragment() {
 		vec3 a = abs(axis);
 		vec2 st = (a.y > max(a.x, a.z)) ? pos.xz : (a.x > a.z ? pos.zy : pos.xy);
 		vec2 uv = st * vec2(.36, .43) + vec2(.56, .74) * COLOR.b;
-		uv += texture(cliff, st*.17).rg * .33;
-		vec4 rock = texture(cliff, uv);
+		vec2 cut_uv = mat2(vec2(.81,.55),vec2(-.55,.81))*st + vec2(.23,.64)*COLOR.b;
+		vec4 cut = texture(cliff, cut_uv, -.47);
+		uv += .14 * texture(cliff, st*.17).rg + .08*(cut.ra-vec2(.33,.44));
+		vec4 rock = texture(cliff, uv, -.36);
 		vec4 silt = texture(cliff, st * vec2(.127, .073) + vec2(.41, .7));
 		vec4 grass = texture(turf, st * .44);
-		vec2 slope = texture(relief, uv).rg - .5;
-		vec4 granules = texture(cliff, st * 1.27);
-		slope += .71 * (texture(relief, st*1.27).rg - .5);
-		float chips = clamp(1.04 + 2.21 * (rock.r - .42) + .83 * (rock.a - .5), .41, 1.56);
-		float stain = clamp(.91 + .73 * (silt.a - .36) + .68*(granules.r-.405), .45, 1.32);
-		vec3 stone = mix(vec3(.425,.458,.451), vec3(.59,.57,.47), COLOR.b);
-		stone *= chips * stain;
-		// Pale lichen on exposed cuts.
-		float lichen = smoothstep(.41,.51,granules.r + .38 * rock.r - .15);
-		stone += vec3(.215,.204,.17) * lichen * smoothstep(.22,.75,axis.y);
+		vec3 surface = texture(relief, uv, -.34).rgb;
+		vec3 detail = texture(relief, cut_uv, -.44).rgb;
+		vec2 slope = surface.xy - .5 + mat2(vec2(.81,-.55), vec2(.55,.81))*(detail.xy-.5)*.59;
+		float height = .51*rock.a + .34*cut.a + .15*silt.a;
+		float chips = clamp(.89 + 1.53*(rock.r-.33) + 2.22*(cut.r-.33) + .97*(height-.44), .51, 1.52);
+		float stain = .76 + .40*smoothstep(.24, .65, silt.a);
+		vec3 stone = mix(vec3(.39,.442,.443),vec3(.555,.53,.438),COLOR.b);
+		stone *= chips * stain * mix(.58,1.,smoothstep(.21,.38,height));
+		float lichen = smoothstep(.42,.53,cut.r+.36*rock.r-.10);
+		stone += vec3(.22,.21,.185)*lichen*smoothstep(.11,.67,axis.y);
 		float growth = COLOR.g * .69 + axis.y * .51 + (grass.a - .46) * .81
 			+ (silt.a - .42) * 1.67 + (rock.a - .49) * .82;
-		float moss = smoothstep(.52, .83, growth);
+		float moss = smoothstep(.53, .80, growth + .32*(cut.a-.44));
 		vec3 green = mix(vec3(.12, .173, .094), vec3(.455, .508, .243),
 			clamp((grass.g - .17) * 2.3 + (silt.r - .45), .0, 1.));
 		float foot = .51 + .49 * smoothstep(.0, 1.6, pos.y + .43 * silt.a);
@@ -68,10 +70,13 @@ void fragment() {
 		foot *= mix(1.,.83+.45*east,face);
 		foot *= 1.-.36*vault*smoothstep(5.,7.,pos.y)*smoothstep(-8.,-6.3,pos.z);
 		ALBEDO = mix(stone, green * (.52 + .83 * rock.a), moss) * COLOR.r * foot * distance_tint;
-		ROUGHNESS = .83 + moss*.13;
-		vec3 right = normalize(dFdx(VERTEX));
-		vec3 down = normalize(dFdy(VERTEX));
-		NORMAL = normalize(NORMAL + (right*slope.x - down*slope.y) * 1.83);
+		ROUGHNESS = mix(clamp(.74 + .50*(surface.b-.68) - rim*.10, .45, .94), .93, moss);
+		// Rotate the relief with the chosen stone face and flatten it under moss.
+		vec3 bump = a.y > max(a.x,a.z) ? vec3(slope.x,0.,slope.y) :
+				(a.x > a.z ? vec3(0.,slope.y,slope.x) : vec3(slope,0.));
+		vec3 v = mat3(VIEW_MATRIX) * bump;
+		NORMAL = normalize(NORMAL + (v-NORMAL*dot(v,NORMAL)) * mix(1.87,.83,moss));
+		EMISSION = ALBEDO * (.045 + .12 * rim) * (.47 + cut.a) * (1.-.64*moss);
 	}
-	SPECULAR = .16;
+	SPECULAR = .21;
 }

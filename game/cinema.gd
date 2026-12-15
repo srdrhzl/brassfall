@@ -17,7 +17,7 @@ void fragment() {
 	ALPHA = k * k * 0.50;
 }
 """
-var quality := 1
+var quality := 2
 var enabled := true
 var grade: ShaderMaterial
 var feet: MultiMesh
@@ -33,10 +33,10 @@ var _viewport: Viewport
 func setup(run: Node) -> void:
 	_viewport = run.get_viewport()
 	_prior_lod = _viewport.mesh_lod_threshold
-	_viewport.mesh_lod_threshold = [2.6, 1.55, 1.0][quality]
+	_viewport.mesh_lod_threshold = [2.6, 1.55, 0.55][quality]
 	if quality == 2:
 		_prior_msaa = _viewport.msaa_3d
-		_viewport.msaa_3d = Viewport.MSAA_2X
+		_viewport.msaa_3d = Viewport.MSAA_4X
 	if quality > 0:
 		var layer := CanvasLayer.new()
 		layer.layer = 1
@@ -46,7 +46,7 @@ func setup(run: Node) -> void:
 		grade = ShaderMaterial.new()
 		grade.shader = preload("res://game/film.gdshader")
 		var key := str(run.map_info.id)
-		grade.set_shader_parameter("clarity", quality == 2 and key != "grove")
+		grade.set_shader_parameter("clarity", quality == 2)
 		grade.set_shader_parameter("soft_light", key == "grove" and quality == 2)
 		var look: Array = LOOKS.get(key, LOOKS.classic)
 		var keys := ["low", "high", "air", "contrast", "saturation"]

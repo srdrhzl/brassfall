@@ -22,7 +22,7 @@ void fragment() {
 		vec3 halo = texture(scene, uv+d).rgb + texture(scene, uv-d).rgb;
 		d.y = -d.y;
 		halo += texture(scene, uv+d).rgb + texture(scene, uv-d).rgb;
-		c = mix(src, halo * 0.25, 0.22);
+		c = mix(src, halo * 0.25, 0.055);
 		d = vec2(d.x * 3.8, 0.);
 		vec3 outer = texture(scene, uv+d).rgb + texture(scene, uv-d).rgb;
 		outer += texture(scene, uv+d.yx).rgb + texture(scene, uv-d.yx).rgb;
@@ -34,7 +34,10 @@ void fragment() {
 		offset.x = -offset.x;
 		near_color += texture(scene, uv + offset).rgb + texture(scene, uv - offset).rgb;
 		// A bounded high pass for seams, faces and fabrics. Protect fine rain and highlights.
-		c += clamp(src - near_color * 0.25, vec3(-0.072), vec3(0.072)) * 0.32;
+		vec3 detail = src - near_color * 0.25;
+		float edge_strength = max(max(abs(detail.r), abs(detail.g)), abs(detail.b));
+		float amount = mix(0.56, 0.12, smoothstep(0.045, 0.21, edge_strength));
+		c += clamp(detail, vec3(-0.09), vec3(0.09)) * amount;
 	}
 	float y = dot(src, vec3(0.2126, 0.7152, 0.0722));
 	// Keep a gentle toe in cool shade, and a warm shoulder on sunlit materials.
