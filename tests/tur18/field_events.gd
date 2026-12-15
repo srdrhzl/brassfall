@@ -5,11 +5,11 @@ const Maps := preload("res://game/world_maps.gd")
 class Example extends Node3D:
 	var player := Node3D.new()
 	var camera := Camera3D.new()
-	var world = {"seed_value": 7654}
+	var world = null
 	var random := RandomNumberGenerator.new()
 	var ended := false
 	var mode := "survival"
-	var map_id := "dust"
+	var map_id := Maps.DEFAULT
 	func _ready() -> void:
 		add_child(player)
 		add_child(camera)
@@ -40,8 +40,6 @@ func _run(id: String) -> bool:
 	add_child(run)
 	run.player.position = Vector3(-4, 0, 30)
 	run.map_id = id
-	if id == "classic":
-		run.world = null
 	var fx := Events.new()
 	fx.setup(run, false)
 	_check(fx.rig == null, id + " effect opt-out")
@@ -51,22 +49,16 @@ func _run(id: String) -> bool:
 	run.mode = "survival"
 	var state := run.random.state
 	fx.setup(run)
-	if id == "night":
-		_check(fx.rig == null, "blackout independent")
-		run.queue_free()
-		return true
 	_check(not fx.rig.visible and fx.wait > 7, id + " starts inactive")
 	var count := run.get_child_count()
 	var original := fx.gust
 	fx.advance(run, fx.wait + 0.05)
 	_check(fx.elapsed >= 0.0 and fx.rig.visible and fx.gust.emitting, id + " event plays")
 	_check(fx.motor.playing and fx.gust.amount <= 160, id + " budget and audio")
-	_check((fx.shadow != null) == (id == "harbor"), id + " cargo only in harbor")
+	_check(fx.shadow == null, id + " no cargo in either arena")
 	var start := fx.rig.position
 	fx.advance(run, 2.2)
 	_check(fx.rig.position.distance_to(start) > 10.0, id + " sweep moves")
-	if id == "harbor":
-		_check(fx.shadow.multimesh.instance_count == 3 and fx.shadow_ink.albedo_color.a > 0.3, "harbor cargo fades in")
 	fx.advance(run, 1.6)
 	_check(not fx.gust.emitting and fx.rig.visible, id + " trail clears before end")
 	fx.advance(run, 3.0)

@@ -380,7 +380,7 @@ var creatures := InfectedCreatures.new()
 var props := PhysicsProps.new()
 var camera_shake := 0.0
 # Survival map; endless maps stream their world around the player.
-var map_id := "classic"
+var map_id := WorldMaps.DEFAULT
 var map_info: Dictionary = {}
 var frost := false
 var grove := false
@@ -422,7 +422,6 @@ var corpses: Array[Node3D] = []
 var second_pulse := preload("res://game/second_pulse.gd").new()
 var cinema := preload("res://game/cinema.gd").new()
 var field_events := preload("res://game/field_events.gd").new()
-var blackout := preload("res://game/blackout.gd").new()
 var weather_enabled := true
 var detached_limbs: Array[Node3D] = []
 var relays: Array[Node3D] = []
@@ -501,17 +500,16 @@ func _ready() -> void:
 	has_rifle = mode=="survival"
 	_create_camera()
 	var layout := int(chapter.layout) if mode == "story" else 0
-	map_info = WorldMaps.find(map_id if mode == "survival" else "classic")
+	# Story uses chapter geometry and its original color grade, never a survival fallback.
+	if mode == "survival":
+		map_info = WorldMaps.find(map_id)
+	else:
+		map_info = {"id": "classic", "name": chapter.title, "accent": Color("#e3aa62")}
+	map_id = map_info.id
 	frost = map_info.id == "frost"
 	grove = map_info.id == "grove"
 	projectile_surfaces = ProjectileSurfaces.new(layout,camera,Vector2.ZERO)
-	if bool(map_info.get("endless", false)):
-		world = EndlessWorld.new()
-		world.quality = cinema.quality
-		world.setup(map_info, random.randi())
-		add_child(world)
-		projectile_surfaces.world = world
-	elif frost or grove:
+	if frost or grove:
 		# Preserve the horizontal field of view on ultrawide displays.
 		if get_window().size.aspect() > 16.0/9.0:
 			frost_aspect = get_window().content_scale_aspect
@@ -569,14 +567,6 @@ func _ready() -> void:
 	if frost:
 		winter_mantle = Frost.cloak(player)
 		player.rotation.y = -PI*.5
-	if mode == "survival" and world == null and not frost and not grove:
-		_scatter_props()
-	if world != null:
-		world.chunk_loaded = _on_chunk_loaded
-		world.prebuild(player.position, _view_reach())
-		prune_anchor = player.position
-		if bool(map_info.get("night", false)):
-			_create_flashlight()
 	_set_weapon(0)
 	_aim_weapon()
 	if mode == "story":
@@ -773,7 +763,6 @@ func _exit_tree() -> void:
 		get_window().content_scale_aspect = frost_aspect as Window.ContentScaleAspect
 		frost_aspect = -1
 	cinema.release()
-	blackout.clear()
 	Engine.time_scale = 1.0
 	for job: Dictionary in corpse_bakes.values():
 		WorkerThreadPool.wait_for_task_completion(job.task)
@@ -847,7 +836,6 @@ func _physics_process(delta: float) -> void:
 	recoil = move_toward(recoil, 0.0, delta * 5.8)
 	feedback_time = maxf(0.0, feedback_time - delta)
 	field_events.advance(self, delta)
-	blackout.advance(self, delta)
 	_move_player(delta)
 	if echo_trail.enabled:
 		echo_trail.advance(self, delta)
@@ -866,8 +854,7 @@ func _physics_process(delta: float) -> void:
 	if ended:
 		return
 	if Input.is_action_just_pressed("interact"):
-		if not blackout.interact(self):
-			_interact()
+		_interact()
 		if ended: return
 	_process_weapon(delta)
 	_tend_ak_sound(delta)
@@ -3407,7 +3394,6 @@ func _finish(victory: bool) -> void:
 		return
 	ended = true
 	cinema.stop()
-	blackout.clear()
 	field_events.clear()
 	finished.emit(victory, score, wave)
 

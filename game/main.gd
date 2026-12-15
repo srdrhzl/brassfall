@@ -6,8 +6,6 @@ const Story = preload("res://game/story.gd")
 const Survival = preload("res://game/survival.gd")
 const Run = preload("res://game/run.gd")
 const WorldMaps = preload("res://game/world_maps.gd")
-const EndlessWorld = preload("res://game/endless_world.gd")
-const Scenery = preload("res://game/scenery.gd")
 const Frost := preload("res://game/frost_wall.gd")
 const Grove := preload("res://game/grove.gd")
 const UiTheme = preload("res://game/ui_theme.gd")
@@ -36,7 +34,9 @@ var screen := ""
 var start_wave := 1
 var wave_count := 0
 var game_paused := false
-var map_id := WorldMaps.DEFAULT
+var map_id := WorldMaps.DEFAULT:
+	set(value):
+		map_id = WorldMaps.find(value).id
 var ui_theme: Theme
 var title_font: FontVariation
 var backdrop: Node3D
@@ -44,14 +44,13 @@ var backdrop_id := ""
 # The short dip to black while a map card rebuilds the backdrop; OYNA cancels it.
 var map_dip: Tween
 var backdrop_camera: Camera3D
-var backdrop_world: EndlessWorld
 var backdrop_clock := 0.0
 var menu_music: AudioStreamPlayer
 var music_fade: Tween
 var settings := {
 	"fullscreen": false, "vsync": true, "fps": 0, "volume": 0.85,
 	"quality": 1, "camera": true, "weather": true, "percussion": true,
-	"pulse": true, "blackout": true, "nemesis": false, "echo": false, "tactics": false,
+	"pulse": true, "nemesis": false, "echo": false, "tactics": false,
 }
 var last_stats: Dictionary = {}
 var map_info_name: Label
@@ -179,18 +178,13 @@ func _process(delta: float) -> void:
 	# The menu drifts slowly over the chosen map.
 	backdrop_clock += delta
 	var focus: Vector3
-	var offset := Vector3(11, 16, 13) * 1.15
-	if backdrop_world != null:
-		focus = Vector3(backdrop_clock * 1.5, 0.0, sin(backdrop_clock * 0.05) * 18.0 - backdrop_clock * 0.55)
-		backdrop_world.follow(focus, 46.0)
-	elif backdrop_id == "grove":
+	var offset: Vector3
+	if backdrop_id == "grove":
 		focus = Grove.FOCUS + Vector3.RIGHT * sin(backdrop_clock * 0.075) * 2.8
 		offset = Grove.OFFSET
-	elif backdrop_id == "frost":
+	else:
 		focus = Frost.FOCUS + Vector3.RIGHT * sin(backdrop_clock * 0.065) * 6.0
 		offset = Frost.OFFSET
-	else:
-		focus = Vector3(sin(backdrop_clock * 0.06) * 14.0, 0.0, cos(backdrop_clock * 0.045) * 7.0)
 	backdrop_camera.global_position = focus + offset
 	backdrop_camera.look_at(focus, Vector3.UP)
 
@@ -203,9 +197,7 @@ func _load_settings() -> void:
 		return
 	for key: String in settings:
 		settings[key] = file.get_value("settings", key, settings[key])
-	var chosen := str(file.get_value("survival", "map", map_id))
-	if WorldMaps.ids().has(chosen):
-		map_id = chosen
+	map_id = str(file.get_value("survival", "map", map_id))
 	start_wave = clampi(int(file.get_value("survival", "start_wave", start_wave)), 1, Survival.MAX_WAVE)
 	_apply_settings()
 
@@ -236,6 +228,7 @@ func _show_backdrop(id: String) -> void:
 	# Never build a menu world once a run is starting: it would take the run's camera.
 	if screen == "loading" or screen == "run":
 		return
+	id = WorldMaps.find(id).id
 	if is_instance_valid(backdrop) and backdrop_id == id:
 		return
 	_free_backdrop()
@@ -249,21 +242,12 @@ func _show_backdrop(id: String) -> void:
 	backdrop_camera.far = 320.0
 	backdrop.add_child(backdrop_camera)
 	backdrop_camera.make_current()
-	var info := WorldMaps.find(id)
-	backdrop_world = null
-	if bool(info.get("endless", false)):
-		backdrop_world = EndlessWorld.new()
-		backdrop_world.setup(info, 4242 + id.length() * 977, true)
-		backdrop.add_child(backdrop_world)
-		backdrop_world.prebuild(Vector3(backdrop_clock * 1.5, 0, 0), 46.0)
-	elif id == "grove":
+	if id == "grove":
 		backdrop_camera.size = Grove.SIZE
 		Grove.build(backdrop, clampi(int(settings.quality), 0, 2))
-	elif id == "frost":
+	else:
 		backdrop_camera.size = minf(38.0, Frost.SIZE)
 		Frost.build(backdrop)
-	else:
-		Scenery.build(backdrop, 0, Color("#537e7d"), Vector2(52.0, 36.0))
 	_process(0.0)
 
 
@@ -273,7 +257,6 @@ func _free_backdrop() -> void:
 		backdrop.queue_free()
 	backdrop = null
 	backdrop_camera = null
-	backdrop_world = null
 	backdrop_id = ""
 
 
@@ -619,6 +602,7 @@ func _swatch(info: Dictionary) -> GradientTexture2D:
 func _choose_map(id: String) -> void:
 	if screen == "loading" or screen == "run":
 		return
+	id = WorldMaps.find(id).id
 	if id == map_id and is_instance_valid(backdrop) and backdrop_id == id:
 		return
 	map_id = id
@@ -750,7 +734,6 @@ func _start() -> void:
 	run.weather_enabled = bool(settings.weather)
 	run.music.percussion_enabled = bool(settings.percussion)
 	run.second_pulse.enabled = bool(settings.pulse)
-	run.blackout.enabled = bool(settings.blackout)
 	run.nemesis_enabled = bool(settings.nemesis)
 	run.echo_trail.enabled = bool(settings.echo)
 	run.crowd_tactics = bool(settings.tactics)
@@ -974,7 +957,6 @@ func _settings() -> void:
 	_switch("camera", "Son düşman kamerası  ·  Atlamak için bir tuşa bas")
 	_switch("weather", "Rüzgâr ve çevre olayları")
 	_switch("pulse", "İkinci Nabız  ·  Her 10 dalgada bir")
-	_switch("blackout", "Elektrik kesintisi  ·  Yağmurlu Banliyö")
 	_switch("nemesis", "İntikam  ·  Seni düşüren enfekte geri dönsün")
 	_switch("echo", "Hayalet  ·  Mermi zamanı bitince H")
 	_switch("tactics", "Sürü taktikleri  ·  Kuşatma ve devler")

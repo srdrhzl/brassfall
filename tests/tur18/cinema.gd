@@ -18,10 +18,11 @@ func _test() -> void:
 	add_child(main)
 	preload("res://tests/opus/focus_guard.gd").attach(main)
 	main._settings()
-	check(main.page.find_children("*","CheckButton",true,false).size() >= 10, "controls exposed")
+	var controls = main.page.find_children("*","CheckButton",true,false)
+	check(controls.size() >= 9 and not controls.any(func(c): return "Yağmurlu Banliyö" in c.text), "current controls exposed")
 	var original_msaa := get_viewport().msaa_3d
 	main.mode = "survival"
-	main.map_id = "harbor"
+	main.map_id = "grove"
 	main.settings.quality = 2
 	main.settings.tactics = true
 	main.settings.echo = true
@@ -80,7 +81,8 @@ func _test() -> void:
 	main.settings.camera = false
 	main._start()
 	r = main.run
-	check(not r.world.sun.shadow_enabled and r.cinema.grade == null and r.field_events.rig == null, "performance preset")
+	var light := r.get_node("LostGuardian").find_children("*", "DirectionalLight3D", true, false)[0] as DirectionalLight3D
+	check(not light.shadow_enabled and r.cinema.grade == null and r.field_events.rig == null, "performance preset")
 	check(r.cinema.feet.visible_instance_count > 0 and not r.cinema.enabled, "contact shadows remain")
 	r.set_physics_process(false)
 	await preload("res://tests/tur18/teardown.gd").silence(main)

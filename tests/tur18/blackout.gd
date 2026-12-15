@@ -2,7 +2,6 @@ extends Node
 ## godot --headless --path . res://tests/tur18/blackout.tscn
 const Event := preload("res://game/blackout.gd")
 const World := preload("res://game/endless_world.gd")
-const Maps := preload("res://game/world_maps.gd")
 const DT := 1.0 / 60.0
 
 class Session extends Node3D:
@@ -23,7 +22,7 @@ class Session extends Node3D:
 	func _ready() -> void:
 		add_child(player)
 		add_child(world)
-		world.setup(Maps.find("night"), 4242, false)
+		world.setup({"id": "street_lamps", "style": 4, "night": true}, 4242, false)
 		world.prebuild(player.position, 12.0)
 		world._update_lamps(0.0)
 
@@ -70,7 +69,7 @@ func _sample() -> bool:
 	event.advance(run, DT)
 	_check(not event.active, "Never in story")
 	run.mode = "survival"
-	run.map_id = "harbor"
+	run.map_id = "grove"
 	event.advance(run, DT)
 	_check(not event.active, "Never on other maps")
 	run.map_id = "night"

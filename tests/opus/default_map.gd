@@ -1,9 +1,5 @@
 extends Node
-# Survival on the default map (Toz Ovası), the path a new player takes. The owner's v16/v17
-# suites pin the bounded classic arena, so this covers the streamed world, and also checks
-# the fixes from the Fable review: fire does not shield the player from bites, accuracy
-# counts trigger pulls, road distance keeps fractions, a blast flash always gets a light,
-# and a map card clicked just before OYNA cannot rebuild the menu world over the run.
+# Start the default arena during a card transition, then exercise the live run.
 const WorldMaps := preload("res://game/world_maps.gd")
 const FireFx := preload("res://game/fire_fx.gd")
 const RunScript := preload("res://game/run.gd")
@@ -47,7 +43,7 @@ func go() -> void:
 
 	# Menu: pick a card, then OYNA while the card's dip to black is still running.
 	main.mode = "survival"
-	main.map_id = "harbor"
+	main._choose_map("frost")
 	main._choose_map(WorldMaps.DEFAULT)
 	await frames(1)
 	main._launch()
@@ -57,22 +53,14 @@ func go() -> void:
 	# The curtain lifts over 0.7 s once the run is in.
 	await get_tree().create_timer(1.2).timeout
 	r = main.run
-	check(main.map_id == WorldMaps.DEFAULT and WorldMaps.DEFAULT == "dust", "default map is dust and is the one started")
-	check(r.world != null, "dust run streams an endless world")
+	check(main.map_id == WorldMaps.DEFAULT and WorldMaps.DEFAULT == "grove", "default map is grove")
+	check(r.map_id == main.map_id and r.grove and r.world == null, "bounded grove started")
 	check(not is_instance_valid(main.backdrop), "no menu world built over the run")
 	check(get_viewport().get_camera_3d() == r.camera, "run camera is current")
 	check(main.fader.color.a < 0.05 or not main.fader.visible, "loading curtain fully gone (alpha %.2f)" % main.fader.color.a)
 
-	# The streamed world around the start.
 	await frames(60)
-	check(r.world.chunks.size() > 10, "chunks loaded around the player (%d)" % r.world.chunks.size())
-	check(r.world._has_model("rock_b") and r.world._has_model("tyre"), "scanned models ready on dust")
-	check(r.props.props.size() > 0, "physics props scattered (%d)" % r.props.props.size())
-
-	# Road distance keeps fractions (it used the integer posmod before).
-	var half: float = r.world.BLOCK * 0.5
-	check(is_equal_approx(r.world._road_distance(Vector3(0.4, 0, half)), 0.4), "road distance 0.4 m stays 0.4")
-	check(is_equal_approx(r.world._road_distance(Vector3(-0.4, 0, half)), 0.4), "road distance is symmetric across the street")
+	check(r.has_node("LostGuardian/SunkenAbbey"), "grove landmarks loaded")
 
 	# Fire does not grant melee immunity.
 	r.wave_delay = 999.0
@@ -155,7 +143,7 @@ func go() -> void:
 		await frames(1)
 		watch += 1
 	Input.action_release("fire")
-	check(r.kill_count >= 3, "killed %d on dust" % r.kill_count)
+	check(r.kill_count >= 3, "killed %d on grove" % r.kill_count)
 	check(r.shots_fired > 0 and r.hits_landed <= r.shots_fired, "accuracy within 0..100%% (%d/%d)" % [r.hits_landed, r.shots_fired])
 	var shot := get_viewport().get_texture().get_image()
 	shot.save_png(out.path_join("default_map.png"))

@@ -1,4 +1,8 @@
-# Brassfall v22.0 · Yitik Muhafız ve Ayaz Surları
+# Brassfall v22.1 · Yitik Muhafız ve Ayaz Surları
+
+Harita seçiminde yalnızca Yitik Muhafız ve Ayaz Surları bulunur. Yeni oyuncular ve kaldırılan bir haritayı seçmiş oyuncular Yitik Muhafız ile başlar. Geçerli harita ve dalga tercihleri korunur. Hikâye bölümleri kendi sahne düzenlerini kullanır.
+
+Harita seçimini boş bir test profiliyle kontrol etmek için `godot --headless --audio-driver Dummy --path . --script res://tests/tur19/map_selection.gd` çalıştırın. Windows paketindeki iki haritayı doğrulamak için `python tools/check_maps21.py build/Brassfall.exe build/checks all` kullanın.
 
 [v22 sahne düzenlemeleri, geometri kontrolleri ve Windows karşılaştırma testleri](reviews/V22.md)
 
