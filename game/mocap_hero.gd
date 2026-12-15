@@ -12,6 +12,7 @@ const TURN_L := &"W2_Stand_Aim_Turn_In_Place_L_Loop"
 const TURN_R := &"W2_Stand_Aim_Turn_In_Place_R_Loop"
 const LOCOMOTION := [TURN_L, TURN_R,&"idle", &"walk", &"jog", &"W2_Crouch_Aim_Idle_v2", &"W2_CrouchWalk_Aim_F_Loop"]
 
+var reads_player_input := true
 var weapon_mount: Node3D
 var weapon_attachment: BoneAttachment3D
 var rifle: Node3D
@@ -207,7 +208,7 @@ func move(step: Vector3, jogging: bool, delta: float, yaw_rate := 0.0) -> void:
 	var speed := distance / delta
 	var moving := distance > 0.0001
 	var next_clip: StringName = (&"jog" if jogging else &"walk") if moving else &"idle"
-	var crouching := Input.is_action_pressed("crouch")
+	var crouching := reads_player_input and Input.is_action_pressed("crouch")
 	if crouching:
 		next_clip = &"W2_CrouchWalk_Aim_F_Loop" if moving else &"W2_Crouch_Aim_Idle_v2"
 	var pace := 1.0
@@ -499,6 +500,6 @@ func play_shot(automatic: bool) -> void:
 	kick = minf(kick + (0.13 if automatic else 0.24),0.28)
 	# Shorten recovery so a new shot still has a visible impact at automatic cadence.
 	var node := (animation.tree_root as AnimationNodeBlendTree).get_node(&"FireClip") as AnimationNodeAnimation
-	node.animation = &"W2_Crouch_Fire_Single" if Input.is_action_pressed("crouch") and (animation.get_node(animation.anim_player) as AnimationPlayer).has_animation(&"W2_Crouch_Fire_Single") else &"fire"
+	node.animation = &"W2_Crouch_Fire_Single" if reads_player_input and Input.is_action_pressed("crouch") and (animation.get_node(animation.anim_player) as AnimationPlayer).has_animation(&"W2_Crouch_Fire_Single") else &"fire"
 	animation.set("parameters/RecoilPace/scale", 5.5 if automatic else 2.0)
 	animation.set("parameters/Shot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)

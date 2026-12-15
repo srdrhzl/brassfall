@@ -326,6 +326,7 @@ class Obstacle:
 
 class Chunk:
 	var key: Vector2i
+	var sites: Array = []
 	var node: Node3D
 	var obstacles: Array[Obstacle] = []
 	var cells := {}
@@ -335,6 +336,7 @@ class Chunk:
 
 class Batch:
 	var parts := {}
+	var draws := {}
 	func add(kind: StringName, pose: Transform3D, color: Color) -> void:
 		var group: Array = parts.get(kind, EMPTY_LIST)
 		if group.is_empty():
@@ -344,6 +346,7 @@ class Batch:
 		group[1].append(color)
 
 var map: Dictionary = {}
+var breakage: RefCounted
 var seed_value := 1
 var focus := Vector3.ZERO
 var view_radius := 40.0
@@ -1323,6 +1326,8 @@ func _commit(batch: Batch, parent: Node3D) -> void:
 			instances.set_instance_color(i, colors[i])
 		var draw := MultiMeshInstance3D.new()
 		draw.multimesh = instances
+		if breakage != null:
+			batch.draws[kind] = instances
 		draw.material_override = spec[1]
 		draw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if spec[2] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(draw)
@@ -1350,6 +1355,8 @@ func _build_chunk(key: Vector2i) -> void:
 	Finish.scatter(self, batch, origin, key)
 	_commit(batch, chunk.node)
 	chunks[key] = chunk
+	if breakage != null:
+		breakage.restore(self, chunk)
 	if chunk_loaded.is_valid():
 		chunk_loaded.call(Rect2(origin.x, origin.z, CHUNK, CHUNK), rng)
 
@@ -1794,6 +1801,7 @@ func _pine(chunk: Chunk, batch: Batch, at: Vector3, size: float, rng: RandomNumb
 
 
 func _car(chunk: Chunk, batch: Batch, at: Vector3, yaw: float, paint: Color, rng: RandomNumberGenerator, wrecked: bool) -> void:
+	var site = breakage.start(chunk, batch, &"car", at, yaw) if breakage != null else null
 	var basis := Basis(Vector3.UP, yaw)
 	var roll := rng.randf_range(-0.07, 0.07) if wrecked else 0.0
 	var coat := paint.darkened(rng.randf_range(0.0, 0.35)) if wrecked else paint
@@ -1815,6 +1823,11 @@ func _car(chunk: Chunk, batch: Batch, at: Vector3, yaw: float, paint: Color, rng
 		batch.add(&"glowbox" if lit else &"box", _pose(at + basis * Vector3(-2.16, 0.72, z), Vector3(0.05, 0.12, 0.28), yaw), Color(1.0, 0.1, 0.05) if lit else Color("#5a1a14"))
 	_block_box(chunk, at, Vector2(2.2, 0.98), yaw)
 	_box_collider(chunk, ProjectileSurfaces.METAL, at + Vector3.UP * 0.8, Vector3(4.3, 1.6, 1.84), yaw)
+	if site != null:
+		for x: float in [-1.31, 0.61]:
+			for z: float in [-0.74, 0.74]:
+				batch.add(&"box", _pose(at + basis * Vector3(x, 1.23, z) + lift, Vector3(0.1, 0.62, 0.1), yaw), coat)
+		breakage.register(self, chunk, batch, site)
 
 
 func _truck(chunk: Chunk, batch: Batch, at: Vector3, yaw: float, rng: RandomNumberGenerator) -> void:
@@ -1833,6 +1846,7 @@ func _truck(chunk: Chunk, batch: Batch, at: Vector3, yaw: float, rng: RandomNumb
 
 
 func _container(chunk: Chunk, batch: Batch, at: Vector3, yaw: float, coat: Color, stack: int) -> void:
+	var site = breakage.start(chunk, batch, &"container", at, yaw) if breakage != null else null
 	var basis := Basis(Vector3.UP, yaw)
 	for level in stack:
 		var tint := coat if level == 0 else coat.lerp(Color("#5a6066"), 0.5)
@@ -1842,9 +1856,16 @@ func _container(chunk: Chunk, batch: Batch, at: Vector3, yaw: float, coat: Color
 			var x := -2.4 + rib * 1.2
 			for z: float in [1.235, -1.235]:
 				batch.add(&"box", _pose(at + basis * Vector3(x, lift, z), Vector3(0.16, 2.45, 0.05), yaw), tint.darkened(0.25))
-		batch.add(&"box", _pose(at + basis * Vector3(3.04, lift, 0), Vector3(0.05, 2.5, 2.38), yaw), tint.darkened(0.35))
+		if site != null and level == 0:
+			for side: float in [-1.0, 1.0]:
+				batch.add(&"box", _pose(at + basis * Vector3(3.07, lift, side * 0.6), Vector3(0.08, 2.5, 1.18), yaw), tint.darkened(0.25))
+				batch.add(&"box", _pose(at + basis * Vector3(3.14, lift, side * 0.24), Vector3(0.07, 2.3, 0.06), yaw), Color("#acb2aa"))
+		else:
+			batch.add(&"box", _pose(at + basis * Vector3(3.04, lift, 0), Vector3(0.05, 2.5, 2.38), yaw), tint.darkened(0.35))
 	_block_box(chunk, at, Vector2(3.03, 1.22), yaw)
 	_box_collider(chunk, ProjectileSurfaces.METAL, at + Vector3.UP * 1.3 * stack, Vector3(6.06, 2.6 * stack, 2.44), yaw)
+	if site != null:
+		breakage.register(self, chunk, batch, site)
 
 
 func _crane(chunk: Chunk, batch: Batch, at: Vector3, yaw: float) -> void:
@@ -1896,6 +1917,7 @@ func _crates(chunk: Chunk, batch: Batch, at: Vector3, rng: RandomNumberGenerator
 
 
 func _lamp(chunk: Chunk, batch: Batch, at: Vector3, yaw: float) -> void:
+	var site = breakage.start(chunk, batch, &"lamp", at, yaw) if breakage != null else null
 	var basis := Basis(Vector3.UP, yaw)
 	batch.add(&"cyl", _pose(at + Vector3.UP * 2.6, Vector3(0.14, 5.2, 0.14)), Color("#3a3d40"))
 	batch.add(&"box", _pose(at + basis * Vector3(0, 5.15, 0.75), Vector3(0.1, 0.1, 1.5), yaw), Color("#3a3d40"))
@@ -1904,17 +1926,23 @@ func _lamp(chunk: Chunk, batch: Batch, at: Vector3, yaw: float) -> void:
 	batch.add(&"glow", _pose(bulb, Vector3(0.3, 0.1, 0.42), yaw), Color(1.0, 0.82, 0.5))
 	chunk.lamps.append(bulb)
 	_block_circle(chunk, at, 0.2)
+	if site != null:
+		breakage.register(self, chunk, batch, site)
 
 
 func _pole(chunk: Chunk, batch: Batch, at: Vector3, yaw: float) -> void:
+	var site = breakage.start(chunk, batch, &"pole", at, yaw) if breakage != null else null
 	batch.add(&"cyl", _pose(at + Vector3.UP * 3.5, Vector3(0.24, 7.0, 0.24), 0.0, Vector2(0.03, -0.02)), Color("#4e3c2c"))
 	batch.add(&"box", _pose(at + Vector3.UP * 6.5, Vector3(2.2, 0.13, 0.13), yaw), Color("#4e3c2c"))
 	for x: float in [-0.9, 0.0, 0.9]:
 		batch.add(&"cyl", _pose(at + Basis(Vector3.UP, yaw) * Vector3(x, 6.66, 0), Vector3(0.08, 0.2, 0.08)), Color("#7d8a86"))
 	_block_circle(chunk, at, 0.22)
+	if site != null:
+		breakage.register(self, chunk, batch, site)
 
 
 func _fence(chunk: Chunk, batch: Batch, at: Vector3, yaw: float, length: float, rng: RandomNumberGenerator) -> void:
+	var site = breakage.start(chunk, batch, &"fence", at, yaw) if breakage != null else null
 	var basis := Basis(Vector3.UP, yaw)
 	var wood := Color("#6a5640")
 	var posts := maxi(2, roundi(length / 2.4) + 1)
@@ -1936,6 +1964,8 @@ func _fence(chunk: Chunk, batch: Batch, at: Vector3, yaw: float, length: float, 
 			_block_box(chunk, at + basis * Vector3(length * 0.5 - right, 0, 0), Vector2(right, 0.15), yaw)
 	else:
 		_block_box(chunk, at, Vector2(length * 0.5, 0.15), yaw)
+	if site != null:
+		breakage.register(self, chunk, batch, site)
 
 
 func _barrier(chunk: Chunk, batch: Batch, at: Vector3, yaw: float, rng: RandomNumberGenerator) -> void:

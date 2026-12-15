@@ -4,6 +4,8 @@ uniform sampler2D blades_n : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D soil : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D soil_n : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D litter : repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D slab : repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D slab_n : repeat_enable, filter_linear_mipmap_anisotropic;
 varying vec2 ground;
 void vertex() {
 	ground = (MODEL_MATRIX * vec4(VERTEX,1.)).xz;
@@ -55,10 +57,41 @@ void fragment() {
 	float west = 1.-smoothstep(.12,1.0,length((p-vec2(-13.3,-7.6))/vec2(5.0,4.35)));
 	float shade = (1.-bank*.55+west*.60) * (1.-pool*.64) * (1.-tunnel*.72);
 	shade *= 1.-.66*smoothstep(16.,24.,-p.x)*(1.-smoothstep(0.,7.,p.y));
+	// Weathered flagstones aligned with the abbey trail. Buried sections
+	// expose the same soil and grass as the surrounding meadow.
+	vec2 axis = mat2(vec2(.789,-.615),vec2(.615,.789)) * (p-vec2(11.,-5.5));
+	vec2 blocks = axis * vec2(1.48,1.95) + .125*(earth.ag-.45) + .09*(fine-.5);
+	blocks.x += .48*floor(blocks.y);
+	float id = hash(floor(blocks));
+	vec2 local = fract(blocks)-.5;
+	vec2 rim = abs(local);
+	float d = max(max(rim.x,rim.y),.72*(rim.x+rim.y)+.044);
+	float slabMask = 1.-smoothstep(.422,.489,d+.055*(earth.a-.4));
+	vec2 st = p*.68 + vec2(.36,.71)*id;
+	vec4 chip = texture(slab,st,-.36);
+	vec3 rockN = texture(slab_n,st,-.36).rgb;
+	float exposed = smoothstep(.48,.68,.31*small+.23*wide+.39*id+.24*chip.a+.12*fine);
+	float paving = exposed * (1.-smoothstep(.35,1.17,track+.28*(fine-.5))) * walk;
+	float stone = paving*slabMask;
+	float bevel = smoothstep(.31,.455,d);
+	float mineral = clamp(.95+1.63*(chip.g-.34)+.77*(chip.a-.45),.42,1.47);
+	vec3 face = mix(vec3(.205,.194,.157),vec3(.39,.37,.30),id)*mineral;
+	face *= 1.-.22*bevel;
+	float grassEdge = smoothstep(.31,.74,grass.a+.23*fine);
+	face = mix(face,moss*.78,grassEdge*bevel*.56);
+	float grit2 = texture(soil,v*2.18,-.28).g;
+	ground_color *= clamp(.97+.84*(grit2-.42)+.57*(earth.a-.45),.62,1.26);
+	ground_color *= 1.-.41*paving*(1.-slabMask);
+	ground_color = mix(ground_color,face,stone);
 	ALBEDO = max(ground_color*shade*canopy, vec3(.015));
-	vec2 n = mix(texture(blades_n,u).rg, texture(soil_n,v).rg,walk);
-	NORMAL_MAP = vec3(n,1.);
-	NORMAL_MAP_DEPTH = .77;
-	ROUGHNESS = .94;
-	SPECULAR = .16;
+	vec2 detail = texture(soil_n,v*2.18,-.28).rg-.5;
+	vec2 dirtN = texture(soil_n,v).rg-.5;
+	vec2 slope = mat2(vec2(.548,-.837),vec2(.837,.548))*(dirtN+.52*detail);
+	vec2 normal = mix((texture(blades_n,u).rg-.5)*1.08,slope,walk);
+	vec2 lip = mat2(vec2(.789,.615),vec2(-.615,.789))*(sign(local)*smoothstep(vec2(.31),vec2(.46),rim));
+	normal = mix(normal,(rockN.rg-.5)*1.28+lip*.22,stone);
+	NORMAL_MAP = vec3(.5+normal*vec2(1.,-1.),1.);
+	NORMAL_MAP_DEPTH = .94;
+	ROUGHNESS = mix(.92-.15*walk,clamp(rockN.b,.47,.88),stone);
+	SPECULAR = .15+.14*stone;
 }

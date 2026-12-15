@@ -66,14 +66,18 @@ func _scenario(menu: Menu) -> bool:
 	check(get_window().content_scale_aspect == aspect, "leaving the arena restores viewport aspect")
 	menu.settings.quality = 0
 	menu.settings.weather = false
+	menu.evacuation = true
 	menu._start()
 	check(menu.run.map_info.id == "grove" and menu.run.player.position.is_equal_approx(START), "low quality restart preserves spawn")
 	check(menu.run.field_events.gust == null, "weather opt-out keeps particle gusts disabled")
+	check(menu.run.evacuation and menu.run.can_reach_pickup(menu.run.evac.target), "first rescue objective reachable")
+	check(menu.run.evac._landing_clear(menu.run, Vector3(0, 0, 6)), "helicopter fits in the meadow")
+	check(not menu.run.evac._landing_clear(menu.run, Vector3(0, 0, -1)), "tail cannot extend behind the ruins")
 	menu._remove_run()
 	await get_tree().process_frame
 	menu.mode = "story"
 	menu._start()
-	check(menu.run.map_info.id == "classic", "survival selection leaves campaign intact")
+	check(menu.run.map_info.id == "classic" and not menu.run.evacuation, "survival selection leaves campaign intact")
 	return true
 
 

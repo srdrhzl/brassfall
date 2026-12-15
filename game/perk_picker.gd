@@ -7,6 +7,7 @@ signal chosen(id: String)
 signal closed
 
 const Perks := preload("res://game/perks.gd")
+const Combos := preload("res://game/combos19.gd")
 const PerkIcons := preload("res://game/perk_icons.gd")
 const Synth := preload("res://game/synth.gd")
 const CARD_SIZE := Vector2(250, 352)
@@ -280,6 +281,7 @@ func _make_card(id: String, index: int) -> Card:
 		if not busy:
 			card.grab_focus())
 	card.focus_entered.connect(func():
+		subheader.text = Combos.HINTS.get(id, "Bir yetenek seç")
 		if opened_clock > 0.1:
 			tick_voice.play()
 		var lift := card.create_tween().set_parallel(true)

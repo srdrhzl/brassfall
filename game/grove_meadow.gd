@@ -47,7 +47,7 @@ func _floor(root: Node3D) -> void:
 	if terrain == null:
 		var shader := ShaderMaterial.new()
 		shader.shader = preload("res://game/grove_floor.gdshader")
-		for pair in [["blades", "grass004"], ["soil", "ground088"], ["litter", "ground042"]]:
+		for pair in [["blades", "grass004"], ["soil", "ground088"], ["litter", "ground042"], ["slab", "rock061"]]:
 			var maps := Photos.material(pair[1])
 			if not maps.is_empty():
 				shader.set_shader_parameter(pair[0], maps[0])

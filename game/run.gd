@@ -150,6 +150,7 @@ const INK := Color("#172126")
 const WHITE := Color("#f2ede1")
 
 class Fighter extends Node3D:
+	var sense: RefCounted
 	var body: Node3D
 	var visual_actor: Node3D
 	var mocap: MocapHero
@@ -208,6 +209,7 @@ class Fighter extends Node3D:
 
 
 class Projectile:
+	var squad_slot := 0
 	var position: Vector3
 	# Dragon's breath: a burning round that sets walkers alight.
 	var dragon := false
@@ -239,6 +241,17 @@ class Projectile:
 
 var mode := "story"
 var nemesis_enabled := false
+var evacuation := false
+var team_size := 1
+var events_enabled := true
+var scenery_enabled := true
+var senses := preload("res://game/senses19.gd").new()
+var encounters19 := preload("res://game/encounters19.gd").new()
+var boss19 := preload("res://game/boss19.gd").new()
+var damaged_scene := preload("res://game/damage_scene19.gd").new()
+var evac := preload("res://game/evac19.gd").new()
+var combos := preload("res://game/combos19.gd").new()
+var squad := preload("res://game/squad19.gd").new()
 var nemesis := preload("res://game/nemesis.gd").new()
 var chapter_index := 0
 
@@ -567,6 +580,7 @@ func _ready() -> void:
 	if frost:
 		winter_mantle = Frost.cloak(player)
 		player.rotation.y = -PI*.5
+	damaged_scene.setup(self, scenery_enabled and mode == "survival")
 	_set_weapon(0)
 	_aim_weapon()
 	if mode == "story":
@@ -584,7 +598,15 @@ func _ready() -> void:
 	CarrierGear.prewarm()
 	cinema.setup(self)
 	field_events.setup(self, weather_enabled and cinema.quality > 0)
-	_prepare_wave()
+	combos.setup(self)
+	squad.setup(self, team_size if mode == "survival" else 1)
+	encounters19.setup(self, events_enabled and mode == "survival" and not evacuation)
+	boss19.enabled = boss19.enabled and not evacuation
+	boss19.setup(self)
+	if evacuation:
+		evac.setup(self)
+	else:
+		_prepare_wave()
 	_update_hud()
 	var prior_message := feedback
 	var prior_time := feedback_time
@@ -762,6 +784,8 @@ func _exit_tree() -> void:
 	if frost_aspect >= 0:
 		get_window().content_scale_aspect = frost_aspect as Window.ContentScaleAspect
 		frost_aspect = -1
+	squad.close()
+	encounters19.clear()
 	cinema.release()
 	Engine.time_scale = 1.0
 	for job: Dictionary in corpse_bakes.values():
@@ -778,6 +802,16 @@ func _exit_tree() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if squad.active and (event is InputEventJoypadMotion or event is InputEventJoypadButton):
+		return
+	if squad.leader_down:
+		return
+	if senses.enabled and flashlight != null and event.is_pressed() and not event.is_echo():
+		if (event is InputEventKey and event.keycode == KEY_V) or (event is InputEventJoypadButton and event.button_index == JOY_BUTTON_LEFT_STICK):
+			flashlight.visible = not flashlight.visible
+			_show_feedback("Fener açık" if flashlight.visible else "Fener kapalı")
+			get_viewport().set_input_as_handled()
+			return
 	cinema.skip(event)
 	if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_H or event.physical_keycode == KEY_H):
 		if echo_trail.activate(self):
@@ -836,7 +870,15 @@ func _physics_process(delta: float) -> void:
 	recoil = move_toward(recoil, 0.0, delta * 5.8)
 	feedback_time = maxf(0.0, feedback_time - delta)
 	field_events.advance(self, delta)
-	_move_player(delta)
+	encounters19.advance(self, delta)
+	if ended: return
+	if not squad.leader_down:
+		_move_player(delta)
+	else:
+		player_velocity = Vector3.ZERO
+	squad.advance(self, delta)
+	if ended: return
+	damaged_scene.advance(self, delta)
 	if echo_trail.enabled:
 		echo_trail.advance(self, delta)
 	if world != null:
@@ -850,13 +892,20 @@ func _physics_process(delta: float) -> void:
 	_process_t40(delta)
 	_tend_bonus_drops(delta)
 	power_ups.advance(delta)
+	combos.advance(self, delta)
 	_tend_perk_effects(delta)
 	if ended:
 		return
-	if Input.is_action_just_pressed("interact"):
-		_interact()
-		if ended: return
-	_process_weapon(delta)
+	if not squad.leader_down:
+		if Input.is_action_just_pressed("interact"):
+			if evacuation:
+				evac.interact(self)
+			elif not encounters19.interact(self):
+				_interact()
+			if ended: return
+		_process_weapon(delta)
+	if senses.enabled:
+		senses.advance(self)
 	_tend_ak_sound(delta)
 	if hmg_take != null:
 		hmg_take.tend(delta)
@@ -865,10 +914,13 @@ func _physics_process(delta: float) -> void:
 	if ended:
 		return
 	_process_wave(delta)
+	if ended: return
 	# Bullet time slows the infected; the mass freeze stops them where they stand.
 	var enemy_time: float = power_ups.enemy_time()
 	MocapZombie.time_scale = enemy_time
 	if enemy_time > 0.0:
+		boss19.advance(self, delta * enemy_time)
+		if ended: return
 		_move_enemies(delta * enemy_time)
 		if ended:
 			return
@@ -1138,6 +1190,8 @@ func _move_in_arena(fighter: Fighter, amount: Vector3, margin: float) -> void:
 		next = _slide_by_wagon(fighter.position, next, margin)
 	if world != null:
 		next = world.resolve(fighter.position, next, margin * fighter.bulk)
+	if encounters19.blocks(next) and not encounters19.blocks(fighter.position):
+		next = fighter.position
 	if is_finite(projectile_surfaces.shore_z): next.z = maxf(next.z,projectile_surfaces.shore_z + margin)
 	if fighter != player or world != null:
 		fighter.position = next
@@ -1176,6 +1230,7 @@ func can_reach_pickup(goal: Vector3) -> bool:
 		return false
 	if frost and (absf(goal.x) > FROST_X or absf(goal.z) > FROST_Z):
 		return false
+	if encounters19.blocks(goal): return false
 	const RADIUS := 0.5
 	var start := player.position
 	if world == null:
@@ -1622,6 +1677,7 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 		_finish_tracer(projectile)
 		return false
 	if not contact.is_empty():
+		damaged_scene.on_impact(self, projectile.position)
 		return _strike_surface(projectile, contact.normal, contact.surface)
 	if projectile.traveled >= projectile.reach:
 		_finish_tracer(projectile)
@@ -1966,6 +2022,7 @@ func _detonate_grenade(at: Vector3, node: Node3D) -> void:
 
 
 func _pad_throw_held() -> bool:
+	if squad.active: return false
 	for pad in Input.get_connected_joypads():
 		if Input.is_joy_button_pressed(pad, JOY_BUTTON_DPAD_DOWN):
 			return true
@@ -2117,10 +2174,13 @@ func _take_rifle(kind: int) -> void:
 
 # Rockets and barrels: kills walkers and animals in reach, hurts the player, throws props.
 func _explode(center: Vector3, radius: float, kind: int, look := -1.0) -> void:
+	damaged_scene.blast(self, center, radius)
+	if squad.active: squad.blast(self, center, radius)
 	var ground := Vector2(center.x, center.z)
 	for enemy: Fighter in enemies.duplicate():
 		var at := enemy.global_position
 		if ground.distance_to(Vector2(at.x, at.z)) <= radius:
+			if boss19.absorb_blast(enemy): continue
 			_kill(enemy, (at - center + Vector3.UP * 0.1).normalized(), at)
 	creatures.blast(center, radius)
 	props.blast(center, radius)
@@ -2333,6 +2393,7 @@ func _range_points(distance: float) -> float:
 	return 10.0 if distance <= 8.0 else (7.0 if distance <= 10.0 else 5.0)
 
 func _count_hit(projectile: Projectile) -> void:
+	if squad.active: squad.credit(projectile)
 	if projectile.salvo != counted_salvo:
 		counted_salvo = projectile.salvo
 		hits_landed += 1
@@ -2406,7 +2467,7 @@ func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, 
 			var lasting := BURN_TIME * random.randf_range(0.9, 1.2)
 			burning[enemy] = [lasting, 0.0, BURN_DAMAGE * 1.3]
 			fire_fx.burn_body(enemy, lasting)
-		if perks != null and perks.rank("poison") > 0 and not poisoned.has(enemy):
+		if perks != null and perks.rank("poison") > 0 and not poisoned.has(enemy) and enemy != boss19.target:
 			poisoned[enemy] = [POISON_TIME, 0.0, 0.0]
 			power_ups.sicken(enemy, Color(0.35, 1.0, 0.15))
 	if enemy.hp <= 0:
@@ -2518,6 +2579,7 @@ func _play_hit(fighter: Fighter) -> void:
 
 func _prepare_wave() -> void:
 	echo_trail.reset()
+	combos.reset()
 	second_pulse.prepare(self)
 	# Keep the same reward rotation and cooldown across waves.
 	if power_ups != null and (mode == "survival" or wave == 1):
@@ -2527,6 +2589,7 @@ func _prepare_wave() -> void:
 	wave_kills = 0
 	wave_clock = 0.0
 	wave_quota = Survival.quota(wave) if mode == "survival" else chapter_wave_size + mini(3, wave - 1)
+	if squad.active: wave_quota = squad.scale_quota(wave_quota)
 	spawn_delay = 0.15
 	wave_delay = 1.4 if wave == 1 else 1.2
 	waiting_relay = false
@@ -2556,6 +2619,9 @@ func _story_wave_size(chapters: Array) -> int:
 
 
 func _process_wave(delta: float) -> void:
+	if evacuation:
+		evac.advance(self, delta)
+		return
 	if ended or waiting_relay or extracting or cinema.time > 0.0:
 		return
 	if second_pulse.active:
@@ -2592,7 +2658,7 @@ func _process_wave(delta: float) -> void:
 		return
 	var bonus: int = Survival.wave_bonus(wave) if mode == "survival" else 150 * wave
 	score += bonus
-	player.hp = mini(100, player.hp + 18)
+	if not squad.leader_down: player.hp = mini(100, player.hp + 18)
 	cleared_note = "DALGA %d TEMİZLENDİ   ·   +%d PUAN   ·   +18 CAN" % [wave, bonus]
 	if mode == "survival":
 		if wave >= Survival.MAX_WAVE or (final_wave > 0 and wave >= final_wave):
@@ -2769,6 +2835,7 @@ func _aim_flashlight() -> void:
 func _spawn_enemy() -> void:
 	if nemesis_enabled and nemesis.spawn_if_due(self):
 		return
+	if boss19.spawn_if_due(self): return
 	var officer := wave == 1 and wave_spawned == 0
 	var enemy := _create_fighter(officer)
 	enemy.position = _offscreen_point()
@@ -3023,6 +3090,7 @@ func _move_enemies(delta: float) -> void:
 			if paralysed[enemy] > 0.0:
 				continue
 			paralysed.erase(enemy)
+		if squad.active: here = squad.target(enemy.position).position
 		var offset := here - enemy.position
 		var distance := offset.length()
 		enemy.stagger = maxf(0.0, enemy.stagger - delta)
@@ -3050,7 +3118,9 @@ func _move_enemies(delta: float) -> void:
 		var attack_reach := (1.60 if has_crawl_strike else (1.05 if enemy.crawling else 0.96)) * enemy.bulk
 		var stop_distance := (1.38 * enemy.bulk) if has_crawl_strike else attack_reach * 0.81
 		if all_steer or distance<4.0 or enemy.separation_heading.is_zero_approx() or (frame+enemy.pose_phase)%4==0:
-			var goal := player.position
+			var goal := here
+			if senses.enabled and enemy != boss19.target:
+				goal = senses.goal(self, enemy, here)
 			if echo_trail.active:
 				goal = echo_trail.goal(enemy.position, goal)
 			if tactics and goal == here and wagon == null:
@@ -3121,7 +3191,7 @@ func _move_enemies(delta: float) -> void:
 					landing_fx.impact(enemy.position)
 					casings.step_on(enemy.position,enemy.leap_heading)
 					enemy.attack_cooldown = 0.48
-					if enemy.position.distance_squared_to(player.position)<0.85*0.85:
+					if enemy.position.distance_squared_to(here)<0.85*0.85:
 						_damage_player(16, true, enemy)
 						if perks != null and perks.rank("coldblood") > 0 and not ended:
 							_paralyse(enemy)
@@ -3236,8 +3306,9 @@ func _check_enemy_contact(enemy: Fighter, previous: float, hands_now: PackedVect
 			windows = CRAWL_HAND_CONTACT if enemy.zombie_rig.has_crawl_strike else LEGACY_CRAWL_HAND_CONTACT
 		else:
 			windows = UPRIGHT_HAND_CONTACT
-	var hero_bottom := player.global_position + Vector3.UP * 0.13
-	var hero_top := player.global_position + Vector3.UP * 1.64
+	var victim: Node3D = squad.target(enemy.position) if squad.active else player
+	var hero_bottom := victim.global_position + Vector3.UP * 0.13
+	var hero_top := victim.global_position + Vector3.UP * 1.64
 	for index in mini(enemy.swing_hands.size(), hands_now.size()):
 		if not enemy.swing_hands[index].is_finite() or not hands_now[index].is_finite():
 			continue
@@ -3251,7 +3322,7 @@ func _check_enemy_contact(enemy: Fighter, previous: float, hands_now: PackedVect
 		var nearest := Geometry3D.get_closest_points_between_segments(a, b, hero_bottom, hero_top)
 		if nearest[0].distance_squared_to(nearest[1]) <= 0.47 * 0.47:
 			enemy.swing_connected = true
-			if immunity <= 0.0:
+			if victim != player or immunity <= 0.0:
 				_damage_player(34 if enemy.giant else (12 if enemy.crawling else (27 if enemy.officer else 18)), true, enemy)
 				if perks != null and perks.rank("coldblood") > 0 and not ended:
 					_paralyse(enemy)
@@ -3259,10 +3330,12 @@ func _check_enemy_contact(enemy: Fighter, previous: float, hands_now: PackedVect
 
 
 func _damage_player(damage: int, paced := true, attacker: Fighter = null) -> void:
+	if not ended and cinema.time <= 0.0 and damage > 0 and squad.active and squad.redirect(self, damage, paced, attacker): return
 	if ended or cinema.time > 0.0 or damage <= 0 or revival_left > 0.0 or (paced and immunity > 0.0):
 		return
 	# The shield bubble, and a tough reloader swapping magazines, take nothing.
 	if power_ups != null and power_ups.active(PowerUps.Kind.SHIELD):
+		combos.on_block(self)
 		return
 	if perks != null and perks.rank("toughreload") > 0 and reload_delay > 0.0:
 		if hud_fx != null and paced:
@@ -3284,12 +3357,16 @@ func _damage_player(damage: int, paced := true, attacker: Fighter = null) -> voi
 	if hud_fx != null:
 		hud_fx.hurt_from(_nearest_threat())
 	if player.hp == 0:
+		if squad.active:
+			squad.knock_leader(self)
+			return
 		if nemesis_enabled and mode == "survival" and is_instance_valid(attacker):
 			nemesis.remember(self, attacker)
 		_finish(false)
 
 
 func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := false, severed := -1, split := false) -> void:
+	if enemies.has(enemy): combos.on_kill(self, enemy)
 	burning.erase(enemy)
 	poisoned.erase(enemy)
 	plagued.erase(enemy)
@@ -3301,6 +3378,7 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 		return
 	if not split and enemy.leaper and enemy.zombie_rig != null: enemy.zombie_rig.position.y = 0.0
 	enemies.erase(enemy)
+	boss19.defeated(self, enemy)
 	if enemies.is_empty():
 		cinema.try_closeup(self, enemy.position)
 	kill_count += 1
@@ -3399,6 +3477,8 @@ func _finish(victory: bool) -> void:
 		return
 	ended = true
 	cinema.stop()
+	squad.close()
+	encounters19.clear()
 	field_events.clear()
 	finished.emit(victory, score, wave)
 
@@ -3725,7 +3805,7 @@ func _create_fighter(officer: bool, is_player := false, skin_override := -1) -> 
 		if fighter.zombie_rig != null:
 			if cinema.quality < 2:
 				fighter.zombie_rig.outfit.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-			fighter.zombie_rig.foot_planted.connect(_foot_contact.bind(false))
+			fighter.zombie_rig.foot_planted.connect(_foot_contact.bind(false, fighter.get_instance_id()))
 			fighter.body.hide()
 			if officer:
 				_attach_slung_rifle(fighter)
@@ -3780,7 +3860,7 @@ func _create_fighter(officer: bool, is_player := false, skin_override := -1) -> 
 	if is_player:
 		fighter.mocap = MocapHero.attach(fighter) as MocapHero
 		if is_instance_valid(fighter.mocap):
-			fighter.mocap.foot_planted.connect(_foot_contact.bind(true))
+			fighter.mocap.foot_planted.connect(_foot_contact.bind(true, fighter.get_instance_id()))
 			fighter.body.hide()
 			return fighter
 	return fighter
@@ -3826,7 +3906,7 @@ func _on_body(at: Vector3) -> bool:
 	return false
 
 
-func _foot_contact(at: Vector3, is_player: bool) -> void:
+func _foot_contact(at: Vector3, is_player: bool, actor_id := 0) -> void:
 	if not is_instance_valid(player) or ended:
 		return
 	if not is_player:
@@ -3838,6 +3918,7 @@ func _foot_contact(at: Vector3, is_player: bool) -> void:
 		surface = &"body"
 	elif projectile_fx.wet_at(at):
 		surface = &"blood"
+	damaged_scene.step(self, at, is_player, surface, actor_id)
 	if is_player:
 		footsteps.play_hero_step(clampf(player_velocity.length() / JOG_SPEED, 0.0, 1.0), surface)
 	else:
@@ -4127,6 +4208,7 @@ func _update_hud() -> void:
 		goal_since = age
 	var lasting := mode == "story" or is_instance_valid(rifle_drop) and player.position.distance_to(rifle_drop.position) < 1.65 or extracting or waiting_relay
 	goal_hud.modulate.a = 1.0 if lasting else clampf(1.0 - (age - goal_since - 4.0) / 1.0, 0.0, 1.0)
+	if evacuation: evac.update_hud(self)
 
 
 
@@ -4270,7 +4352,7 @@ func _carry_pace() -> float:
 
 
 func _speed_scale() -> float:
-	return (perks.speed_scale() if perks != null else 1.0) * (1.25 if adrenaline > 0.0 else 1.0)
+	return combos.speed_scale(self) * (perks.speed_scale() if perks != null else 1.0) * (1.25 if adrenaline > 0.0 else 1.0)
 
 
 func _capacity(slot: int) -> int:
@@ -4435,6 +4517,7 @@ func _shockwave(center: Vector3, radius: float, wound: bool) -> void:
 
 
 func _second_wind() -> void:
+	combos.on_revive(self)
 	second_wind_used = true
 	player.hp = 35
 	revival_left = 2.0
@@ -4602,6 +4685,7 @@ func _paralyse(enemy: Fighter) -> void:
 	if enemy.zombie_rig != null:
 		enemy.zombie_rig.position.y = 0.0
 	power_ups.encase(enemy, PARALYSIS, Color(0.66, 0.78, 1.0))
+	combos.on_frost(self, enemy)
 	if hud_fx != null:
 		hud_fx.popup(enemy.global_position + Vector3.UP * 2.1, "FELÇ", Color("#9fd8ff"), false)
 

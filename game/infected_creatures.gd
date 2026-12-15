@@ -50,6 +50,8 @@ var bodies: Array[Creature] = []
 var random := RandomNumberGenerator.new()
 # Callbacks into the run; kept as callables so this node never needs the run's script.
 var bite_player: Callable
+var team_target: Callable
+var team_bite: Callable
 var creature_killed: Callable
 var body_settled: Callable
 var ground_splash: Callable
@@ -206,16 +208,18 @@ func alive_count() -> int:
 	return living.size()
 
 
-# The player is the only prey. Creatures steer around each other and weave as they run.
+# A pack can split up in shared-screen play. Keep one victim for both
+# movement and damage within a tick, even if the lunge passes a teammate.
 func advance(delta: float, prey: Vector3) -> void:
 	for creature in living:
-		_hunt(creature, delta, prey)
+		var victim: Node3D = team_target.call(creature.position) if team_target.is_valid() else null
+		_hunt(creature, delta, victim.position if victim != null else prey, victim)
 		_pose(creature)
 	for index in range(bodies.size() - 1, -1, -1):
 		_rot(bodies[index], delta, index)
 
 
-func _hunt(creature: Creature, delta: float, prey: Vector3) -> void:
+func _hunt(creature: Creature, delta: float, prey: Vector3, victim: Node3D = null) -> void:
 	var offset := prey - creature.position
 	offset.y = 0.0
 	var distance := offset.length()
@@ -264,7 +268,9 @@ func _hunt(creature: Creature, delta: float, prey: Vector3) -> void:
 			_step(creature, next - creature.position)
 			if not creature.bitten and phase > 0.45 and creature.position.distance_to(prey) < 0.95:
 				creature.bitten = true
-				if bite_player.is_valid():
+				if victim != null and team_bite.is_valid():
+					team_bite.call(victim, int(info.bite))
+				elif bite_player.is_valid():
 					bite_player.call(int(info.bite))
 			if creature.timer <= 0.0:
 				creature.state = State.RECOVER

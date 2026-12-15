@@ -44,18 +44,37 @@ void fragment() {
 		vec2 setts = p.xz*vec2(.91,1.46) + .189*vec2(r.a,grit);
 		setts.x += floor(setts.y)*.5;
 		vec2 edge = abs(fract(setts)-.5);
-		float span = max(edge.x,edge.y);
-		float seam = smoothstep(.412,.494,span);
+		vec2 cell = floor(setts);
+		vec3 h = fract(cell.xyx * vec3(.1031,.11369,.13787));
+		h += dot(h,h.yzx+19.19);
+		float id = fract((h.x+h.y)*h.z);
+		float span = max(max(edge.x,edge.y),.73*(edge.x+edge.y)+.044) + .069*(grain.a-.45);
+		float worn_face = smoothstep(.12,.86,id);
+		basalt *= mix(vec3(.66,.71,.79),vec3(1.09,1.06,1.02),worn_face);
+		float seam = smoothstep(.393,.488,span);
 		vec2 bevel = sign(fract(setts)-.5) * smoothstep(vec2(.345),vec2(.476),edge);
-		pave_slope = bevel * (1.-seam*.68) * .24;
+		pave_slope = bevel * (1.-seam*.68) * .38;
 		float patch = texture(rock,p.xz*.051+vec2(.25,.41)).a;
 		float fault = 1.-smoothstep(.006,.033,abs(.71*patch+.23*grit+.06*r.a-.478));
 		float scar = fault*smoothstep(.42,.64,r.a+.24*scuff.a);
-		basalt *= (1.-.42*seam)*(.99-.52*scar);
-		cover = .35*scuff.a + .37*drift.a + .31*patch + .11*r.a + .118*road + .024 - seam*.041 - scar*.13;
+		basalt *= (1.-.61*seam)*(.99-.52*scar);
+		cover = .35*scuff.a + .37*drift.a + .31*patch + .11*r.a + .118*road + .024 - scar*.13;
+		// Wind deposits snow on one side of the joints; foot traffic
+		// polishes the stones in the middle of the causeway.
+		vec2 wind = vec2(p.x*.13+p.z*.08,p.z*.81+.18*patch);
+		vec4 flurry = texture(powder,wind,-.25);
+		float bank = smoothstep(.31,.65,patch*.43+drift.a*.39+flurry.a*.18);
+		float packed = (1.-road)*smoothstep(.21,.64,scuff.a+.13*id);
+		cover += .21*(flurry.a-.49)+.12*(id-.5)+.082*road-.069*packed;
+		cover += seam*(.107*bank-.035);
+		basalt *= 1.+.23*(grain.a-.47)+.14*packed;
+		pave_slope += .18*(texture(ice_n,wind).rg-.5)*bank;
 	}
 	float snow = smoothstep(.455,.80,cover)*smoothstep(.09,.77,n.y);
 	vec3 white = mix(vec3(.40,.441,.50),vec3(.613,.663,.738),clamp(scuff.a*.6+.42*drift.r,0.,1.));
+	if(COLOR.g>.97) {
+		white *= mix(vec3(.79,.86,.95),vec3(1.07),smoothstep(.25,.73,.64*scuff.a+.36*grain.a));
+	}
 	float dark = smoothstep(-9.4,0.,p.y);
 	float joint = abs(fract((p.y+.011+.054*(grain.a-.44))/.591)-.5);
 	float ao = 1. - .32*smoothstep(.36,.50,joint);

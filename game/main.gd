@@ -31,6 +31,8 @@ var unlocked := 0
 var completed := false
 var mode := "story"
 var screen := ""
+var evacuation := false
+var team_size := 1
 var start_wave := 1
 var wave_count := 0
 var game_paused := false
@@ -48,6 +50,7 @@ var backdrop_clock := 0.0
 var menu_music: AudioStreamPlayer
 var music_fade: Tween
 var settings := {
+	"events19": true, "sense19": true, "boss19": true, "break19": true,
 	"fullscreen": false, "vsync": true, "fps": 0, "volume": 0.85,
 	"quality": 2, "camera": true, "weather": true, "percussion": true,
 	"pulse": true, "nemesis": false, "echo": false, "tactics": false,
@@ -330,8 +333,8 @@ func _page(id: String, kicker: String, title: String) -> void:
 	scroll.offset_left = 56
 	scroll.offset_right = -56
 	if id == "home":
-		scroll.anchor_right = 0.46
-		scroll.offset_bottom = -160
+		scroll.anchor_right = 0.56
+		scroll.offset_bottom = -153
 	elif id in ["pause", "result", "settings"]:
 		scroll.anchor_left = 0.5
 		scroll.anchor_right = 0.5
@@ -438,7 +441,7 @@ func _home() -> void:
 	brand.add_child(underline)
 	create_tween().tween_property(underline, "custom_minimum_size:x", 300.0, 0.7).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	var tagline := Label.new()
-	tagline.text = "SONSUZ HAYATTA KALMA  ·  3D ZOMBİ ARENASI"
+	tagline.text = "HAYATTA KALMA  /  SON TAHLİYE"
 	tagline.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	tagline.add_theme_font_override("font", UiTheme.spaced(600, 3))
 	tagline.add_theme_font_size_override("font_size", 13)
@@ -507,6 +510,97 @@ func _home() -> void:
 		link.alignment = HORIZONTAL_ALIGNMENT_CENTER
 		link.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_map_strip()
+	_session_panel(play, pickers, presets)
+
+
+# Keep both mode and seat selection visible beside the map. They are scoped to
+# this session. A story chapter always starts solo and ignores these controls.
+func _session_panel(play: Button, pickers: Control, presets: Control) -> void:
+	var panel := PanelContainer.new()
+	panel.name = "SessionPanel"
+	panel.add_theme_stylebox_override("panel", UiTheme.box(Color(0.035, 0.058, 0.062, 0.92), Color("#566761"), 1, 7))
+	page.add_child(panel)
+	panel.anchor_left = 1.0
+	panel.anchor_right = 1.0
+	panel.offset_left = -432
+	panel.offset_right = -56
+	panel.offset_top = 151
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 6)
+	var inset := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		inset.add_theme_constant_override("margin_" + side, 12)
+	panel.add_child(inset)
+	inset.add_child(stack)
+	var modes := HBoxContainer.new()
+	modes.add_theme_constant_override("separation", 5)
+	stack.add_child(modes)
+	var hint := Label.new()
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.custom_minimum_size.y = 38
+	hint.add_theme_font_size_override("font_size", 14)
+	hint.add_theme_color_override("font_color", CREAM)
+	stack.add_child(hint)
+	var seats := HBoxContainer.new()
+	stack.add_child(seats)
+	var caption := Label.new()
+	caption.text = "YEREL EKİP   "
+	caption.add_theme_font_size_override("font_size", 14)
+	caption.add_theme_color_override("font_color", GOLD)
+	seats.add_child(caption)
+	var controls := Label.new()
+	controls.add_theme_color_override("font_color", MUTED)
+	controls.add_theme_font_size_override("font_size", 13)
+	controls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stack.add_child(controls)
+	var update := func():
+		if not is_instance_valid(stack): return
+		pickers.visible = not evacuation
+		presets.visible = not evacuation
+		var pads := Input.get_connected_joypads().size()
+		for i in 2:
+			modes.get_child(i).set_pressed_no_signal(i == int(evacuation))
+		for i in range(1, 5):
+			var seat: Button = seats.get_child(i)
+			seat.set_pressed_no_signal(i == team_size)
+			seat.disabled = i > pads + 2
+			seat.tooltip_text = "En az %d kumanda bağla" % (i - 2) if seat.disabled else "Aynı ekranda %d kişi" % i
+		play.disabled = team_size > pads + 2
+		play.text = "BAŞLAT" if evacuation else "OYNA"
+		hint.text = "Üç görevi bitir. İniş alanını 90 saniye koru. Son çağrıya cevap vermek sana kalmış." if evacuation else "Dalgaları aş. Her 5. dalgada bir liderle yüzleş." if settings.boss19 else "Seçtiğin dalgalardaki tüm enfekteleri temizle."
+		if play.disabled:
+			controls.text = "Devam etmek için kumanda bağla veya kişi sayısını azalt."
+		elif team_size > 1:
+			controls.text = "2. oyuncu   IJKL · Enter · P · O · U\nKaldırma   F / U / A basılı   ·   Ortak ekran"
+		else:
+			controls.text = "2 kişi tek klavye   ·   3–4 kişi için kumanda ekle.\nF etkileşim   ·   Q kartlar"
+	for i in 2:
+		var option := Button.new()
+		option.text = ["HAYATTA KALMA", "SON TAHLİYE"][i]
+		option.add_theme_font_size_override("font_size", 15)
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		option.toggle_mode = true
+		option.add_theme_stylebox_override("pressed", UiTheme.box(Color("#744622"), GOLD, 1, 4))
+		option.pressed.connect(func():
+			evacuation = i == 1
+			update.call())
+		modes.add_child(option)
+	for i in range(1, 5):
+		var seat := Button.new()
+		seat.text = str(i)
+		seat.toggle_mode = true
+		seat.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		seat.add_theme_stylebox_override("pressed", UiTheme.box(Color("#19584e"), Color("#6fe4c5"), 1, 4))
+		seat.pressed.connect(func():
+			team_size = i
+			update.call())
+		seats.add_child(seat)
+	var refresh := func(_device: int, _on: bool): update.call()
+	Input.joy_connection_changed.connect(refresh)
+	panel.tree_exiting.connect(func():
+		if Input.joy_connection_changed.is_connected(refresh):
+			Input.joy_connection_changed.disconnect(refresh))
+	update.call()
 
 
 func _map_strip() -> void:
@@ -748,7 +842,16 @@ func _start() -> void:
 	run.echo_trail.enabled = bool(settings.echo)
 	run.crowd_tactics = bool(settings.tactics)
 	run.mode = mode
-	if mode == "survival":
+	run.team_size = team_size if mode == "survival" else 1
+	run.evacuation = evacuation and mode == "survival"
+	run.events_enabled = bool(settings.events19)
+	run.scenery_enabled = bool(settings.break19)
+	run.senses.enabled = bool(settings.sense19) and mode == "survival"
+	run.boss19.enabled = bool(settings.boss19) and mode == "survival"
+	if run.evacuation:
+		run.nemesis_enabled = false
+		run.second_pulse.enabled = false
+	if mode == "survival" and not run.evacuation:
 		run.wave = start_wave
 		run.final_wave = mini(Survival.MAX_WAVE, start_wave + wave_count - 1) if wave_count > 0 else Survival.MAX_WAVE
 	run.chapter_index = selected
@@ -809,8 +912,11 @@ func _finish(victory: bool, score: int, wave: int) -> void:
 	var best := 0
 	for entry: Dictionary in Survival.leaderboard():
 		best = maxi(best, int(entry.score))
+	var evac_run: bool = run.evacuation
+	var sos_ok: bool = evac_run and run.evac.rescued
+	var ranked: bool = mode == "survival" and not evac_run and run.team_size == 1
 	if mode=="survival":
-		Survival.record(score,wave)
+		if ranked: Survival.record(score,wave)
 	elif victory:
 		unlocked = maxi(unlocked,mini(selected+1,chapters.size()-1))
 		completed = completed or selected==chapters.size()-1
@@ -819,12 +925,14 @@ func _finish(victory: bool, score: int, wave: int) -> void:
 		config.set_value("campaign","completed",completed)
 		if config.save(PROGRESS)!=OK: push_warning("Bölüm ilerlemesi kaydedilemedi")
 	_remove_run()
-	_page("result", "BRASSFALL  ·  " + str(last_stats.get("map", "")), "Alan temiz" if victory else "Koşu sona erdi")
+	_page("result", "BRASSFALL  ·  " + str(last_stats.get("map", "")), ("Tahliye tamamlandı" if evac_run else "Alan temiz") if victory else "Koşu sona erdi")
+	if evac_run and victory:
+		_text("SOS çağrısına yetiştin. Ekip güvende." if sos_ok else "Ekip helikoptere ulaştı.", 17, GOLD)
 	var total := _text("0", 46, GOLD)
 	total.add_theme_font_override("font", title_font)
 	var count_up := total.create_tween()
 	count_up.tween_method(func(value: float): total.text = "%d puan" % roundi(value), 0.0, float(score), 1.2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	if mode == "survival" and score > best and score > 0:
+	if ranked and score > best and score > 0:
 		var record := _text("YENİ REKOR!", 22, Color("#ff7a52"))
 		record.add_theme_font_override("font", UiTheme.spaced(800, 4))
 		var flash := record.create_tween().set_loops(4)
@@ -837,7 +945,7 @@ func _finish(victory: bool, score: int, wave: int) -> void:
 	column.add_child(grid)
 	var shots := int(last_stats.get("shots", 0))
 	var seconds := int(last_stats.get("time", 0.0))
-	var rows := [["DALGA", str(wave)], ["LEŞ", str(last_stats.get("kills", 0))], ["KAFADAN VURUŞ", str(last_stats.get("headshots", 0))],
+	var rows := [["AŞAMA" if evac_run else "DALGA", str(wave)], ["LEŞ", str(last_stats.get("kills", 0))], ["KAFADAN VURUŞ", str(last_stats.get("headshots", 0))],
 		["İSABET", "%d%%" % roundi(100.0 * minf(1.0, float(last_stats.get("hits", 0)) / maxf(1.0, shots))) if shots > 0 else "-"],
 		["EN İYİ KOMBO", "×%d" % int(last_stats.get("best_combo", 0))], ["SÜRE", "%d:%02d" % [seconds / 60, seconds % 60]]]
 	if int(last_stats.get("level", 0)) > 0:
@@ -964,6 +1072,10 @@ func _settings() -> void:
 	volume_row.add_child(volume)
 	_switch("percussion", "Müzikte dinamik ritim")
 	_text("HAYATTA KALMA", 16, GOLD)
+	_switch("events19", "Haritaya özgü olaylar ve ikmal")
+	_switch("sense19", "Görüş, ses ve iz sürme")
+	_switch("boss19", "Her beş dalgada bir lider")
+	_switch("break19", "Çevre hasarı ve ayak izleri")
 	_switch("camera", "Son düşman kamerası  ·  Atlamak için bir tuşa bas")
 	_switch("weather", "Rüzgâr ve çevre olayları")
 	_switch("pulse", "İkinci Nabız  ·  Her 10 dalgada bir")
