@@ -9,6 +9,8 @@ const HOLD_RADIUS := 8.5
 const REACH := 1.85
 const AIRLIFT := 8.0
 const CRAFT_OFFSET := Vector3(-1.45, 0.04, -1.65)
+const TOWER_LANE := 14.7
+const TOWER_DOOR := 1.55
 const RESCUE_TIME := 12.0
 enum Phase { TASK, DEFEND, BOARD, RESCUE }
 enum Job { ANTENNA, MEDICAL, SIGNAL, POWER }
@@ -38,6 +40,9 @@ var _zone: Node3D
 var _sos_marker: Node3D
 var helicopter: Node3D
 var _landing_yaw := 2.35
+var _hold_radius := HOLD_RADIUS
+var _craft_offset := CRAFT_OFFSET
+var _approach := Vector3(19, 11, -12)
 var _rotor: Node3D
 var _tail_rotor: Node3D
 var _lamp: MeshInstance3D
@@ -58,7 +63,8 @@ func setup(run: Node) -> void:
 	_sos_marker = _beacon(run, AMBER)
 	_label(run, _sos_marker, "SOS  +1500", AMBER)
 	_sos_marker.hide()
-	_zone = _ring_model(run, _scene, HOLD_RADIUS, TEAL)
+	_hold_radius = 3.95 if run.map_id == "tower" else HOLD_RADIUS
+	_zone = _ring_model(run, _scene, _hold_radius, TEAL)
 	_zone.hide()
 	_aircraft(run)
 	_squad = run.get("squad")
@@ -88,7 +94,17 @@ func _banner(run: Node, heading: String, note: String, tint := TEAL) -> void:
 func _landing_clear(run: Node, point: Vector3) -> bool:
 	var fuselage := point + CRAFT_OFFSET
 	var tail := Vector3(2.22, 0.0, -2.22)
-	if run.map_id in ["citadel", "oasis"]:
+	if run.map_id == "tower":
+		# The outer rotor tips can overhang the parapet. The inner tips must
+		# stay clear of the central wall, and both skids remain on the balcony.
+		var out := point.normalized()
+		fuselage = point + out * TOWER_DOOR + Vector3.UP * CRAFT_OFFSET.y
+		tail = Vector3.UP.cross(out) * 4.8
+		if not run.Tower.inside(point, _hold_radius) or not run.Tower.inside(fuselage, 1.3):
+			return false
+		if not run.Tower.inside(fuselage - out * 4.44) or not run.Tower.inside(fuselage + tail, 1.15):
+			return false
+	elif run.map_id in ["citadel", "oasis"]:
 		# Allow for the full 8.88 m rotor and the tail aligned with the crossing.
 		tail = Vector3.RIGHT * 4.8
 		if not run.court.inside(fuselage, 4.5) or not run.court.inside(fuselage + tail, 1.1):
@@ -112,6 +128,23 @@ func _landing_clear(run: Node, point: Vector3) -> bool:
 func _site(run: Node, distance: float, avoid := Vector3.INF, for_landing := false) -> Vector3:
 	var origin: Vector3 = run.player.position
 	var angle := _rng.randf_range(0.0, TAU)
+	if run.map_id == "tower":
+		# Follow the arc in either direction. Avoid placing a marker across
+		# the solid center or on the outer lip, even when starting at a rail.
+		var radial := origin.slide(Vector3.UP).normalized()
+		if radial.is_zero_approx():
+			radial = Vector3.BACK
+		var turn := 1.0 if angle < PI else -1.0
+		for scale in [1.0, 0.78, 0.62]:
+			for side in [turn, -turn]:
+				var arc := distance * float(scale) * float(side) / TOWER_LANE
+				var goal := radial.rotated(Vector3.UP, arc) * TOWER_LANE
+				if goal.distance_squared_to(avoid) <= 16.0 or not run.can_reach_pickup(goal):
+					continue
+				if not for_landing or _landing_clear(run, goal):
+					return goal
+		if for_landing:
+			return radial * TOWER_LANE
 	if for_landing and run.map_id in ["citadel", "oasis"]:
 		# Keep the hull over the central lane and leave the boarding marker
 		# on the near side. Vary the site without moving onto water or stairs.
@@ -168,10 +201,16 @@ func _complete_job(run: Node) -> void:
 		_landing_yaw = PI * 0.5
 	elif run.map_id in ["citadel", "oasis"]:
 		_landing_yaw = PI * 0.5
+	elif run.map_id == "tower":
+		# Keep the door on the inner side and the long axis tangent to the rail.
+		var out := landing.normalized()
+		_landing_yaw = atan2(out.x, out.z) + PI * 0.5
+		_craft_offset = out * TOWER_DOOR + Vector3.UP * CRAFT_OFFSET.y
+		_approach = out * 21.0 + Vector3.UP * 11.0
 	target = landing
 	_marker.position = landing
 	_tag.text = "İNİŞ ALANI"
-	_zone.position = landing
+	_zone.position = landing + Vector3.UP * 0.075 if run.map_id == "tower" else landing
 	_zone.show()
 	run.power_ups.begin_stage()
 	run.second_wind_used = false
@@ -228,7 +267,7 @@ func advance(run: Node, delta: float) -> void:
 			if _calibration <= 0.00001:
 				_complete_job(run)
 	elif phase == Phase.DEFEND:
-		if run.player.position.distance_to(landing) <= HOLD_RADIUS:
+		if run.player.position.distance_to(landing) <= _hold_radius:
 			remaining = maxf(0.0, remaining - delta)
 			if run.wave == 4 and remaining <= 45.0:
 				_pressure(run, 5)
@@ -275,6 +314,11 @@ func update_hud(run: Node) -> void:
 	if not is_instance_valid(_marker):
 		return
 	var distance: float = run.player.position.distance_to(target)
+	var bearing := 0.0
+	if run.map_id == "tower":
+		bearing = run.player.position.signed_angle_to(target, Vector3.UP)
+		if absf(bearing) > 1.08:
+			distance = absf(bearing) * TOWER_LANE
 	var key := "A / Çarpı" if run.using_pad else "F"
 	if not run.using_pad and InputMap.has_action(&"interact"):
 		for event in InputMap.action_get_events(&"interact"):
@@ -292,7 +336,7 @@ func update_hud(run: Node) -> void:
 			message = "[%s]  " % key + message
 	elif phase == Phase.DEFEND:
 		title = "TAHLİYE  ·  %02d:%02d" % [floori(ceili(remaining) / 60.0), ceili(remaining) % 60]
-		message = "Yeşil çemberi koru" if distance <= HOLD_RADIUS else "Çembere dön  ·  Sayaç durdu"
+		message = "Yeşil çemberi koru" if distance <= _hold_radius else "Çembere dön  ·  Sayaç durdu"
 	elif phase == Phase.RESCUE:
 		title = "SOS  ·  %d sn" % ceili(_rescue_left)
 		message = "Sığınağı koru" if distance <= 3.5 else "SOS noktasına dön  ·  Sayaç durdu"
@@ -315,6 +359,8 @@ func update_hud(run: Node) -> void:
 	var size: Vector2 = run.get_viewport().get_visible_rect().size
 	var screen: Vector2 = run.camera.unproject_position(target + Vector3.UP)
 	var offset := screen - size * 0.5
+	if absf(bearing) > 1.08:
+		offset = Vector2(signf(bearing) * size.x, 0.0)
 	var safe := (size * 0.5 - Vector2(36, 105)).max(Vector2.ONE)
 	var k := maxf(absf(offset.x) / safe.x, absf(offset.y) / safe.y)
 	run.hunt_arrow.visible = k > 1.0
@@ -407,7 +453,7 @@ func _aircraft(run: Node) -> void:
 func _fly(delta: float) -> void:
 	var t := 1.0 - clampf(remaining / AIRLIFT, 0.0, 1.0)
 	var drift := (1.0 - t) * (1.0 - t)
-	helicopter.position = landing + CRAFT_OFFSET + Vector3(19, 11, -12) * drift
+	helicopter.position = landing + _craft_offset + _approach * drift
 	helicopter.rotation = Vector3(-0.12 * drift, _landing_yaw + 0.32 * drift, 0.13 * drift)
 	if not helicopter.visible:
 		helicopter.show()

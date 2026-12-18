@@ -10,6 +10,7 @@ const GUSTS := {
 	"frost": [94, Vector2(0.21, 0.06), Color(0.91, 0.96, 1.0, 0.72), 2.4, -0.80],
 	"citadel": [88, Vector2(0.16, 0.075), Color(0.90, 0.96, 1.0, 0.78), 2.1, -0.74],
 	"oasis": [74, Vector2(0.27, 0.07), Color(0.94, 0.71, 0.39, 0.55), 0.48, 0.12],
+	"tower": [92, Vector2(0.175, 0.057), Color(0.87, 0.95, 1.0, 0.74), 2.25, -0.68],
 }
 
 var rig: Node3D
@@ -86,7 +87,13 @@ func advance(run, delta: float) -> void:
 		clear()
 		return
 	var progress := elapsed / PASS_TIME
-	rig.global_position = center + across * lerpf(-SPAN, SPAN, progress)
+	if run.map_id == "tower":
+		# Trace the parapet, carrying the snow with the wind around the wall.
+		var radial := center.normalized().rotated(Vector3.UP, lerpf(-1.44, 1.44, progress))
+		rig.global_position = radial * 14.7
+		rig.rotation.y = atan2(radial.x, radial.z)
+	else:
+		rig.global_position = center + across * lerpf(-SPAN, SPAN, progress)
 	if shadow != null:
 		shadow.rotation.y = 0.55 + sin(elapsed * 2.7) * 0.085
 		shadow_ink.albedo_color.a = 0.33 * smoothstep(0.0, 0.18, progress) * (1.0 - smoothstep(0.82, 1.0, progress))
@@ -123,6 +130,8 @@ func _gust(id: String) -> GPUParticles3D:
 	motion.emission_box_extents = Vector3(2.8, minf(float(spec[3]) * 0.75, 1.4), 15.0)
 	if id in ["citadel", "oasis"]:
 		motion.emission_box_extents.z = 6.0
+	elif id == "tower":
+		motion.emission_box_extents.z = 4.15
 	motion.direction = Vector3.RIGHT
 	motion.gravity = Vector3(0, float(spec[4]) * 2.0, 0)
 	motion.spread = 8.0

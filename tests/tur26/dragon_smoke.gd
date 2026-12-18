@@ -24,7 +24,7 @@ func _verify() -> void:
 	menu.add_child(menu.interface)
 	menu.add_child(menu.curtain)
 	menu.free()
-	for id in ["grove", "frost", "citadel", "oasis"]:
+	for id in preload("res://game/world_maps.gd").ids():
 		var r := Run.new()
 		r.map_id = id
 		r.mode = "survival"

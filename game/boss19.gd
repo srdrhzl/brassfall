@@ -22,6 +22,7 @@ const TERRAIN := {
 	"frost": ["SUR", 0.85, 4.0, 0.98],
 	"citadel": ["TAÇ KAPISI", 0.97, 4.0, 1.0],
 	"oasis": ["GÜNEŞ VAHASI", 0.92, 3.9, 1.0],
+	"tower": ["ZİRVE KULESİ", 0.90, 4.0, 1.0],
 }
 const ARRIVAL := 15.0
 const WINDUP := 1.35
@@ -277,11 +278,21 @@ func _flank(run) -> Vector3:
 	for i in 6:
 		var turn := (PI * 0.53 + floori(i / 2.0) * 0.56) * (-1 if (i + _casts) % 2 else 1)
 		var spot: Vector3 = run.player.position + heading.rotated(Vector3.UP, turn) * 4.8
+		if run.map_id == "tower" and not run.Tower.inside(spot, 0.85):
+			continue
 		if run.map_id in ["citadel", "oasis"] and not run.court.inside(spot, 0.85):
 			continue
 		if run.can_reach_pickup(spot) and (run.world == null or run.world.clear_at(spot, 0.65)):
 			return spot
-	if run.map_id in ["citadel", "oasis"]:
+	if run.map_id == "tower":
+		# Switch directions on the balcony without ever jumping into the shaft.
+		var here: Vector3 = run.player.position.slide(Vector3.UP)
+		var radius := clampf(here.length(), 11.6, 17.8)
+		for side in [-1.0, 1.0]:
+			var flank := here.normalized().rotated(Vector3.UP, float(side) * 4.8 / radius) * radius
+			if run.Tower.inside(flank, 0.85) and run.can_reach_pickup(flank):
+				return flank
+	elif run.map_id in ["citadel", "oasis"]:
 		# If the player is in a corner, give the stalker a clear inward target.
 		var inward: Vector3 = run.court.center - run.player.position
 		var fallback: Vector3 = run.player.position + inward.normalized() * 4.8
@@ -353,6 +364,11 @@ func _brood(run, at: Vector3, radius: float) -> void:
 		if run.enemies.size() >= run.LIVE_LIMIT or run.wave_spawned >= run.wave_quota:
 			break
 		var spot: Vector3 = at + side * radius * signum
+		if run.map_id == "tower" and not run.Tower.inside(spot, 0.4):
+			var lane := clampf(at.length(), 11.2, 18.2)
+			spot = at.normalized().rotated(Vector3.UP, radius * signum / lane) * lane
+			if not run.Tower.inside(spot, 0.4):
+				continue
 		if run.map_id in ["citadel", "oasis"] and not run.court.inside(spot, 0.4):
 			continue
 		if spot.distance_squared_to(run.player.position) < 2.0 or not run.can_reach_pickup(spot):

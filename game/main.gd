@@ -8,6 +8,7 @@ const Run = preload("res://game/run.gd")
 const WorldMaps = preload("res://game/world_maps.gd")
 const Frost := preload("res://game/frost_wall.gd")
 const Grove := preload("res://game/grove.gd")
+const Tower := preload("res://game/tower28.gd")
 const UiTheme = preload("res://game/ui_theme.gd")
 const Perks = preload("res://game/perks.gd")
 const PerkIcons = preload("res://game/perk_icons.gd")
@@ -189,6 +190,9 @@ func _process(delta: float) -> void:
 		return
 	if not is_instance_valid(backdrop_camera):
 		return
+	if backdrop_id == "tower":
+		Tower.menu_camera(backdrop_camera, backdrop_clock)
+		return
 	var focus: Vector3
 	var offset: Vector3
 	if backdrop_id == "grove":
@@ -278,6 +282,8 @@ func _show_backdrop(id: String) -> void:
 	if id == "grove":
 		backdrop_camera.size = Grove.SIZE
 		Grove.build(backdrop, clampi(int(settings.quality), 0, 2))
+	elif id == "tower":
+		Tower.build(backdrop, int(settings.quality))
 	else:
 		backdrop_camera.size = minf(38.0, Frost.SIZE)
 		Frost.build(backdrop)
@@ -664,7 +670,8 @@ func _map_card(info: Dictionary, group: ButtonGroup, number: int) -> Button:
 	var card := Button.new()
 	card.toggle_mode = true
 	card.button_group = group
-	card.custom_minimum_size = Vector2(184, 128)
+	# Five cards and four gaps fit in the 848-unit strip at 960 x 540.
+	card.custom_minimum_size = Vector2(160, 128)
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.focus_mode = Control.FOCUS_ALL
 	card.add_theme_stylebox_override("normal", UiTheme.box(Color(0.04, 0.05, 0.05, 0.86), Color("#2c3533"), 1, 8))
@@ -706,11 +713,13 @@ func _map_card(info: Dictionary, group: ButtonGroup, number: int) -> Button:
 	var name_label := Label.new()
 	name_label.text = str(info.name)
 	name_label.add_theme_font_override("font", UiTheme.spaced(700, 1))
-	name_label.add_theme_font_size_override("font_size", 19)
+	name_label.add_theme_font_size_override("font_size", 18)
+	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	stack.add_child(name_label)
 	var tag := Label.new()
 	tag.text = str(info.tag)
 	tag.add_theme_font_size_override("font_size", 11)
+	tag.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	tag.add_theme_color_override("font_color", accent)
 	stack.add_child(tag)
 	card.button_pressed = info.id == map_id
@@ -809,7 +818,8 @@ func _describe_map(animate: bool) -> void:
 	map_info_desc.text = str(info.desc)
 	for chip in map_info_chips.get_children():
 		chip.queue_free()
-	for pair: Array in [["IŞIK", info.get("light", "")], ["TEHDİT", info.get("threat", "")], ["ALAN", "Sınırsız" if info.get("endless", false) else "Sınırlı"]]:
+	var area := str(info.get("area", "Sınırsız" if info.get("endless", false) else "Sınırlı"))
+	for pair: Array in [["IŞIK", info.get("light", "")], ["TEHDİT", info.get("threat", "")], ["ALAN", area]]:
 		var chip := PanelContainer.new()
 		var outline := UiTheme.box(Color(0, 0, 0, 0.35), Color(accent, 0.5), 1, 8)
 		outline.content_margin_left = 9

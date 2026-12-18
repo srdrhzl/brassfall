@@ -34,6 +34,14 @@ const MAPS := [
 		"threat": "İki cephe", "light": "Öğle güneşi",
 		"plate": "res://game/art/oasis27.png",
 	},
+	{
+		"id": "tower", "name": "Zirve Kulesi", "tag": "MERMER KULE  ·  ARENA",
+		"desc": "Kulenin çevresindeki mermer terasta ilerle. İki yandan gelen sürüler dönüşte gözden kaybolabilir.",
+		"endless": false, "accent": Color("#f4da9b"), "sky": Color("#7798b5"),
+		"ground": [Color("#2d4056"), Color("#ede6d6"), Color("#7d8a94")],
+		"threat": "İki cephe", "light": "Dağ güneşi", "area": "Halka",
+		"preview": "res://game/art/tower28.jpg",
+	},
 ]
 const DEFAULT: String = MAPS[0].id
 static var _plates := {}

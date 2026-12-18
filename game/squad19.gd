@@ -214,6 +214,8 @@ func blast(run, center: Vector3, radius: float, peak_damage: int = 45) -> void:
 		var m := members[i]
 		var d: float = m.actor.global_position.slide(Vector3.UP).distance_to(center.slide(Vector3.UP))
 		if d < radius and not run.ended:
+			if run.tower and not run.Tower.clear(center, m.actor.global_position):
+				continue
 			_hurt(run, m, maxi(1, roundi(peak_damage * (1.0 - d / radius))), true)
 
 
@@ -330,6 +332,8 @@ func advance(run, delta: float) -> void:
 		# keeps them outside the tether. Downed allies must still be revived.
 		if m.actor.position.distance_squared_to(run.player.position) > TETHER * TETHER:
 			m.actor.position = _free_point(run, i)
+			if run.tower:
+				m.velocity = Vector3.ZERO
 			m.actor.reset_physics_interpolation()
 	_last_wave = run.wave
 	_rescue(run, delta)
@@ -360,12 +364,17 @@ func _controls(run, m: Member, i: int, delta: float) -> void:
 	var speed: float = run.JOG_SPEED if sprint else run.WALK_SPEED
 	var desired: Vector3 = run._screen_direction(movement) * speed
 	var gap: Vector3 = run.player.position - m.actor.position
-	if gap.length_squared() > 6.5 * 6.5 and desired.dot(gap) <= 0.0:
-		desired = gap.normalized() * (run.JOG_SPEED + 0.8)
+	if gap.length_squared() > 6.5 * 6.5:
+		# Keep the team tether pulling along the ring when the direct
+		# line to the leader cuts through the tower.
+		if run.tower:
+			gap = run.Tower.waypoint(m.actor.position, run.player.position) - m.actor.position
+		if desired.dot(gap) <= 0.0:
+			desired = gap.normalized() * (run.JOG_SPEED + 0.8)
 	m.velocity = m.velocity.move_toward(desired, delta * run.PLAYER_ACCELERATION)
 	var before: Vector3 = m.actor.position
 	run._move_in_arena(m.actor, m.velocity * delta, 0.5)
-	if run.world == null:
+	if run.world == null and not run.tower:
 		m.actor.position.x = clampf(m.actor.position.x, -run.ARENA.x + 0.5, run.ARENA.x - 0.5)
 		m.actor.position.z = clampf(m.actor.position.z, -run.ARENA.y + 0.5, run.ARENA.y - 0.5)
 	var step: Vector3 = m.actor.position - before
@@ -418,6 +427,8 @@ func _assist(run, m: Member, manual: bool) -> Vector3:
 			var d := gap.length_squared()
 			if d < 0.00001 or d >= best or (manual and m.aim.dot(gap.normalized()) < 0.96):
 				continue
+			if run.tower and not run.Tower.clear(m.actor.position, target_actor.position):
+				continue
 			var point: Vector3 = run._hit_center(target_actor) if family == 0 else target_actor.global_position + Vector3.UP * target_actor.height * 0.55
 			var eye: Vector3 = m.actor.global_position + Vector3.UP * 1.22
 			if not run._surface_contact(eye, eye.direction_to(point), eye.distance_to(point)).is_empty():
@@ -433,7 +444,7 @@ func _shoot(run, m: Member, i: int, point: Vector3) -> void:
 		point = muzzle + m.aim * 20.0
 	# Keep the shot on the character side of cover at point-blank range.
 	var back: Vector3 = m.actor.global_position + Vector3.UP * muzzle.y
-	if not run._surface_contact(back, back.direction_to(muzzle), back.distance_to(muzzle)).is_empty():
+	if (run.tower and not run.Tower.clear(back, muzzle)) or not run._surface_contact(back, back.direction_to(muzzle), back.distance_to(muzzle)).is_empty():
 		muzzle = back
 	var direction := muzzle.direction_to(point)
 	if direction.dot(m.aim) <= 0.0:

@@ -511,6 +511,7 @@ func _tend_artillery(delta: float) -> void:
 		if shell_clock <= 0.0:
 			shell_clock = SHELL_EVERY
 			var target := _shell_target()
+			if run.tower and target.is_finite(): target=run.Tower.step(run.player.position,target)
 			if target.is_finite():
 				var color: Color = MARKER_COLORS[marker_index % MARKER_COLORS.size()]
 				marker_index += 1
@@ -624,6 +625,7 @@ func _shell_target() -> Vector3:
 			candidates.append(at)
 	if candidates.is_empty():
 		var angle := rng.randf_range(0.0, TAU)
+		if run.tower: return hero.rotated(Vector3.UP, (.77 if angle<PI else -.77))
 		return hero + Vector3(cos(angle), 0.0, sin(angle)) * rng.randf_range(7.0, 12.0)
 	var pick: Vector3 = candidates[rng.randi_range(0, candidates.size() - 1)]
 	return Vector3(pick.x, 0.0, pick.z) + Vector3(rng.randf_range(-0.6, 0.6), 0.0, rng.randf_range(-0.6, 0.6))

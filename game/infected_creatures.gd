@@ -56,6 +56,8 @@ var creature_killed: Callable
 var body_settled: Callable
 var ground_splash: Callable
 var arena_step: Callable
+var arena_route: Callable
+var arena_clear: Callable
 
 
 func _ready() -> void:
@@ -237,8 +239,14 @@ func _hunt(creature: Creature, delta: float, prey: Vector3, victim: Node3D = nul
 	match creature.state:
 		State.CHASE:
 			creature.weave += delta * 5.0
-			var side := Vector3.UP.cross(toward)
-			var heading := toward + side * sin(creature.weave) * clampf(distance / 8.0, 0.0, 0.45)
+			# Steer around the tower. The bite still checks the actual prey,
+			# never a temporary waypoint along the parapet.
+			var route := toward
+			if arena_route.is_valid() and distance > float(info.reach):
+				var point: Vector3 = arena_route.call(creature.position, prey)
+				route = (point - creature.position).slide(Vector3.UP).normalized()
+			var side := Vector3.UP.cross(route)
+			var heading := route + side * sin(creature.weave) * clampf(distance / 8.0, 0.0, 0.45)
 			for other in living:
 				if other == creature:
 					continue
@@ -382,6 +390,8 @@ func blast(center: Vector3, radius: float) -> void:
 	for creature: Creature in living.duplicate():
 		var away := creature.position - center
 		if Vector2(away.x, away.z).length() <= radius:
+			if arena_clear.is_valid() and not arena_clear.call(center, creature.position):
+				continue
 			hurt(creature, 100.0, (away + Vector3.UP * 0.1).normalized(), creature.position)
 
 
