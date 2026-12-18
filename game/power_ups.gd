@@ -265,6 +265,9 @@ func warm_nodes(at: Vector3) -> Array[Node]:
 
 ## A token rises out of a flash at `at`.
 func spawn(kind: int, at: Vector3) -> void:
+	# Direct grants must also land within the player's section of the glacier.
+	if run.glacier and (not at.is_finite() or not run.can_reach_pickup(at)):
+		return
 	var token := Node3D.new()
 	token.name = "Power-up " + IDS[kind]
 	add_child(token)
@@ -356,7 +359,8 @@ func _tend_tokens(delta: float) -> void:
 		if remaining < 1.5:
 			token.visible = fposmod(age * (6.0 if remaining > 0.6 else 12.0), 1.0) < 0.62
 		var reach := Vector2(hero.x - token.global_position.x, hero.z - token.global_position.z).length()
-		if age >= 0.25 and reach < PICK_REACH and run.player.hp > 0:
+		if (age >= 0.25 and reach < PICK_REACH and run.player.hp > 0
+				and (not run.glacier or run.Glacier.clear(hero, token.global_position))):
 			tokens.erase(entry)
 			token.queue_free()
 			_activate(int(entry.kind))
@@ -626,9 +630,23 @@ func _shell_target() -> Vector3:
 	if candidates.is_empty():
 		var angle := rng.randf_range(0.0, TAU)
 		if run.tower: return hero.rotated(Vector3.UP, (.77 if angle<PI else -.77))
+		if run.glacier:
+			var station: float = run.Glacier.station(hero)
+			var offset := rng.randf_range(8.0, 12.0) * (1.0 if angle < PI else -1.0)
+			for shift in [offset, -offset]:
+				var mark: Vector3 = run.Glacier.sample(station + shift)
+				if mark.distance_to(hero) > SHELL_RADIUS + 1.6:
+					return mark
+			return Vector3.INF
 		return hero + Vector3(cos(angle), 0.0, sin(angle)) * rng.randf_range(7.0, 12.0)
 	var pick: Vector3 = candidates[rng.randi_range(0, candidates.size() - 1)]
-	return Vector3(pick.x, 0.0, pick.z) + Vector3(rng.randf_range(-0.6, 0.6), 0.0, rng.randf_range(-0.6, 0.6))
+	var aim := Vector3(pick.x, 0.0, pick.z) + Vector3(rng.randf_range(-0.6, 0.6), 0.0, rng.randf_range(-0.6, 0.6))
+	if run.glacier:
+		# Constrain scatter relative to the enemy, even around a bend.
+		aim = run.Glacier.step(pick, aim)
+		if aim.distance_to(hero) <= SHELL_RADIUS + 1.6:
+			return pick.slide(Vector3.UP)
+	return aim
 
 
 func clear() -> void:

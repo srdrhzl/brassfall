@@ -1,0 +1,58 @@
+﻿BRASSFALL v29.0    /    06   BUZUL GEÇİDİ
+18 Aralık 2026   ·   Windows   ·   Godot 4.7.2
+
+İki vadi ortadaki karlı geçitte birleşir. Sol ve sağ girişler, zombi dalgaları ve hayvan sürüleri için bağımsız sırayla kullanılır. Alt buz yatağından düşman gelmez. Oyuncu geçitten iki yönde 20'şer metre ilerleyebilir. Uzakta, görüş dışındaki zombiler geçide hızlı yaklaşır. Tahliye noktası kavşaktadır.
+
+ROTA TESTİ
+Dalga     Oyuncunun yeri      Soldan     Sağdan     Hedefe ulaşan
+  24      Kavşak                 31         29          60 / 60
+  29      18 m sol               13         12          25 / 25
+  30      18 m sağ               16         16          32 / 32
+
+Toplam 76 zombi ve 41 enfekte hayvan izlendi. 41.451 hareket örneğinde yol dışında konum, virajdan kestirme geçiş ve kavşağı atlama sayıları sıfırdı. Diğer koldan gelen 28 düşman kavşaktan geçti. Dağ sırtlarını kesen 13 düz hat reddedildi.
+
+Kapsam ve yöntem
+Otomatik testler paketlenmiş oyunun doğuş ve takip kodunu çalıştırdı. Oyuncu üç sabit noktada bekledi. Düşmanın oyuncuya engelsiz bir hat üzerinden 2,7 m yaklaşması varış sayıldı. Testte gelenler bir saniye sonra sıradaki düşmanlara yer açmak için çıkarıldı. İki zombiye dev özelliği verildi. Hayvanlarda ikinci deneme kurtlara, üçüncü deneme köpeklere ayrıldı. Yol testi, görselde işaretlenmiş buz yatağından çıkarılan hareket sınırlarını denetler. Bu bir FPS ölçümü veya 30 dalgalık tam oynanış testi değildir.
+
+Kayıt
+12,9 saniyelik sesli görüntüde 12. dalganın giriş sıklığı ve nişan alma otomatik yönetildi. Oyunun kendi hareket sistemi kullanıldı. Sessiz yaklaşma bölümü kısaltıldı. Kayıt sırasında 10.412 ek konum denetlendi.
+
+PAKET KİMLİĞİ
+Brassfall_v29.exe  SHA-256  97099d9ea1219dae45a3ff19c45665a288a467a40428935bc6a883bf30391655
+Brassfall_v29.zip  SHA-256  f2e3b619999c5dbd4755338c7ed35a8bf936d3be581529287249929a59925d23
+
+OYUN MOTORU TEST ÇIKTILARI
+GLACIER_MENU last_x=904.0 errors=0
+GLACIER_PATH blocked_chords=13 errors=0
+GLACIER_SURVIVAL errors=0
+GLACIER_CHASE wave=24 target=0.0 spawned[zombies,animals]=[(22, 22), (9, 7)] reached=[(22, 22), (9, 7)] via_fork=0 first_s=[6.45, 7.05] elapsed_s=32.75
+GLACIER_CHASE wave=29 target=-18.0 spawned[zombies,animals]=[(8, 8), (5, 4)] reached=[(8, 8), (5, 4)] via_fork=12 first_s=[4.1, 10.7] elapsed_s=36.2
+GLACIER_CHASE wave=30 target=18.0 spawned[zombies,animals]=[(8, 8), (8, 8)] reached=[(8, 8), (8, 8)] via_fork=16 first_s=[9.75, 4.0] elapsed_s=31.2
+GLACIER_TRACK arrivals_LR={ "dog": (16, 11), "wolf": (6, 8), "leaper": (11, 2), "runner": (15, 6), "giant": (1, 2), "walker": (11, 28) } giant_promotions=2 samples=41451 outside=0 max_overrun_m=0.0 cuts=0 bad_crossings=0
+GLACIER_EVAC landing=(0.0, 0.0, 0.0) errors=0
+GLACIER_DONE checks=277 errors=0
+ROAD 10412 outside 0
+SHOT 46 25 (-0.83085, 0.0, -0.83085)
+CAPTURED 390
+DRAGON23_DONE checks=617 fails=0
+END_FLOWS 995 errors 0
+
+Harita ve grafik ayarı kontrolleri
+SCENE_OK grove 0 active 2.31666666666666 count 7
+SCENE_OK frost 0 active 2.31666666666666 count 10
+SCENE_OK citadel 0 active 2.31666666666666 count 7
+SCENE_OK oasis 0 active 2.31666666666666 count 7
+SCENE_OK tower 0 active 2.31666666666666 count 6
+SCENE_OK glacier 0 active 2.31666666666666 count 10
+SCENE_OK grove 1 active 2.31666666666666 count 7
+SCENE_OK frost 1 active 2.31666666666666 count 10
+SCENE_OK citadel 1 active 2.31666666666666 count 7
+SCENE_OK oasis 1 active 2.31666666666666 count 6
+SCENE_OK tower 1 active 2.31666666666666 count 5
+SCENE_OK glacier 1 active 2.31666666666666 count 10
+SCENE_OK grove 2 active 2.31666666666666 count 7
+SCENE_OK frost 2 active 2.31666666666666 count 10
+SCENE_OK citadel 2 active 2.31666666666666 count 7
+SCENE_OK oasis 2 active 2.31666666666666 count 7
+SCENE_OK tower 2 active 2.31666666666666 count 6
+SCENE_OK glacier 2 active 2.31666666666666 count 10

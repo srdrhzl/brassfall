@@ -13,6 +13,7 @@ const INFO := {
 	"citadel": ["Avludaki ilk yardım çantasını al", "İLK YARDIM", MINT],
 	"oasis": ["Vahadaki ilk yardım çantasına ulaş", "İLK YARDIM", MINT],
 	"tower": ["Kule balkonundaki ilk yardım çantasına ulaş", "İLK YARDIM", MINT],
+	"glacier": ["Buzul yolundaki ilk yardım çantasına ulaş", "İLK YARDIM", MINT],
 }
 
 var active := false
@@ -82,6 +83,17 @@ func blocks(point: Vector3) -> bool:
 
 func _site(run) -> Vector3:
 	var here: Vector3 = run.player.position
+	if kind == "glacier":
+		# Follow the track instead of aiming across a bend in the valley.
+		var start: float = run.Glacier.station(here)
+		var direction := 1.0 if run.wave % 2 else -1.0
+		for offset in [6.5, -6.5, 4.2, -4.2]:
+			var s := start + direction * float(offset)
+			if absf(s) <= 19.0:
+				var point: Vector3 = run.Glacier.sample(s)
+				if run.can_reach_pickup(point):
+					return point
+		return Vector3.INF
 	if kind == "classic":
 		# The arena pickup check stops at -35.5, seven metres before the sea.
 		# Keep the signal on land and guide the player to it from across camp.
@@ -201,7 +213,7 @@ func interact(run) -> bool:
 		"harbor", "classic":
 			run.power_ups._activate(PowerUps.Kind.SHIELD)
 			note = "İkmal alındı · Kalkan açık" if kind == "harbor" else "Tekneye ulaştın · Kalkan açık"
-		"snow", "dust", "frost", "grove", "citadel", "oasis", "tower":
+		"snow", "dust", "frost", "grove", "citadel", "oasis", "tower", "glacier":
 			var hp: int = mini(30, 100 - run.player.hp)
 			run.player.hp += hp
 			note = "Can dolu" if hp == 0 else "+%d can" % hp
@@ -430,10 +442,10 @@ func _signal(tint: Color) -> void:
 		[Vector3(-0.34,1.18,0),Vector3(0.045,0.63,0.045),steel],
 		[Vector3(-0.34,1.53,0),Vector3(0.16,0.16,0.16),tint]
 	]
-	if kind in ["snow", "citadel", "oasis", "tower"]:
+	if kind in ["snow", "citadel", "oasis", "tower", "glacier"]:
 		pieces.append([Vector3(0,0.44,0.339),Vector3(0.49,0.13,0.03),Color.WHITE])
 		pieces.append([Vector3(0,0.44,0.339),Vector3(0.13,0.49,0.03),Color.WHITE])
-		if kind in ["citadel", "oasis", "tower"]:
+		if kind in ["citadel", "oasis", "tower", "glacier"]:
 			pieces.append([Vector3(0,0.90,0),Vector3(0.50,0.025,0.13),Color.WHITE])
 			pieces.append([Vector3(0,0.90,0),Vector3(0.13,0.025,0.50),Color.WHITE])
 	elif kind == "olive":

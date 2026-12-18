@@ -42,6 +42,14 @@ const MAPS := [
 		"threat": "İki cephe", "light": "Dağ güneşi", "area": "Halka",
 		"preview": "res://game/art/tower28.jpg",
 	},
+	{
+		"id": "glacier", "name": "Buzul Geçidi", "tag": "BUZUL VADİSİ  ·  ARENA",
+		"desc": "İki buzul vadisinin birleştiği geçidi savun. Sürüler yalnızca sağ ve soldaki karlı yollardan geliyor.",
+		"endless": false, "accent": Color("#9be3ff"), "sky": Color("#678caa"),
+		"ground": [Color("#213959"), Color("#e0f2fc"), Color("#6ba8c5")],
+		"threat": "İki cephe", "light": "Kış güneşi", "area": "Geçit",
+		"preview": "res://game/art/glacier29.jpg",
+	},
 ]
 const DEFAULT: String = MAPS[0].id
 static var _plates := {}

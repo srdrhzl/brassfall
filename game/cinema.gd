@@ -2,6 +2,7 @@ extends RefCounted
 ## Presentation only. Contact shadows share one draw. The grade is under the HUD.
 const DURATION := 1.60
 const LOOKS := {
+	"glacier": [Vector3(-.012,.002,.013), Vector3(.002,.005,.012), Vector3(.22,.31,.43), .114, .967],
 	"tower": [Vector3(-.012,.001,.012), Vector3(.002,.004,.011), Vector3(.18,.29,.4), .112, .95],
 	"citadel": [Vector3(-.009,.002,.014), Vector3(-.005,.003,.012), Vector3(.26,.38,.54), .087, .955],
 	"oasis": [Vector3(-.006,.003,.01), Vector3(.009,.004,-.003), Vector3(.58,.43,.24), .078, .94],
@@ -50,14 +51,15 @@ func _sunlight(run: Node) -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://game/ultra_light.gdshader")
 	mat.render_priority = -125
+	mat.set_shader_parameter("glacier", run.glacier)
 	mat.set_shader_parameter("woodland", run.map_id == "grove")
-	mat.set_shader_parameter("winter", run.map_id in ["frost","citadel","tower"])
+	mat.set_shader_parameter("winter", run.map_id in ["frost","citadel","tower","glacier"])
 	mat.set_shader_parameter("weather", run.weather_enabled)
 	veil_material = mat
-	if run.map_id in ["grove","frost","citadel","oasis","tower"] and run.weather_enabled:
+	if run.map_id in ["grove","frost","citadel","oasis","tower","glacier"] and run.weather_enabled:
 		air26 = preload("res://game/air26.gd").new()
 		run.add_child(air26)
-		air26.setup(run.map_id in ["frost","citadel","tower"], run.court != null or run.tower)
+		air26.setup(run.map_id in ["frost","citadel","tower","glacier"], run.court != null or run.tower or run.glacier)
 	surface.material = mat
 	var veil := MeshInstance3D.new()
 	veil.name = "UltraLight"

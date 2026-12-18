@@ -64,6 +64,13 @@ func setup(run: Node) -> void:
 	_label(run, _sos_marker, "SOS  +1500", AMBER)
 	_sos_marker.hide()
 	_hold_radius = 3.95 if run.map_id == "tower" else HOLD_RADIUS
+	if run.map_id == "glacier":
+		_hold_radius = 2.40
+		# Park beside the boarding marker with the tail along the right arm.
+		var axis: Vector3 = run.Glacier.sample(5.0).normalized()
+		_landing_yaw = atan2(axis.x, axis.z)
+		_craft_offset = Vector3.UP.cross(axis) * 1.04 + Vector3.UP * CRAFT_OFFSET.y
+		_approach = axis * 19.0 + Vector3.UP * 11.0
 	_zone = _ring_model(run, _scene, _hold_radius, TEAL)
 	_zone.hide()
 	_aircraft(run)
@@ -94,6 +101,12 @@ func _banner(run: Node, heading: String, note: String, tint := TEAL) -> void:
 func _landing_clear(run: Node, point: Vector3) -> bool:
 	var fuselage := point + CRAFT_OFFSET
 	var tail := Vector3(2.22, 0.0, -2.22)
+	if run.map_id == "glacier":
+		fuselage = point + _craft_offset
+		tail = Vector3.BACK.rotated(Vector3.UP, _landing_yaw) * 4.8
+		if not point.is_zero_approx() or not run.Glacier.inside(point, _hold_radius):
+			return false
+		return run.Glacier.inside(fuselage, 1.1) and run.Glacier.clear(fuselage, fuselage + tail)
 	if run.map_id == "tower":
 		# The outer rotor tips can overhang the parapet. The inner tips must
 		# stay clear of the central wall, and both skids remain on the balcony.
@@ -128,6 +141,26 @@ func _landing_clear(run: Node, point: Vector3) -> bool:
 func _site(run: Node, distance: float, avoid := Vector3.INF, for_landing := false) -> Vector3:
 	var origin: Vector3 = run.player.position
 	var angle := _rng.randf_range(0.0, TAU)
+	if run.map_id == "glacier":
+		if for_landing:
+			if not _landing_clear(run, Vector3.ZERO):
+				# Leave extra clearance along the inner edge of a sharp bend.
+				_craft_offset = Vector3.UP * CRAFT_OFFSET.y
+			return Vector3.ZERO
+		# Keep tasks and the optional SOS on the ice. Work in road metres so
+		# rounding a bend never puts the next objective on a ridge.
+		var start: float = run.Glacier.station(origin)
+		var turn := 1.0 if angle < PI else -1.0
+		var reach := distance * _rng.randf_range(0.88, 1.12)
+		for scale in [1.0, 0.8, 0.65]:
+			for side in [turn, -turn]:
+				var s := start + reach * float(scale) * float(side)
+				if absf(s) > 19.0:
+					continue
+				var goal: Vector3 = run.Glacier.sample(s)
+				if goal.distance_squared_to(avoid) > 16.0 and run.can_reach_pickup(goal):
+					return goal
+		return Vector3.INF if avoid.is_finite() else origin
 	if run.map_id == "tower":
 		# Follow the arc in either direction. Avoid placing a marker across
 		# the solid center or on the outer lip, even when starting at a rail.
@@ -210,7 +243,7 @@ func _complete_job(run: Node) -> void:
 	target = landing
 	_marker.position = landing
 	_tag.text = "İNİŞ ALANI"
-	_zone.position = landing + Vector3.UP * 0.075 if run.map_id == "tower" else landing
+	_zone.position = landing + Vector3.UP * 0.075 if run.map_id in ["tower", "glacier"] else landing
 	_zone.show()
 	run.power_ups.begin_stage()
 	run.second_wind_used = false
@@ -315,10 +348,14 @@ func update_hud(run: Node) -> void:
 		return
 	var distance: float = run.player.position.distance_to(target)
 	var bearing := 0.0
+	var turn := Vector3.INF
 	if run.map_id == "tower":
 		bearing = run.player.position.signed_angle_to(target, Vector3.UP)
 		if absf(bearing) > 1.08:
 			distance = absf(bearing) * TOWER_LANE
+	elif run.map_id == "glacier" and distance > 3.5 and not run.Glacier.clear(run.player.position, target):
+		turn = run.Glacier.waypoint(run.player.position, target)
+		distance = maxf(distance, absf(run.Glacier.station(target) - run.Glacier.station(run.player.position)))
 	var key := "A / Çarpı" if run.using_pad else "F"
 	if not run.using_pad and InputMap.has_action(&"interact"):
 		for event in InputMap.action_get_events(&"interact"):
@@ -361,6 +398,11 @@ func update_hud(run: Node) -> void:
 	var offset := screen - size * 0.5
 	if absf(bearing) > 1.08:
 		offset = Vector2(signf(bearing) * size.x, 0.0)
+	elif turn.is_finite():
+		# Point along the road when the direct line to the objective hits rock.
+		var origin: Vector2 = run.camera.unproject_position(run.player.position)
+		var next: Vector2 = run.camera.unproject_position(turn)
+		offset = origin.direction_to(next) * size.length()
 	var safe := (size * 0.5 - Vector2(36, 105)).max(Vector2.ONE)
 	var k := maxf(absf(offset.x) / safe.x, absf(offset.y) / safe.y)
 	run.hunt_arrow.visible = k > 1.0

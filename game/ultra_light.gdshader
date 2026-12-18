@@ -4,6 +4,7 @@ render_mode unshaded, fog_disabled, shadows_disabled, cull_disabled, depth_draw_
 // Orthographic gameplay cameras only. Draw before sparks, rain, UI and film.
 uniform sampler2D depth_map : hint_depth_texture, repeat_disable, filter_nearest;
 uniform bool winter = false;
+uniform bool glacier = false;
 uniform bool weather = true;
 uniform vec3 light_origin;
 uniform vec3 light_end;
@@ -49,12 +50,16 @@ void fragment() {
 	float d = textureLod(depth_map,SCREEN_UV,0.).r;
 	vec2 unit = .5 * abs(vec2(PROJECTION_MATRIX[0].x,PROJECTION_MATRIX[1].y));
 	float span = abs(INV_PROJECTION_MATRIX[2].z) * (1.-CLIP_SPACE_FAR);
-	float recess = horizon(SCREEN_UV,unit*vec2(.09,0.),d,span,.09)
+	// This projected height field already includes baked self-occlusion.
+	float recess = 0.;
+	if(!glacier){
+	recess = horizon(SCREEN_UV,unit*vec2(.09,0.),d,span,.09)
 		+ horizon(SCREEN_UV,unit*vec2(.045,.078),d,span,.09)
 		+ horizon(SCREEN_UV,unit*vec2(-.045,.078),d,span,.09);
 	recess += .72 * (horizon(SCREEN_UV,unit*vec2(0.,.27),d,span,.27)
 		+ horizon(SCREEN_UV,unit*vec2(.234,.135),d,span,.27)
 		+ horizon(SCREEN_UV,unit*vec2(-.234,.135),d,span,.27));
+	}
 	float shadow = min(.37, recess*.111);
 	float mist = 0.;
 	float z = mix(CLIP_SPACE_FAR,1.,d);

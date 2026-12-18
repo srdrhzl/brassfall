@@ -9,6 +9,7 @@ const WorldMaps = preload("res://game/world_maps.gd")
 const Frost := preload("res://game/frost_wall.gd")
 const Grove := preload("res://game/grove.gd")
 const Tower := preload("res://game/tower28.gd")
+const Glacier := preload("res://game/glacier29.gd")
 const UiTheme = preload("res://game/ui_theme.gd")
 const Perks = preload("res://game/perks.gd")
 const PerkIcons = preload("res://game/perk_icons.gd")
@@ -193,6 +194,9 @@ func _process(delta: float) -> void:
 	if backdrop_id == "tower":
 		Tower.menu_camera(backdrop_camera, backdrop_clock)
 		return
+	if backdrop_id == "glacier":
+		Glacier.menu_camera(backdrop_camera, backdrop_clock)
+		return
 	var focus: Vector3
 	var offset: Vector3
 	if backdrop_id == "grove":
@@ -284,6 +288,8 @@ func _show_backdrop(id: String) -> void:
 		Grove.build(backdrop, clampi(int(settings.quality), 0, 2))
 	elif id == "tower":
 		Tower.build(backdrop, int(settings.quality))
+	elif id == "glacier":
+		Glacier.build(backdrop, int(settings.quality))
 	else:
 		backdrop_camera.size = minf(38.0, Frost.SIZE)
 		Frost.build(backdrop)
@@ -646,7 +652,7 @@ func _map_strip() -> void:
 	strip.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	var row := HBoxContainer.new()
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_theme_constant_override("separation", 10)
+	row.add_theme_constant_override("separation", 8)
 	strip.add_child(row)
 	var group := ButtonGroup.new()
 	map_cards.clear()
@@ -670,8 +676,8 @@ func _map_card(info: Dictionary, group: ButtonGroup, number: int) -> Button:
 	var card := Button.new()
 	card.toggle_mode = true
 	card.button_group = group
-	# Five cards and four gaps fit in the 848-unit strip at 960 x 540.
-	card.custom_minimum_size = Vector2(160, 128)
+	# Six cards and five gaps take 844 of the 848 units at 960 x 540.
+	card.custom_minimum_size = Vector2(134, 128)
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.focus_mode = Control.FOCUS_ALL
 	card.add_theme_stylebox_override("normal", UiTheme.box(Color(0.04, 0.05, 0.05, 0.86), Color("#2c3533"), 1, 8))
@@ -712,12 +718,12 @@ func _map_card(info: Dictionary, group: ButtonGroup, number: int) -> Button:
 	swatch.add_child(badge)
 	var name_label := Label.new()
 	name_label.text = str(info.name)
-	name_label.add_theme_font_override("font", UiTheme.spaced(700, 1))
-	name_label.add_theme_font_size_override("font_size", 18)
+	name_label.add_theme_font_override("font", UiTheme.font(700))
+	name_label.add_theme_font_size_override("font_size", 16)
 	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	stack.add_child(name_label)
 	var tag := Label.new()
-	tag.text = str(info.tag)
+	tag.text = str(info.tag).get_slice("·", 0).strip_edges()
 	tag.add_theme_font_size_override("font_size", 11)
 	tag.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	tag.add_theme_color_override("font_color", accent)

@@ -58,6 +58,7 @@ var ground_splash: Callable
 var arena_step: Callable
 var arena_route: Callable
 var arena_clear: Callable
+var arena_inside: Callable
 
 
 func _ready() -> void:
@@ -142,6 +143,8 @@ static func _local_point(scene: Node3D, skeleton: Skeleton3D, bone: int) -> Vect
 
 
 func spawn(kind: StringName, at: Vector3, facing: Vector3) -> Creature:
+	if arena_inside.is_valid() and (not at.is_finite() or not arena_inside.call(at)):
+		return null
 	var template := prepare(kind)
 	if not template.has("scene"):
 		return null
@@ -175,6 +178,8 @@ func spawn(kind: StringName, at: Vector3, facing: Vector3) -> Creature:
 		(mesh as MeshInstance3D).material_override = _fur(info.fur)
 	creature.hp = 1.0
 	living.append(creature)
+	if arena_inside.is_valid():
+		creature.reset_physics_interpolation()
 	return creature
 
 
@@ -228,6 +233,10 @@ func advance(delta: float, prey: Vector3) -> void:
 		_rot(bodies[index], delta, index)
 
 
+func _bite_clear(creature: Creature, prey: Vector3) -> bool:
+	return not arena_inside.is_valid() or (arena_clear.is_valid() and arena_clear.call(creature.position, prey))
+
+
 func _hunt(creature: Creature, delta: float, prey: Vector3, victim: Node3D = null) -> void:
 	var offset := prey - creature.position
 	offset.y = 0.0
@@ -239,10 +248,9 @@ func _hunt(creature: Creature, delta: float, prey: Vector3, victim: Node3D = nul
 	match creature.state:
 		State.CHASE:
 			creature.weave += delta * 5.0
-			# Steer around the tower. The bite still checks the actual prey,
-			# never a temporary waypoint along the parapet.
+			# Even close prey can be behind the inside corner of a bend.
 			var route := toward
-			if arena_route.is_valid() and distance > float(info.reach):
+			if arena_route.is_valid() and (distance > float(info.reach) or not _bite_clear(creature, prey)):
 				var point: Vector3 = arena_route.call(creature.position, prey)
 				route = (point - creature.position).slide(Vector3.UP).normalized()
 			var side := Vector3.UP.cross(route)
@@ -265,13 +273,17 @@ func _hunt(creature: Creature, delta: float, prey: Vector3, victim: Node3D = nul
 			_turn(creature, creature.velocity, delta, 9.0)
 			_step(creature, creature.velocity * delta)
 			var facing := -creature.basis.z
-			if distance < float(info.reach) and facing.dot(toward) > 0.9 and creature.stagger <= 0.0:
+			if (distance < float(info.reach) and facing.dot(toward) > 0.9
+					and creature.stagger <= 0.0 and _bite_clear(creature, prey)):
 				creature.state = State.WINDUP
 				creature.timer = WINDUP
 		State.WINDUP:
 			creature.velocity = creature.velocity.move_toward(Vector3.ZERO, delta * 30.0)
 			_turn(creature, toward, delta, 14.0)
 			if creature.timer <= 0.0:
+				if not _bite_clear(creature, prey):
+					creature.state = State.CHASE
+					return
 				creature.state = State.LUNGE
 				creature.timer = LUNGE
 				creature.bitten = false
@@ -281,7 +293,8 @@ func _hunt(creature: Creature, delta: float, prey: Vector3, victim: Node3D = nul
 			var phase := 1.0 - creature.timer / LUNGE
 			var next := creature.lunge_from.lerp(creature.lunge_to, smoothstep(0.0, 1.0, phase))
 			_step(creature, next - creature.position)
-			if not creature.bitten and phase > 0.45 and creature.position.distance_to(prey) < 0.95:
+			if (not creature.bitten and phase > 0.45 and creature.position.distance_to(prey) < 0.95
+					and _bite_clear(creature, prey)):
 				creature.bitten = true
 				if victim != null and team_bite.is_valid():
 					team_bite.call(victim, int(info.bite))

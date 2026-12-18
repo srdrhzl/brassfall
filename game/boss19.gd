@@ -23,6 +23,7 @@ const TERRAIN := {
 	"citadel": ["TAÇ KAPISI", 0.97, 4.0, 1.0],
 	"oasis": ["GÜNEŞ VAHASI", 0.92, 3.9, 1.0],
 	"tower": ["ZİRVE KULESİ", 0.90, 4.0, 1.0],
+	"glacier": ["BUZUL GEÇİDİ", 0.85, 4.0, 1.0],
 }
 const ARRIVAL := 15.0
 const WINDUP := 1.35
@@ -76,11 +77,15 @@ func spawn_if_due(run) -> bool:
 	var actor = run._create_fighter(false, false, role % 3)
 	actor.position = run._offscreen_point()
 	var direction: Vector3 = run.player.position - actor.position
+	if run.map_id == "glacier":
+		direction = run.Glacier.waypoint(actor.position, run.player.position) - actor.position
 	actor.rotation.y = atan2(-direction.x, -direction.z)
 	actor.pose_phase = run.wave_spawned % 12
 	actor.giant = true # No instant defeats or duplicate boss from Second Pulse.
 	actor.bulk = float(profile[4])
 	actor.scale = Vector3.ONE * actor.bulk
+	if run.map_id == "glacier":
+		actor.reset_physics_interpolation()
 	actor.pace = float(profile[6]) * float(_terrain[3])
 	max_hp = run._walker_health() * int(profile[5])
 	if run.squad.active:
@@ -278,6 +283,8 @@ func _flank(run) -> Vector3:
 	for i in 6:
 		var turn := (PI * 0.53 + floori(i / 2.0) * 0.56) * (-1 if (i + _casts) % 2 else 1)
 		var spot: Vector3 = run.player.position + heading.rotated(Vector3.UP, turn) * 4.8
+		if run.map_id == "glacier" and (not run.Glacier.inside(spot, 0.85) or not run.Glacier.clear(target.position, spot)):
+			continue
 		if run.map_id == "tower" and not run.Tower.inside(spot, 0.85):
 			continue
 		if run.map_id in ["citadel", "oasis"] and not run.court.inside(spot, 0.85):
@@ -322,6 +329,9 @@ func _resolve(run) -> void:
 		Role.MOTHER:
 			_brood(run, at, radius)
 		Role.STALKER:
+			# Knockback during the warning can invalidate the original corridor.
+			if run.map_id == "glacier" and (not run.Glacier.inside(at, 0.85) or not run.Glacier.clear(target.position, at)):
+				return
 			if run.world == null or run.world.clear_at(at, 0.65):
 				run._ring(target.position, _ink, 1.4, 0.31)
 				target.position = at
@@ -364,14 +374,20 @@ func _brood(run, at: Vector3, radius: float) -> void:
 		if run.enemies.size() >= run.LIVE_LIMIT or run.wave_spawned >= run.wave_quota:
 			break
 		var spot: Vector3 = at + side * radius * signum
-		if run.map_id == "tower" and not run.Tower.inside(spot, 0.4):
+		if run.map_id == "glacier":
+			# Reinforcements use the same two valley mouths as the wave, even
+			# when the caller is pressed against a ridge or on the junction.
+			spot = run._offscreen_point()
+			if not run.Glacier.inside(spot):
+				continue
+		elif run.map_id == "tower" and not run.Tower.inside(spot, 0.4):
 			var lane := clampf(at.length(), 11.2, 18.2)
 			spot = at.normalized().rotated(Vector3.UP, radius * signum / lane) * lane
 			if not run.Tower.inside(spot, 0.4):
 				continue
 		if run.map_id in ["citadel", "oasis"] and not run.court.inside(spot, 0.4):
 			continue
-		if spot.distance_squared_to(run.player.position) < 2.0 or not run.can_reach_pickup(spot):
+		if spot.distance_squared_to(run.player.position) < 2.0 or (run.map_id != "glacier" and not run.can_reach_pickup(spot)):
 			continue
 		var child = run._create_fighter(false)
 		child.position = spot
@@ -381,6 +397,10 @@ func _brood(run, at: Vector3, radius: float) -> void:
 		child.sprinter = true
 		child.attack_cooldown = 0.75
 		child.pose_phase = run.wave_spawned % 12
+		if run.map_id == "glacier":
+			var direction: Vector3 = run.Glacier.waypoint(spot, run.player.position) - spot
+			child.rotation.y = atan2(-direction.x, -direction.z)
+			child.reset_physics_interpolation()
 		run.enemies.append(child)
 		run.wave_spawned += 1
 

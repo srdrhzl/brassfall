@@ -111,6 +111,7 @@ func spawn_if_due(run) -> bool:
 			enemy.zombie_rig.set_limb_lost(run._leg_part(enemy.missing_leg))
 	enemy.pace = float(_pending.pace)
 	enemy.hp = ceili(enemy.hp * 1.25)
+	if run.glacier: enemy.reset_physics_interpolation()
 	run.enemies.append(enemy)
 	run.wave_spawned += 1
 	target = enemy
