@@ -28,13 +28,33 @@ class Lobe:
 	var phase := 0.
 	var width := 0.
 	var cutoff := -1.
+	var casts_light := false
 
 var _lobes: Array[Lobe] = []
 var _latest := 0
 var _glow_id := -1
+const GROUND_SHADER := preload("res://game/hearth46.gdshader")
+const GROUND_SAMPLES := 32
+var _ground := MeshInstance3D.new()
+var _ground_mat := ShaderMaterial.new()
+var _points := PackedVector4Array()
+var _stride := 0
 
 const SERIAL_WRAP := 4096
+# One charge of fuel can cross several targets. Keep ownership until the
+# last ray expires, even across a tap, reload, rank change or weapon switch.
+class Charge:
+	var damage_scale := 1.0
+	var landed := false
+	var contacts := {}
+
+var charge := Charge.new()
+func begin_charge(power:float) -> void:
+	charge = Charge.new()
+	charge.damage_scale = power
+
 class Packet:
+	var source: Charge
 	var origin := Vector3.ZERO
 	var axis := Vector3.RIGHT
 	var born := -1.0
@@ -42,17 +62,13 @@ class Packet:
 	var limit := 0.0
 	var reach := 0.0
 	var contact: Dictionary
-	var detached_at := -1.0
+	var released := false
 	var phase := 0.0
 	var spread := 0.0
 	var pos := Vector3.ZERO
 	var distance := 0.0
 	var life := 0.0
-	var coast := 0.0
-	var cooling_time := 0.0
-	var coast_from := 0.0
 	var cold := 0.0
-	var initial_cold := 0.0
 
 var _fuel: Array[Packet] = []
 var _hot: Array[Packet] = []
@@ -93,6 +109,24 @@ static var _batch: ArrayMesh
 
 func setup(run) -> void:
 	_fire = run.fire_fx
+	_points.resize(GROUND_SAMPLES)
+	var floor_patch:=PlaneMesh.new()
+	floor_patch.size=Vector2.ONE
+	_ground.name="KOR ground light"
+	_ground.mesh=floor_patch
+	_ground.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ground_mat.shader=GROUND_SHADER
+	_ground_mat.render_priority=-2
+	var surface:=str(run.map_id) if "map_id" in run else ""
+	var response:float={"grove":.495,"frost":.334,"glacier":.323,"tower":.28,"citadel":.30,"oasis":.31}.get(surface,.424)
+	_ground_mat.set_shader_parameter("reflectance",response)
+	if surface=="frost":
+		_ground_mat.set_shader_parameter("walk_edge",run.Frost.WALK_EDGE)
+	elif surface=="tower":
+		_ground_mat.set_shader_parameter("paving",Vector2(run.Tower.PAVING_MIN,run.Tower.PAVING_MAX))
+	_ground.material_override=_ground_mat
+	add_child(_ground)
+	_ground.global_position=run.player.global_position
 	_legendary = run.legendary36
 	_flame_slot = run.Loadout.FLAME
 	_centres.resize(LOBES)
@@ -158,6 +192,7 @@ func _primed() -> void:
 	_priming = false
 	if _pressure <= 0.0 and _parcels == 0:
 		_plume.visible = false
+		_ground.visible = false
 
 static func _make_batch() -> ArrayMesh:
 	# Single indexed draw. Composite the sooty backs, rolling heads, internal
@@ -179,6 +214,7 @@ func _emit(delta:float, muzzle:Vector3, axis:Vector3, limit:float) -> void:
 	# slower frames. A new burst cannot reconnect to the previous one.
 	var jump := not _live or axis.dot(_aim) <= .70 or muzzle.distance_squared_to(_bore)>3.24
 	if jump:
+		_stride = 0
 		# No fake bridge between a snap-turn and the old stream. The latter
 		# continues on its own ballistic path, at its original speed.
 		_bore = muzzle
@@ -207,7 +243,8 @@ func _emit(delta:float, muzzle:Vector3, axis:Vector3, limit:float) -> void:
 			fuel.limit = clampf((fuel.contact.position-fuel.origin).dot(fuel.axis),0.,_max_range)
 		elif limit+.01<_front and axis.dot(fuel.axis)>.99999 and muzzle.distance_squared_to(fuel.origin)<.001:
 			fuel.limit = limit
-		fuel.detached_at = -1.0
+		fuel.released = false
+		fuel.source = charge
 		fuel.cold = 0.0
 		fuel.phase = _phase
 		fuel.spread = _spread
@@ -222,6 +259,10 @@ func _emit(delta:float, muzzle:Vector3, axis:Vector3, limit:float) -> void:
 func _launch(f:Packet, separation:float) -> void:
 	_latest=(_latest+1)%LOBES
 	var l:=_lobes[_latest]
+	# Anchor every fourth sample to its original launch, including the
+	# first packet of a tap. Never reassign light to the newest heading.
+	l.casts_light=(_stride==0)
+	_stride=(_stride+1)%4
 	l.origin=f.origin
 	l.axis=f.axis
 	l.born=f.born
@@ -245,16 +286,12 @@ func _launch(f:Packet, separation:float) -> void:
 func _detach() -> void:
 	for l in _lobes:
 		if l.born>=0. and l.cutoff<0.: l.cutoff=_time
-	for fuel in _fuel:
-		if fuel.born < 0.0 or fuel.detached_at >= 0.0: continue
-		fuel.detached_at = _time
-		var roll := sin(fuel.phase+fuel.life*8.5)
-		fuel.coast_from = fuel.distance
-		fuel.initial_cold = fuel.cold
-		var space := maxf(0.0,fuel.limit-fuel.distance)
-		fuel.coast = minf(space*(.51+.065*roll),SPEED/3.95)
-		fuel.cooling_time = .34 + .39*minf(1.,fuel.life) + .073*roll + .028*sin(fuel.serial*1.32)
+	for fuel in _hot:
+		fuel.released = true
 
+func has_tail_heat() -> bool:
+	# _hot is chronological. A released burst always precedes new fuel.
+	return not _hot.is_empty() and _hot[0].released
 
 func _advect(delta:float) -> void:
 	_parcels = 0
@@ -264,32 +301,20 @@ func _advect(delta:float) -> void:
 		var fuel := _fuel[(_head+i+1)%PACKETS]
 		if fuel.born < 0.0:
 			continue
-		var elapsed := 0.0
-		var lift := 0.0
-		if fuel.detached_at >= 0.0:
-			elapsed = _time-fuel.detached_at
-			fuel.cold = fuel.initial_cold + elapsed/fuel.cooling_time
-			var travel := fuel.coast*(1.0-exp(-elapsed*3.95))
-			fuel.distance = fuel.coast_from+travel
-			lift = elapsed*(.38+1.17*elapsed)*(.6+fuel.life*.7)
-		else:
-			var d := (_time-fuel.born)*SPEED
-			fuel.distance = minf(fuel.limit,d)
-			fuel.life = d/fuel.reach
-			if fuel.limit < fuel.reach or not fuel.contact.is_empty():
-				# Cool locally at the obstruction instead of disappearing
-				# immediately, even if the wall is right by the nozzle.
-				fuel.cold = maxf(0.,d-fuel.limit)/(.12*SPEED)
-		if fuel.life >= 1.15 or fuel.cold >= 1.0 or fuel.limit <= .001:
-			fuel.born = -1.0
+		# Closing the valve only stops emission. The last fuel travels the
+		# same path as the visible front before cooling to harmless smoke.
+		var d:=(_time-fuel.born)*SPEED
+		fuel.distance=minf(fuel.limit,d)
+		fuel.life=d/fuel.reach
+		fuel.cold=maxf(0.,d-fuel.limit)/(.12*SPEED)
+		if fuel.life>=1.15 or fuel.cold>=1. or fuel.limit<=.001:
+			fuel.born=-1.
 			continue
-		var displacement := fuel.axis*fuel.distance
-		fuel.pos = fuel.origin + displacement + Vector3.UP*lift
-		var life := fuel.life if elapsed<=0. else fuel.life+.72*(fuel.distance-fuel.coast_from)/fuel.reach
-		if fuel.cold <= .34 and life < 1.05:
+		fuel.pos=fuel.origin+fuel.axis*fuel.distance
+		if fuel.cold<=.34 and fuel.life<1.05:
 			_hot.append(fuel)
-			if fuel.distance >= fuel.limit and fuel.contact.has("collider") and is_instance_valid(fuel.contact.collider):
-				_impact = fuel
+			if fuel.distance>=fuel.limit and fuel.contact.has("collider") and is_instance_valid(fuel.contact.collider):
+				_impact=fuel
 
 	# Fronts decelerate over the last 8% of their range, then stay at
 	# their own endpoint and lift vertically, even with the trigger held.
@@ -303,9 +328,13 @@ func _advect(delta:float) -> void:
 		var duration:=l.stop/l.speed
 		var brake:=maxf(0.,age-.92*duration)
 		var lift_time:=maxf(0.,age-1.08*duration)
+		# No global fade from the trigger-up time. Each part transitions to
+		# soot at its own impact time. The trailing fuel loses pressure progressively.
 		var cold:=lift_time/l.dwell
 		if l.cutoff>=0.:
-			cold=maxf(cold,(_time-l.cutoff)/(.39+l.dwell*.64))
+			var vent:=smoothstep(.015,.57,_time-l.cutoff)
+			var loss:=vent*(.072+.115*smoothstep(.29,1.,age/duration))
+			cold+=loss*maxf(0.,1.-cold)
 		if cold>=1.:
 			l.born=-1.
 			continue
@@ -316,16 +345,17 @@ func _advect(delta:float) -> void:
 		_centres[i]=Vector4(center.x,center.y,center.z,dist/l.reach)
 		_headings[i]=Vector4(ray.x,ray.y,ray.z,l.serial)
 		_trails[i]=Vector4(l.phase,lift_time,cold,l.width)
-		if l.serial==_glow_id and cold<.66: previous=i
+		if l.serial==_glow_id and cold<.24: previous=i
 		if bright<0 and l.stop>=.91*l.reach and cold<.12: bright=i
 		_parcels+=1
+	_ground_light()
 	# Keep the far reflection with one lobe through impact, then hand it
 	# over at low intensity. Never slide a light across unlit terrain.
 	var glow:=_lights[1]
 	var slot:=previous if previous>=0 else bright
 	if slot>=0:
 		var p:=_centres[slot]
-		var shine:=smoothstep(.12,.68,p.w)*(1.-smoothstep(.12,.66,_trails[slot].z))
+		var shine:=smoothstep(.12,.68,p.w)*(1.-smoothstep(.014,.241,_trails[slot].z))
 		if previous<0: glow.light_energy=0.
 		_glow_id=int(_headings[slot].w)
 		glow.global_position=Vector3(p.x,p.y,p.z)
@@ -338,6 +368,37 @@ func _advect(delta:float) -> void:
 	_mat.set_shader_parameter("centres",_centres)
 	_mat.set_shader_parameter("headings",_headings)
 	_mat.set_shader_parameter("trails",_trails)
+
+func _ground_light() -> void:
+	var count:=0
+	var lo:=Vector2(INF,INF)
+	var hi:=Vector2(-INF,-INF)
+	for i in range(LOBES-1,-1,-1):
+		var center:=_centres[i]
+		if center.w<=0. or not _lobes[(_latest+i+1)%LOBES].casts_light:continue
+		var state:=_trails[i]
+		# Match the local combustion, including the dimmer released tail.
+		var loss:=state.z+.062*smoothstep(.83,1.,center.w)
+		var heat:=1.-smoothstep(.015,.232,loss)
+		if heat<.004:continue
+		var xz:=Vector2(center.x,center.z)
+		var radius:=2.53+2.08*center.w+maxf(0.,state.w-.12)*3.8
+		heat*=smoothstep(0.,.045,center.w)*(.63+.37*smoothstep(.02,.59,center.w))
+		heat*=1.+.065*sin(_time*12.2+state.x+center.w*7.)+.032*sin(_time*19.3-center.w*9.)
+		heat*=1.-.52*smoothstep(1.36,2.9,center.y)
+		_points[count]=Vector4(xz.x,xz.y,1./(radius*radius),heat)
+		var edge:=Vector2.ONE*(radius+.94)
+		lo=lo.min(xz-edge)
+		hi=hi.max(xz+edge)
+		count+=1
+		if count>=GROUND_SAMPLES:break
+	_ground.visible=count>0 or _priming
+	if count==0:return
+	var mid:=(lo+hi)*.5
+	_ground.global_position=Vector3(mid.x,.027,mid.y)
+	_ground.scale=Vector3(hi.x-lo.x,1.,hi.y-lo.y)
+	_ground_mat.set_shader_parameter("firelights",_points)
+	_ground_mat.set_shader_parameter("sources",count)
 
 # Return the actual piece of the plume touching this target. A straight ray
 # to the current cursor would scorch empty space in the middle of a turn.

@@ -34,6 +34,9 @@ void vertex() {
 	float phase = trail.x;
 	float off = trail.y;
 	float cold = trail.z;
+	// Separate heat loss from smoke opacity. The short nozzle uses no
+	// parcel state, even when its vertex index coincides with a dying ray.
+	float cool = kind>2.5 && kind<3.5 ? 0. : cold;
 	// The same texture travels with one world-space eddy until burnout.
 	// Only the short nozzle spray below consults the current weapon pose.
 	float serial = dir.w;
@@ -78,8 +81,10 @@ void vertex() {
 		size = vec2(2.57,2.30)*radius*pulse;
 		pos += up*radius*(0.46+0.35*cos(3.6*age+seed));
 		pos += across*radius*0.45*sin(seed*4.);
-		opacity *= (.235*smoothstep(.52,1.,age)+.55*smoothstep(.15,.64,cold))*(1.-smoothstep(.45,1.,cold));
-		size *= 1.+cold*.31;
+		opacity *= (.12*smoothstep(.61,.97,age)+.18*smoothstep(.016,.35,cold))*(1.-smoothstep(.25,.98,cold));
+		size *= 1.+cold*.54;
+		pos.y += cold*radius*.43;
+		pos += across*radius*.28*cold*sin(seed);
 	} else if (kind < 1.5) {
 		// The combustion fronts grow from folded fuel into rolling heads.
 		frame = 2.4+5.65*age+1.45*sin(seed)+3.9*smoothstep(0.79,1.16,age)+cold*4.7;
@@ -91,10 +96,10 @@ void vertex() {
 			size *= vec2(1.08,.79);
 			pos.y += radius*(.09+.26*sin(seed+age));
 		}
-		thermal = .83-.245*age+.077*sin(1.41*spin)+.064*roll-.398*cold;
-		opacity *= (inner ? .36 : .68)*(1.-smoothstep(.095,.79,cold));
+		thermal = .83-.245*age+.077*sin(1.41*spin)+.064*roll-.52*cold;
+		opacity *= (inner ? .36 : .68)*(1.-smoothstep(.085,.52,cold));
 		if (inner) {
-			opacity *= smoothstep(.0,.14,age)*(1.-smoothstep(.04,.57,cold));
+			opacity *= smoothstep(.0,.14,age)*(1.-smoothstep(.065,.39,cold));
 			thermal += .013;
 		}
 		size *= 1.+.13*sin(3.14*cold)-.26*cold;
@@ -141,11 +146,11 @@ void vertex() {
 	vec2 q = (UV-0.5)*size;
 	q = vec2(q.x*cos(angle)-q.y*sin(angle),q.x*sin(angle)+q.y*cos(angle));
 	VERTEX = pos + along*q.x + side*q.y + eye*(size.y*0.235);
-	if (kind > 1.5 && kind < 2.5) opacity*=1.-smoothstep(.06,.65,cold);
-	if (kind > 3.5) opacity*=1.-smoothstep(.25,.8,cold);
+	if (kind > 1.5 && kind < 2.5) opacity*=1.-smoothstep(.035,.37,cold);
+	if (kind > 3.5) opacity*=1.-smoothstep(.075,.53,cold);
 	if (opacity < 0.001) { VERTEX = MODEL_MATRIX[3].xyz; }
 	layer = vec4(kind,opacity,frame,thermal);
-	packet = vec4(age,seed,spin,cold);
+	packet = vec4(age,seed,parcel.w,cool);
 }
 
 vec4 sheet(sampler2D tex, vec2 uv, vec2 grid, float frame) {
@@ -173,9 +178,11 @@ void fragment() {
 	vec2 q = 2.*UV-1.;
 	if (kind < 0.5) {
 		vec4 f = sheet(vapor,UV,vec2(8.),layer.z);
-		float backlight = (1.0-age*0.84)*(0.34+f.r);
-		rgb = vec3(0.051,0.038,0.045)+vec3(0.61,0.24,0.061)*backlight+f.r*0.10;
-		alpha *= f.a*(1.-smoothstep(0.75,1.,dot(q,q)));
+		float backlight = (1.-smoothstep(0.,.17,packet.w))*(1.-smoothstep(.58,1.,age));
+		vec3 ash = mix(vec3(.061,.069,.073),vec3(.42,.431,.44),clamp(f.r*1.04+packet.w*.34,0.,1.));
+		rgb = ash + vec3(.28,.081,.009)*backlight*(.32+f.r);
+		float wisps=texture(eddies,UV*.62+vec2(seed*.23,seed*.42-timer*.09)).r;
+		alpha *= f.a*(1.-smoothstep(.52,1.,dot(q,q)))*smoothstep(.23,.62,wisps);
 	} else if (kind < 3.5) {
 		vec2 drift = vec2(seed*0.317-timer*0.11,age*0.23+seed*0.47);
 		float rough = texture(eddies,UV*0.63+drift).r-0.5;
@@ -189,8 +196,8 @@ void fragment() {
 			// A soft interior stays luminous even between atlas tongues.
 			// This density is local to the same eddy, never a strip to the muzzle.
 			float core = .715*(1.-smoothstep(.13,.61,dot(q,q)));
-			float heat = 1.-smoothstep(.04,.70,packet.w);
-			float belly = .598+.193*rough+.17*fold+.255*(brightness-.44);
+			float heat = 1.-smoothstep(.012,.136,packet.w);
+			float belly = .604+.193*rough+.17*fold+.255*(brightness-.44);
 			temp = mix(temp,max(temp,belly),heat);
 			alpha *= max(core, f.a)*(1.-smoothstep(.67,1.0,dot(q,q)));
 		} else {
@@ -198,9 +205,26 @@ void fragment() {
 			temp = layer.w+0.35*(f.g-0.65)+0.34*rough+0.33*fold;
 			alpha *= f.a*smoothstep(0.,0.22,UV.x)*(1.-smoothstep(0.71,1.,abs(q.y)));
 		}
-		rgb = fire_color(temp);
+		// A cold plume must not turn orange again where many layers overlap.
+		// Cool each fragment before blending and break the edges into ash.
+		float rim = smoothstep(.84,1.,packet.z);
+		float quench = packet.w+rim*mix(.016,.082,smoothstep(0.,.078,packet.w));
+		float eddy = (.151*rough+.116*fold)*smoothstep(.0,.074,quench);
+		float loss = smoothstep(.025,.216,quench+eddy);
+		float soot = smoothstep(.096,.269,quench+eddy);
+		vec3 coal = mix(vec3(.29,.056,.021),vec3(.157,.166,.173),soot);
+		rgb = mix(fire_color(temp),coal,loss);
+		// The fuel that is still travelling can ignite targets. A few warm
+		// flecks in the turbulent core mark its path until impact.
+		float ember = smoothstep(.028,.084,packet.w)*(1.-smoothstep(.19,.265,packet.w));
+		float islands = smoothstep(.094,.245,rough*.86-fold*.54);
+		rgb = mix(rgb,vec3(.96,.19,.042),.84*ember*islands);
+		// Fading areas open small windows in the plume where its cooler
+		// smoke is already rising. Hot tongues burn through for a moment.
+		alpha *= 1.-.81*smoothstep(.087,.297,quench+eddy*1.42)*(1.-.6*islands*ember);
+		alpha *= 1.-smoothstep(.185,.41,quench+eddy);
 	} else {
-		rgb = fire_color(layer.w);
+		rgb = mix(fire_color(layer.w),vec3(.23,.048,.019),smoothstep(.016,.17,packet.w+.072*smoothstep(.66,1.,packet.z)));
 		alpha *= 1.-smoothstep(0.01,0.90,dot(q,q));
 	}
 	ALBEDO = rgb;

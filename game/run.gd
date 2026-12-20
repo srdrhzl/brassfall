@@ -2206,6 +2206,7 @@ var dragon_rounds36 := 0
 var armor36 := 0
 var flame_time36 := 0.0
 var flame_reach36 := 0.0
+var flame_tail_tick45 := 0.0
 var suppressed36: AudioStreamPlayer
 var leader_burst36:=0.
 
@@ -2533,6 +2534,7 @@ func _jet36(delta:float,firing:bool)->void:
 		flame_reach36=0.
 		flame_time36=0.
 		flame36.advance(delta,false,Vector3.ZERO,Vector3.FORWARD,0.,rank)
+		if not ended and fall_time42<0.:_tick_flame45(delta,false)
 		return
 	var muzzle:=_shot_origin(_weapon_muzzle())
 	var heading:=aim
@@ -2551,40 +2553,62 @@ func _jet36(delta:float,firing:bool)->void:
 	flame_reach36=minf(reach,flame_reach36+delta*flame36.SPEED)
 	var contact:=_surface_contact(muzzle,heading,flame_reach36)
 	var limit:=flame_reach36 if contact.is_empty() else muzzle.distance_to(contact.position)
-	flame36.advance(delta,true,muzzle,heading,limit,rank)
 	flame_time36-=delta
-	if flame_time36>0.:return
-	flame_time36+=.1
-	ammo[loadout]-=1
-	shots_fired+=1
-	recoil=.18
-	var hit:=false
-	var factor:=float(Grades36.POWER[rank])*(perks.damage_scale() if perks!=null else 1.)
-	# Test the hot pieces actually in flight, not an instantaneous ray
-	# along the new muzzle angle. Fuel use and damage cadence stay unchanged.
+	var charged:=flame_time36<=0.
+	if charged:
+		flame_time36+=.1
+		ammo[loadout]-=1
+		shots_fired+=1
+		recoil=.18
+		flame36.begin_charge(float(Grades36.POWER[rank])*(perks.damage_scale() if perks!=null else 1.))
+	flame36.advance(delta,true,muzzle,heading,limit,rank)
+	_tick_flame45(delta,charged)
+	if charged and ammo[loadout]==0:_start_reload()
+
+# Released fuel stays on its own contact clock, including when a new burst
+# begins in another direction. A paid tick handles both fronts in one pass.
+func _tick_flame45(delta:float,charged:bool)->void:
+	if not charged and not flame36.has_tail_heat():
+		flame_tail_tick45=0.
+		return
+	flame_tail_tick45-=delta
+	if not charged and flame_tail_tick45>.000001:return
+	flame_tail_tick45=1./30.
+	_resolve_flame45()
+
+# Track contact on the fuel that was paid for at launch. No extra ammunition,
+# hits or repeated damage to the same target from an already processed charge.
+func _flame_contact45(packet, target:Object, score_hit:bool)->bool:
+	var id:=target.get_instance_id()
+	var source=packet.source
+	if source.contacts.has(id):return false
+	source.contacts[id]=true
+	if score_hit and not source.landed:
+		source.landed=true
+		hits_landed+=1
+		if hud_fx!=null:hud_fx.hit(false,false)
+	return true
+
+func _resolve_flame45()->void:
 	var impact:=flame36.hit_contact()
-	if impact!=null and props.owns(impact.contact.collider):
+	if impact!=null and props.owns(impact.contact.collider) and _flame_contact45(impact,impact.contact.collider,false):
 		props.shot(impact.contact.collider,impact.contact.position,impact.axis,2.)
 	for enemy in enemies.duplicate():
 		if not is_instance_valid(enemy) or enemy.hp<=0:continue
 		var center:Vector3=enemy.global_position+Vector3.UP*(.55 if enemy.crawling else 1.1)
 		var packet:=flame36.hot_packet(center,enemy.bulk)
 		if packet==null or not _in_jet36(packet.origin,packet.axis,packet.limit,packet.spread,center,enemy.bulk):continue
-		hit=true
+		if not _flame_contact45(packet,enemy,true):continue
 		# A sustained jet weakens the target but cannot skip or extend its burn.
-		enemy.hp=maxi(1,enemy.hp-maxi(1,roundi(_walker_health()*.22*factor)))
+		enemy.hp=maxi(1,enemy.hp-maxi(1,roundi(_walker_health()*.22*packet.source.damage_scale)))
 		_ignite38(enemy)
 	for animal in creatures.living.duplicate():
 		if not is_instance_valid(animal):continue
 		var center:Vector3=animal.global_position+Vector3.UP*.73
 		var packet:=flame36.hot_packet(center,1.)
 		if packet!=null and _in_jet36(packet.origin,packet.axis,packet.limit,packet.spread,center,1.):
-			hit=true
-			creatures.hurt(animal,.24*factor,packet.axis,center)
-	if hit:
-		hits_landed+=1
-		if hud_fx!=null:hud_fx.hit(false,false)
-	if ammo[loadout]==0:_start_reload()
+			if not _flame_contact45(packet,animal,true):continue
+			creatures.hurt(animal,.24*packet.source.damage_scale,packet.axis,center)
 
 func _in_jet36(from:Vector3,dir:Vector3,limit:float,spread:float,point:Vector3,bulk:float)->bool:
 	var gap:=point-from
