@@ -56,10 +56,12 @@ func _sunlight(run: Node) -> void:
 	mat.set_shader_parameter("winter", run.map_id in ["frost","citadel","tower","glacier"])
 	mat.set_shader_parameter("weather", run.weather_enabled)
 	veil_material = mat
-	if run.map_id in ["grove","frost","citadel","oasis","tower","glacier"] and run.weather_enabled:
+	if run.glacier and run.weather_enabled:
+		air26=run.find_child("GlacierAir",true,false) as Node3D
+	elif run.map_id in ["grove","frost","citadel","oasis","tower"] and run.weather_enabled:
 		air26 = preload("res://game/air26.gd").new()
 		run.add_child(air26)
-		air26.setup(run.map_id in ["frost","citadel","tower","glacier"], run.court != null or run.tower or run.glacier)
+		air26.setup(run.map_id in ["frost","citadel","tower","glacier"], run.court != null or run.tower)
 	surface.material = mat
 	var veil := MeshInstance3D.new()
 	veil.name = "UltraLight"
@@ -89,7 +91,7 @@ func setup(run: Node) -> void:
 		grade.shader = preload("res://game/film.gdshader")
 		var key := str(run.map_info.id)
 		grade.set_shader_parameter("clarity", quality == 2)
-		grade.set_shader_parameter("soft_light", key == "grove" and quality == 2)
+		grade.set_shader_parameter("soft_light", key in ["grove","glacier"] and quality == 2)
 		var look: Array = LOOKS.get(key, LOOKS.classic)
 		var keys := ["low", "high", "air", "contrast", "saturation"]
 		for i in keys.size():

@@ -48,7 +48,7 @@ const MAPS := [
 		"endless": false, "accent": Color("#9be3ff"), "sky": Color("#678caa"),
 		"ground": [Color("#213959"), Color("#e0f2fc"), Color("#6ba8c5")],
 		"threat": "İki cephe", "light": "Kış güneşi", "area": "Geçit",
-		"preview": "res://game/art/glacier29.jpg",
+		"preview": "res://game/art/glacier30.jpg",
 	},
 ]
 const DEFAULT: String = MAPS[0].id

@@ -1,0 +1,64 @@
+﻿BRASSFALL  /  BUZUL GEÇİDİ  /  v30.0
+20 Aralık 2026  •  Windows  •  Godot 4.7.2
+
+Harita 06
+Önceki sürümdeki dağ fotoğrafının yerini 3B arazi aldı. Buz, kaya ve kar yüzeyleri ışığı farklı yansıtıyor. Soğuk gölgeler, kara gömülmüş taşlar, fenerler ve rüzgârda savrulan kar, oyuncunun takip ettiği iki kolu belirginleştiriyor. Modeldeki 426.827 köşe ve 545.594 üçgen 70 arazi parçasına ayrıldı. Oyuncunun ve düşmanların yol sınırları korundu.
+
+Hareket testi
+Üç deneyde toplam 76 zombi ve 41 enfekte hayvan oyuncuya ulaştı. Hedef, kavşakta ve iki yolun üzerinde 18 metre ötede ayrı ayrı sabit tutuldu. Varış koşulu, arada engel olmadan oyuncuya 2,7 m yaklaşmaktı. Sıradaki düşmanların geçebilmesi için varanlar bir saniye sonra kaldırıldı. İki zombi dev olarak sınandı. Bu üç deney tam otuz dalgalık bir oyun değildir.
+
+Dalga    Hedef        Sol     Sağ     Varış
+ 24      Kavşak        31      29     60/60
+ 29      Sol yol       13      12     25/25
+ 30      Sağ yol       16      16     32/32
+
+41.023 hareket örneğinde tespit edilen yol ihlali 0. Dağları kesen 13 doğrusal güzergâh reddedildi. Altı haritanın her biri üç grafik ayarında oyun motorunun görüntüsüz simülasyonunda da açıldı. İlk yardım, lider, tahliye ve harita seçim kontrolleri yapıldı.
+
+Performans
+NVIDIA GeForce RTX 3070 Laptop GPU, 1920 × 1080, yüksek grafik, hava efektleri açık, VSync kapalı. 24. dalgada 44 zombi ve 6 hayvanın yer aldığı kontrollü takip sahnesi. 110 kare ısınmanın ardından 210 karenin gerçek sunum süreleri ölçüldü. Ateş edilmedi. Simülasyon 60 sabit adım ayarında olduğu için sonuçlar canlı bir oyunda beklenebilecek sürekli FPS değerlerini garanti etmez. Son pakette iki ayrı koşuda 74,87 ve 96,40 FPS ölçüldü. Donanım yükü ve ısınmaya göre fark görüldüğünden sürümler arası hızlanma iddiasında bulunulmuyor.
+
+Test notu
+Sabit adımlı bazı testler kapanırken Godot, menü müziğinin bellekte kaldığı uyarısını verdi. Ayrıntılı kayıt intro.mp3 kaynağını işaret etti. Normal saatle çalışan rota testi, kapanış dâhil hatasız tamamlandı. Bazı denemelerde hayvan modellerini yükleyen okuyucunun eksik okuma uyarısı önceki sürümde de vardı. Modeller sahnede görüntülendi ve hareket testini geçti.
+
+Görüntüler
+Karşılaştırma dosyasındaki üç çift kare aynı kamera ayarları ve düşman dizilimiyle, v29 ve v30 paketlerinden alındı. Videoda iki koldan gelen sürüyü göstermek için 12. dalganın ilk düşmanları sık aralıklarla oluşturuldu, yaklaşma kısmı kısaltıldı ve nişan otomatik yönetildi. Görüntü ve ses oyundan kaydedildi.
+
+SHA-256
+Brassfall_v30.exe   bbe2a10b41f238f2153c08c4262db1b06403d1a8c3e301ad7d45b552f4cd3ee5
+Brassfall_v30.zip   22ed76ac84b634d5c271e0acf8f7a39d60eb3fb7e0ed180c644ee899916f1154
+
+Seçili motor kayıtları
+GLACIER_MENU last_x=904.0 errors=0
+GLACIER_PATH blocked_chords=13 errors=0
+GLACIER_SURVIVAL errors=0
+GLACIER_CHASE wave=24 target=0.0 spawned[zombies,animals]=[(22, 22), (9, 7)] reached=[(22, 22), (9, 7)] via_fork=0 first_s=[6.45, 7.05] elapsed_s=32.75
+GLACIER_CHASE wave=29 target=-18.0 spawned[zombies,animals]=[(8, 8), (5, 4)] reached=[(8, 8), (5, 4)] via_fork=12 first_s=[4.1, 10.7] elapsed_s=32.9
+GLACIER_CHASE wave=30 target=18.0 spawned[zombies,animals]=[(8, 8), (8, 8)] reached=[(8, 8), (8, 8)] via_fork=16 first_s=[9.75, 4.0] elapsed_s=31.2
+GLACIER_TRACK arrivals_LR={ "dog": (16, 11), "wolf": (6, 8), "leaper": (11, 2), "runner": (15, 6), "giant": (1, 2), "walker": (11, 28) } giant_promotions=2 samples=41023 outside=0 max_overrun_m=0.0 cuts=0 bad_crossings=0
+GLACIER_EVAC landing=(0.0, 0.0, 0.0) errors=0
+GLACIER_DONE checks=277 errors=0
+ROAD 10409 outside 0
+SHOT 46 25 (-0.83085, 0.0, -0.83085)
+CAPTURED 390
+DRAGON23_DONE checks=617 fails=0
+END_FLOWS 995 errors 0
+BENCH_DONE {"animals":6,"frames":210,"gpu":"NVIDIA GeForce RTX 3070 Laptop GPU","median_draw_calls":490.5,"median_ms":12.934,"median_objects":1225.0,"p95_ms":16.854,"quality":2,"render_size":"1920x1080","sim_ticks":210,"throughput_fps":74.87,"version":"v30.0","warmup_frames":110,"wave":24,"weather":true,"worst_ms":21.072,"zombies":44}
+BENCH_DONE {"animals":6,"frames":210,"gpu":"NVIDIA GeForce RTX 3070 Laptop GPU","median_draw_calls":490.5,"median_ms":10.2515,"median_objects":1225.0,"p95_ms":11.621,"quality":2,"render_size":"1920x1080","sim_ticks":210,"throughput_fps":96.4,"version":"v30.0","warmup_frames":110,"wave":24,"weather":true,"worst_ms":20.887,"zombies":44}
+SCENE_OK grove 0 active 2.31666666666666 count 6
+SCENE_OK frost 0 active 2.31666666666666 count 10
+SCENE_OK citadel 0 active 2.31666666666666 count 7
+SCENE_OK oasis 0 active 2.31666666666666 count 7
+SCENE_OK tower 0 active 2.31666666666666 count 6
+SCENE_OK glacier 0 active 2.31666666666666 count 10
+SCENE_OK grove 1 active 2.31666666666666 count 7
+SCENE_OK frost 1 active 2.31666666666666 count 10
+SCENE_OK citadel 1 active 2.31666666666666 count 7
+SCENE_OK oasis 1 active 2.31666666666666 count 7
+SCENE_OK tower 1 active 2.31666666666666 count 7
+SCENE_OK glacier 1 active 2.31666666666666 count 10
+SCENE_OK grove 2 active 2.31666666666666 count 7
+SCENE_OK frost 2 active 2.31666666666666 count 10
+SCENE_OK citadel 2 active 2.31666666666666 count 7
+SCENE_OK oasis 2 active 2.31666666666666 count 7
+SCENE_OK tower 2 active 2.31666666666666 count 7
+SCENE_OK glacier 2 active 2.31666666666666 count 10

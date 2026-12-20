@@ -3,8 +3,8 @@ extends RefCounted
 ## The two signed arms meet at zero. There is no entrance on the lower glacier.
 const Assets := preload("res://game/asset_io.gd")
 const Photos := preload("res://game/ground_photos.gd")
-const Frost := preload("res://game/frost_wall.gd")
-const Markers := preload("res://game/glacier_markers29.gd")
+const Air := preload("res://game/ice_air30.gd")
+const Markers := preload("res://game/ice_beacons30.gd")
 const PPU := 14.8
 const SIZE := 22.3
 const OFFSET := Vector3(0,40,30)
@@ -26,7 +26,7 @@ static var _r:=PackedFloat32Array()
 static var _dir:=PackedVector3Array()
 static var _grid:Dictionary={}
 static var _all:=PackedInt32Array()
-static var _terrain:ArrayMesh
+static var _terrain:Array[ArrayMesh]=[]
 static var _ice:Texture2D
 
 static func _world(x:float,z:float)->Vector3:
@@ -155,8 +155,7 @@ static func entry(hero:Vector3,rng:RandomNumberGenerator,side:int)->Vector3:
 
 static func place(camera:Camera3D,at:Vector3,shake:float,close:float)->void:
 	var size:=camera.size
-	var shift:=clampf(size*.89-19.9-at.x,0.,size*.34)
-	var focus:=at+Vector3(shift+.48,0.,-size*.217)*(1.-close)
+	var focus:=at+Vector3(.48,0.,-size*.217)*(1.-close)
 	camera.global_position=focus+OFFSET
 	camera.look_at(focus)
 	if shake>0.:
@@ -164,104 +163,87 @@ static func place(camera:Camera3D,at:Vector3,shake:float,close:float)->void:
 		camera.global_position+=(camera.global_basis.x*sin(t*47.)+camera.global_basis.y*sin(t*39.+1.3))*shake*shake*.31
 
 static func menu_camera(camera:Camera3D,clock:float)->void:
-	camera.size=43.8+1.2*cos(clock*.17)
-	var focus:=_world(600.+sin(clock*.15)*16.,661.+sin(clock*.12)*26.)
+	camera.size=30.8+1.3*cos(clock*.166)
+	var focus:=Vector3(-.9+sin(clock*.142)*2.75,.0,-9.05+sin(clock*.12)*1.8)
 	camera.global_position=focus+OFFSET
 	camera.look_at(focus)
 
-static func _relief()->ArrayMesh:
-	var vertices:=PackedVector3Array()
-	var normals:=PackedVector3Array()
-	var tex:=PackedVector2Array()
-	var bank:=PackedVector2Array()
-	var ids:=PackedInt32Array()
-	# Raise only the ridges, along the viewing axis. Changing zoom, following
-	# or shaking the camera never changes registration of the ice and path.
-	const W:=222
-	const H:=202
-	for j in H:
-		for i in W:
-			var flat:=Vector3(i*.48-32.,0.,j*.48-73.)
-			var xy:=Vector2(310.+flat.x*PPU,910.+flat.z*PPU*.8)
-			var margin:=10.
-			if _grid.has(_cell(flat)):
-				var l:=_locate(flat)
-				margin=l.w-l.z
-			var ridge:=smoothstep(.98,6.7,margin)*(2.75+.56*sin(flat.x*1.61+flat.z*.81)+.47*cos(flat.z*1.83))
-			vertices.append(flat+Vector3(0.,ridge,ridge*.75))
-			tex.append(xy/1254.)
-			bank.append(Vector2(margin,0.))
-			normals.append(Vector3.UP)
-			if i==0 or j==0: continue
-			var k:=j*W+i
-			ids.append(k-W-1)
-			ids.append(k-W)
-			ids.append(k)
-			ids.append(k-W-1)
-			ids.append(k)
-			ids.append(k-1)
-	var arrays:=[]
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX]=vertices
-	arrays[Mesh.ARRAY_NORMAL]=normals
-	arrays[Mesh.ARRAY_TEX_UV]=tex
-	arrays[Mesh.ARRAY_TEX_UV2]=bank
-	arrays[Mesh.ARRAY_INDEX]=ids
-	var mesh:=ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
-	return mesh
+static func _relief()->void:
+	# Share immutable geometry across the menu, current run and restarts.
+	# Individual 16 m regions allow frustum culling behind the camera.
+	var terrain:=FileAccess.open("res://game/art/moraine30.bin",FileAccess.READ)
+	for tile in terrain.get_32():
+		var nv:=terrain.get_32()
+		var ni:=terrain.get_32()
+		var a:=[]
+		a.resize(Mesh.ARRAY_MAX)
+		a[Mesh.ARRAY_VERTEX]=terrain.get_buffer(nv*12).to_vector3_array()
+		a[Mesh.ARRAY_NORMAL]=terrain.get_buffer(nv*12).to_vector3_array()
+		a[Mesh.ARRAY_TEX_UV]=terrain.get_buffer(nv*8).to_vector2_array()
+		a[Mesh.ARRAY_TEX_UV2]=terrain.get_buffer(nv*8).to_vector2_array()
+		a[Mesh.ARRAY_INDEX]=terrain.get_buffer(ni*4).to_int32_array()
+		var mesh:=ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,a)
+		_terrain.append(mesh)
+	terrain.close()
 
 static func build(parent:Node3D,quality:int)->ShaderMaterial:
 	_init_arms()
 	var root:=Node3D.new()
-	root.name="Glacier Pass"
+	root.name="Glacial basin"
 	root.physics_interpolation_mode=Node.PHYSICS_INTERPOLATION_MODE_OFF
 	parent.add_child(root)
 	var weather:bool=not ("weather_enabled" in parent) or parent.weather_enabled
-	if _terrain==null: _terrain=_relief()
-	if _ice==null: _ice=Assets.texture("res://game/art/glacier28.png")
-	var snow:=Photos.material("snow006")
+	if _terrain.is_empty(): _relief()
+	if _ice==null:
+		var field:=Image.create_from_data(1024,1024,false,Image.FORMAT_R8,FileAccess.get_file_as_bytes("res://game/art/fissures30.bin"))
+		field.generate_mipmaps()
+		_ice=ImageTexture.create_from_image(field)
 	var mat:=ShaderMaterial.new()
-	mat.shader=preload("res://game/glacier29.gdshader")
-	mat.set_shader_parameter("alps",_ice)
-	mat.set_shader_parameter("powder",snow[0])
-	mat.set_shader_parameter("grain",snow[1])
-	mat.set_shader_parameter("mean_snow",snow[2])
+	mat.shader=preload("res://game/icefield30.gdshader")
+	var photos:={"slate":"rock061","powder":"snow006","crust":"snow012"}
+	for key:String in photos:
+		var photo:=Photos.material(photos[key])
+		mat.set_shader_parameter(key,photo[0])
+		mat.set_shader_parameter(key+"_normal",photo[1])
+	mat.set_shader_parameter("cracks",_ice)
 	mat.set_shader_parameter("high",quality>0)
-	mat.set_shader_parameter("windy",weather)
-	var ice:=MeshInstance3D.new()
-	ice.name="Twin ice streams"
-	ice.mesh=_terrain
-	ice.material_override=mat
-	ice.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ice.gi_mode=GeometryInstance3D.GI_MODE_DISABLED
-	root.add_child(ice)
+	for tile in _terrain:
+		var ice:=MeshInstance3D.new()
+		ice.name="Old ice, moraine and slate"
+		ice.mesh=tile
+		ice.material_override=mat
+		ice.gi_mode=GeometryInstance3D.GI_MODE_DISABLED
+		root.add_child(ice)
 	var marks:=[]
-	for s:float in [-20.5,-12.8,-5.6,5.9,13.4,21.]:
+	var lights:=PackedVector2Array()
+	for s:float in [-21.,-12.6,-4.9,7.8,18.]:
 		var w:=_locate(_point(s,0.)).z
-		marks.append(_point(s,-w-.44))
+		var point:=_point(s,-w-.22)
+		marks.append(point)
+		lights.append(Vector2(point.x,point.z))
 	Markers.build(root,quality,marks)
+	mat.set_shader_parameter("lights",lights)
 	var env:=Environment.new()
 	env.background_mode=Environment.BG_COLOR
 	env.background_color=Color("a7bfd7")
 	env.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color=Color("a6bfde")
-	env.ambient_light_energy=.69
+	env.ambient_light_color=Color("aac9ed")
+	env.ambient_light_energy=.57
 	var sky:=WorldEnvironment.new()
 	sky.environment=env
 	root.add_child(sky)
 	var sun:=DirectionalLight3D.new()
-	sun.light_color=Color("fff1d8")
-	sun.light_energy=1.22
+	sun.light_color=Color("ffe6c1")
+	sun.light_energy=.90
 	sun.shadow_enabled=quality>0
 	sun.directional_shadow_mode=DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance=79.
-	sun.shadow_normal_bias=.48
-	sun.shadow_bias=.067
-	sun.shadow_blur=1.07
+	sun.directional_shadow_max_distance=76.
+	sun.shadow_normal_bias=.88
+	sun.shadow_bias=.092
+	sun.shadow_blur=1.12
 	root.add_child(sun)
-	sun.look_at(Vector3(.91,-1.26,-.53),Vector3.UP)
-	if weather and quality>0: Frost._snow(root)
+	sun.look_at(Vector3(1.14,-1.18,.51),Vector3.UP)
+	if weather: Air.build(root,quality)
 	return mat
-
 
