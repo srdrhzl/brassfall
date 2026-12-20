@@ -1,5 +1,7 @@
 extends Node
 
+const Mix32 := preload("res://game/mix32.gd")
+
 const Assets = preload("res://game/asset_io.gd")
 
 const Story = preload("res://game/story.gd")
@@ -72,6 +74,7 @@ func _exit_tree() -> void:
 	Input.set_custom_mouse_cursor(null)
 
 func _ready() -> void:
+	Mix32.install()
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	var cursor := Assets.texture("res://game/art/pump_trial/aim_dot.png")
 	if cursor:
@@ -105,6 +108,7 @@ func _ready() -> void:
 	_load_settings()
 	_bind_inputs()
 	menu_music = AudioStreamPlayer.new()
+	menu_music.bus = Mix32.SCORE
 	var theme_song := Assets.sound("res://game/art/music/intro.mp3")
 	if theme_song is AudioStreamMP3:
 		theme_song = theme_song.duplicate()
@@ -222,6 +226,7 @@ func _profile_quality(file: ConfigFile) -> int:
 func _load_settings() -> void:
 	var file := ConfigFile.new()
 	if file.load(SETTINGS) != OK:
+		_apply_volume()
 		return
 	for key: String in settings:
 		settings[key] = file.get_value("settings", key, settings[key])
@@ -249,7 +254,13 @@ func _apply_settings() -> void:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if settings.fullscreen else DisplayServer.WINDOW_MODE_WINDOWED)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if settings.vsync else DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = int(settings.fps)
-	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(0.0001, float(settings.volume))))
+	_apply_volume()
+
+
+func _apply_volume() -> void:
+	var master := clampf(float(settings.volume),0.,1.)
+	AudioServer.set_bus_volume_db(0,linear_to_db(maxf(.0001,master)))
+	AudioServer.set_bus_mute(0,master<=0.)
 
 
 # ---------------------------------------------------------------- menu world
@@ -315,7 +326,7 @@ func _music(on: bool) -> void:
 	if on:
 		if not menu_music.playing:
 			menu_music.play()
-		music_fade.tween_property(menu_music, "volume_db", -15.0, 1.2)
+		music_fade.tween_property(menu_music, "volume_db", Mix32.MENU, 1.2)
 	else:
 		music_fade.tween_property(menu_music, "volume_db", -60.0, 0.5)
 		music_fade.tween_callback(menu_music.stop)
@@ -1167,7 +1178,7 @@ func _settings() -> void:
 	volume.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	volume.value_changed.connect(func(value: float):
 		settings.volume = value
-		_apply_settings())
+		_apply_volume())
 	volume.drag_ended.connect(func(_changed: bool): _save_settings())
 	volume_row.add_child(volume)
 	_switch("percussion", "Müzikte dinamik ritim")

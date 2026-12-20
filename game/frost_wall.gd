@@ -82,67 +82,6 @@ static func build(parent: Node3D) -> void:
 		_snow(root)
 
 
-# Wind-tossed travelling cloak. Local +Z trails the hero's facing direction.
-static func cloak(hero: Node3D) -> MeshInstance3D:
-	var cloth := MeshInstance3D.new()
-	cloth.name = "WinterMantle"
-	var shape := PlaneMesh.new()
-	shape.orientation = PlaneMesh.FACE_Z
-	shape.size = Vector2.ONE
-	shape.subdivide_width = 52
-	shape.subdivide_depth = 32
-	var fabric := ShaderMaterial.new()
-	fabric.shader = Shader.new()
-	fabric.shader.code = """
-shader_type spatial;
-render_mode cull_disabled;
-uniform vec2 motion = vec2(0.);
-varying float fold;
-void vertex() {
-	float u = UV.x*2.-1.;
-	float t = UV.y;
-	float wave = sin(2.15*TIME - t*5.5 + u*1.2);
-	fold = sin(16.2*u+t*(.6*wave+1.9));
-	float hem = .034*cos(7.*u)+.09*abs(u)+.032*fold;
-	float width = .21+.18*smoothstep(0.,.16,t)+.19*t;
-	VERTEX.x = width*u + wave*.095*t*t;
-	VERTEX.y = 1.92 - t*1.69 + t*hem - .11*u*u;
-	VERTEX.z = .07 + .40*smoothstep(0.,.23,t) + (.49+wave*.14)*t*t + .061*fold - .30*u*u;
-	float billow=sin(5.3*TIME-9.*t+u*2.6)*.074+sin(8.1*TIME-15.*t-u*4.)*.022;
-	VERTEX.xyz+=vec3(.43*motion.x+.5*billow,.32*motion.y+.65*billow,.38*motion.y+billow)*t*t;
-	NORMAL = normalize(vec3(-cos(16.2*u+1.9*t)*.87, .34+t*.35+billow, 1.));
-}
-void fragment() {
-	// Woven border with paired brass threads and a small diamond device.
-	vec2 p=vec2(abs(UV.x-.5),1.-UV.y);
-	float d=min(.5-p.x,p.y*1.39);
-	float aa=clamp(fwidth(d),.002,.024);
-	float hem=1.-smoothstep(.006,.006+aa,abs(d-.026));
-	hem+=1.-smoothstep(.003,.003+aa,abs(d-.058));
-	float lozenge=p.x+abs(p.y-.34)*1.21;
-	float badge=1.-smoothstep(.009,.009+aa,abs(lozenge-.139));
-	badge+=1.-smoothstep(.004,.004+aa,abs(lozenge-.103));
-	badge+=1.-smoothstep(.0,.008+aa,abs(p.x*.84+abs(p.y-.34)*.27-.023));
-	float thread=sin(732.*UV.x)*cos(690.*UV.y)*(1.-smoothstep(.001,.006,aa));
-	float border=clamp(hem+badge,0.,1.);
-	vec3 wool=mix(vec3(.265,.027,.025),vec3(.64,.124,.066),.5+.5*fold);
-	wool*=.94+.075*thread+.045*sin(59.*UV.y+11.*UV.x);
-	vec3 clothcolor=mix(wool,vec3(.92,.616,.263)*(.84+.16*fold),border);
-	ALBEDO=clothcolor;
-	ROUGHNESS=.90-.45*border;
-	SPECULAR=.2+.3*border;
-	EMISSION=clothcolor*(.122+.26*border+.066*fold);
-	NORMAL=normalize(NORMAL*(FRONT_FACING?1.:-1.));
-}
-"""
-	shape.material = fabric
-	cloth.mesh = shape
-	cloth.custom_aabb = AABB(Vector3(-.9,0,-.4),Vector3(1.8,2.3,2.2))
-	cloth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
-	hero.add_child(cloth)
-	return cloth
-
-
 static func _snow(parent: Node3D) -> void:
 	var flakes := MultiMesh.new()
 	flakes.transform_format = MultiMesh.TRANSFORM_3D

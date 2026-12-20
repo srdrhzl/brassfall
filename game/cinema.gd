@@ -49,11 +49,12 @@ func _sunlight(run: Node) -> void:
 	var surface := QuadMesh.new()
 	surface.size = Vector2(2, 2)
 	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://game/ultra_light.gdshader")
+	mat.shader = preload("res://game/ice_light31.gdshader") if run.glacier else preload("res://game/ultra_light.gdshader")
 	mat.render_priority = -125
-	mat.set_shader_parameter("glacier", run.glacier)
-	mat.set_shader_parameter("woodland", run.map_id == "grove")
-	mat.set_shader_parameter("winter", run.map_id in ["frost","citadel","tower","glacier"])
+	if not run.glacier:
+		mat.set_shader_parameter("glacier", run.glacier)
+		mat.set_shader_parameter("woodland", run.map_id == "grove")
+		mat.set_shader_parameter("winter", run.map_id in ["frost","citadel","tower","glacier"])
 	mat.set_shader_parameter("weather", run.weather_enabled)
 	veil_material = mat
 	if run.glacier and run.weather_enabled:

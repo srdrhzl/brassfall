@@ -1,4 +1,6 @@
 extends Node3D
+
+const Mix32 := preload("res://game/mix32.gd")
 ## Automatic tokens drop at accessible zombie deaths. The rotation survives wave changes.
 ## Manual spawns are separate so scripted effects never draw from the random pool.
 
@@ -121,12 +123,14 @@ func setup(owner_run: Node3D, random: RandomNumberGenerator, hud_root: Control) 
 	if hud_root != null:
 		hud_root.add_child(tray)
 	voice = AudioStreamPlayer.new()
+	voice.bus = Mix32.CUES
 	voice.volume_db = -6.0
 	voice.max_polyphony = 3
 	add_child(voice)
 	whistle = AudioStreamPlayer.new()
+	whistle.bus = Mix32.CUES
 	whistle.stream = Synth.shell_whistle()
-	whistle.volume_db = -9.0
+	whistle.volume_db = -13.0
 	whistle.max_polyphony = 4
 	add_child(whistle)
 
@@ -332,7 +336,7 @@ func spawn(kind: int, at: Vector3) -> void:
 	token.scale = Vector3.ONE * 0.01
 	tokens.append({"node": token, "kind": kind, "age": 0.0, "spinner": spinner, "light": light, "halo": halo, "ring": ring})
 	run.rocket_fx.flash(token.global_position + Vector3.UP * 1.1, COLORS[kind])
-	_play(Synth.power_up_appear(), -10.0)
+	_play(Synth.power_up_appear(), -10.5)
 
 
 func _tend_tokens(delta: float) -> void:
@@ -386,14 +390,14 @@ func _activate(kind: int) -> void:
 		run._show_feedback("%s · %d sn" % [detail, int(DURATIONS[kind])])
 	if run.hud_fx != null:
 		run.hud_fx.popup(run.player.global_position + Vector3.UP * 2.2, NAMES[kind], COLORS[kind], true)
-	_play(Synth.power_up_take(), -5.0)
+	_play(Synth.power_up_take(), -8.5)
 	match kind:
 		Kind.SHIELD:
 			shield.visible = true
 		Kind.ARTILLERY:
 			shell_clock = 0.3
 		Kind.BULLET_TIME:
-			_play(Synth.slow_down(), -6.0)
+			_play(Synth.slow_down(), -12.0)
 	run._power_up_started(kind)
 
 
@@ -670,6 +674,7 @@ func clear() -> void:
 
 func _play(stream: AudioStream, volume: float) -> void:
 	var player := AudioStreamPlayer.new()
+	player.bus = Mix32.CUES
 	player.stream = stream
 	player.volume_db = volume
 	add_child(player)

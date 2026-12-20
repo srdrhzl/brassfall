@@ -1,4 +1,6 @@
 extends Node
+
+const Mix32 := preload("res://game/mix32.gd")
 ## Each game event starts one recorded attack. Only the latest decay survives.
 const Assets := preload("res://game/asset_io.gd")
 const TAP := "res://game/sfx/m4a1_tap.wav"
@@ -17,6 +19,7 @@ var recorded := false
 func _ready() -> void:
 	for i in 2:
 		var voice := AudioStreamPlayer.new()
+		voice.bus = Mix32.GUNS
 		add_child(voice)
 		voices.append(voice)
 	tap = Assets.sound(TAP)
@@ -57,7 +60,7 @@ func fire() -> void:
 		fade.tween_property(previous, "volume_db", -54.0, 0.018)
 		fade.tween_callback(previous.stop)
 	voice.stream = variants[next_variant] if held else tap
-	voice.volume_db = 0.0 if recorded else -2.0
+	voice.volume_db = (Mix32.M4_AUTO if held else Mix32.M4_SINGLE) if recorded else (-13.0 if held else -9.0)
 	if held:
 		next_variant = (next_variant + 1) % variants.size()
 	held = true

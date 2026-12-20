@@ -1,4 +1,6 @@
 extends Node
+
+const Mix32 := preload("res://game/mix32.gd")
 ## One gun's recorded burst, played as the gun fires (heavy MG, each of the two Uzis).
 ## The first round of a pull plays the take's last round with its echo, so a lone pull sounds
 ## like one shot. From the second round on, the burst runs as a seamless loop (the Ogg file
@@ -33,11 +35,13 @@ func setup(auto_stream: AudioStream, loop_offset: float, last_stream: AudioStrea
 	volume_db = level_db
 	burst_gap = interval * 1.25 + LATE
 	auto_voice = AudioStreamPlayer.new()
+	auto_voice.bus = Mix32.GUNS
 	auto_voice.stream = auto_stream
 	auto_voice.volume_db = level_db
 	auto_voice.pitch_scale = pitch
 	add_child(auto_voice)
 	last_voice = AudioStreamPlayer.new()
+	last_voice.bus = Mix32.GUNS
 	last_voice.stream = last_stream
 	last_voice.volume_db = level_db
 	last_voice.pitch_scale = pitch

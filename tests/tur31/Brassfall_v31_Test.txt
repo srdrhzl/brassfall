@@ -1,0 +1,79 @@
+BRASSFALL   /   BUZUL GEÇİDİ   /   v31.0
+20 Aralık 2026  •  Windows  •  Godot 4.7.2
+
+OYUNA GİRİŞ
+
+Brassfall_v31.zip dosyasını bir klasöre çıkarıp Brassfall_v31.exe dosyasını aç.
+Harita seçiminde Buzul Geçidi’ni seç. Buz yüzeyindeki dinamik yansımalar en yüksek grafik ayarında çalışıyor.
+
+GÖRSEL DEĞİŞİKLİKLER
+
+• Kışlık pelerin, rüzgâr hareketi ve çömelme sırasında pelerini ayarlayan kod kaldırıldı. Sırt çantası korundu.
+• Buzul Geçidi için 4096 × 4096 çözünürlüklü çift kanallı çatlak ve hava kabarcığı deseni üretildi. İki derinlikten örneklenen desen, alttaki buzu ve üstteki kırık yüzeyi birbirinden ayırıyor.
+• Karın ve kayaların ayrıntıları 2048 × 2048 çözünürlüklü ek bir dokudan geliyor. Karın rüzgâr yönünde biriken sırtları ile kayanın koyu ve açık mineral katmanları ayrı işleniyor.
+• Taş kenarlarındaki temas gölgeleri mevcut üç boyutlu araziden 4096 × 2560 çözünürlükte hesaplandı. Oyun bu veriyi sabit kameranın açısından okuyor.
+• Açık buzun yansıması ekranda görünen cisimlerin derinliğinden hesaplanıyor. Ekranın dışında kalan yüzeyler yansımıyor. Karda farklı basışlar için bot, sürtünme ve pati biçimleri var. İzler yaklaşık 12 saniye içinde siliniyor.
+• Geçidin merkezine yeterince yakın, bütünüyle yol içinde kalan küçük hücreler görüş kontrolleri için önbelleğe alınıyor. Kenarlarda tam mesafe hesabı korunuyor.
+
+YÜK TESTİ   /   24. DALGA
+
+NVIDIA GeForce RTX 3070 Laptop GPU • 1920 × 1080 • En yüksek kalite • Hava efektleri açık
+44 zombi ve 6 hayvanla iki yola dönüşümlü otomatik tüfek ateşi. Yükü sabit tutmak için testte canlar yükseltildi, kafadan isabette anında ölüm önlendi ve yeni doğuşlar durduruldu. Bunlar test betiğine özgü. Her koşuda ilk 150 karede 27 atış ve 25 isabet, sonraki 300 karede 53 atış ve 47 isabet kaydedildi.
+
+Sekiz yerleşim karesinin ardından geçen gerçek süre ölçüldü. Her çizim için fizik saati 1/60 saniye ilerletildi. Sonuç, bu tekrarlanabilir sahnenin işleme hızını gösterir. Normal oyunda donanım, sürücü önbelleği, çözünürlük ve sahne yükü sonucu değiştirir. P95, karelerin yüzde 95’inin tamamlandığı süre sınırıdır. Daha düşük süre daha iyidir.
+
+İlk seri • v30.0
+  İlk 150 kare   32,30 kare/sn    En uzun kare 73,13 ms (kare 49)
+  Son 300 kare   32,47 kare/sn    Medyan 29,16 ms    P95 43,41 ms
+  Son 300 kare içinde en uzun kare 88,39 ms, 33,33 ms üzeri 65 kare
+  Ortalama fizik adımı 14,42 ms    Medyan çizim çağrısı 709,00
+
+İlk seri • v31.0
+  İlk 150 kare   27,25 kare/sn    En uzun kare 765,99 ms (kare 49)
+  Son 300 kare   31,22 kare/sn    Medyan 27,33 ms    P95 36,72 ms
+  Son 300 kare içinde en uzun kare 1026,93 ms, 33,33 ms üzeri 48 kare
+  Ortalama fizik adımı 10,23 ms    Medyan çizim çağrısı 708,00
+
+Tekrar • v31.0
+  İlk 150 kare   44,55 kare/sn    En uzun kare 60,37 ms (kare 49)
+  Son 300 kare   45,37 kare/sn    Medyan 19,65 ms    P95 37,01 ms
+  Son 300 kare içinde en uzun kare 53,89 ms, 33,33 ms üzeri 29 kare
+  Ortalama fizik adımı 8,02 ms    Medyan çizim çağrısı 707,00
+
+Tekrar • v30.0
+  İlk 150 kare   34,41 kare/sn    En uzun kare 43,82 ms (kare 49)
+  Son 300 kare   36,86 kare/sn    Medyan 26,84 ms    P95 35,00 ms
+  Son 300 kare içinde en uzun kare 53,81 ms, 33,33 ms üzeri 27 kare
+  Ortalama fizik adımı 12,66 ms    Medyan çizim çağrısı 710,50
+
+İlk seride v30 daha önce çalıştırılmış bir test profilinde, v31 yeni bir test profilinde açıldı. Tekrarda iki profil de daha önce kullanılmıştı ve sıra tersine çevrildi. İlk v31 koşusunda tek karede yaklaşık bir saniyelik duraklama görüldü. Aralıklı takılma riski sürüyor. Bu veriler tek başına gecikmenin kesin kaynağını saptamaya yetmiyor.
+
+DOĞRULAMA
+
+Paket içinden altı harita, üç ayrı grafik ayarında açıldı. Pelerin düğümü 18 senaryonun hiçbirinde bulunmadı. 24, 29 ve 30. dalgalarda 117 düşman hedefe ulaştı. İki tarafta da iri zombi testi için iki zombi test sırasında büyütüldü. Kontrol edilen 41.133 konumda yol ihlali yoktu. Başlangıç ve model okuma günlüklerinde Godot kapanış ve FBX okuma uyarıları görüldü. Oyun ve rota kontrolleri tamamlandı.
+
+DRAGON23_DONE checks=617 fails=0
+END_FLOWS 995 errors 0
+PRINTS31 [[168, 255], [81, 133], [126, 76]] left=0 passed=true
+GLACIER_MENU last_x=904.0 errors=0
+GLACIER_PATH blocked_chords=13 errors=0
+GLACIER_SURVIVAL errors=0
+GLACIER_CHASE wave=24 target=0.0 spawned[zombies,animals]=[(22, 22), (9, 7)] reached=[(22, 22), (9, 7)] via_fork=0 first_s=[6.45, 7.05] elapsed_s=33.55
+GLACIER_CHASE wave=29 target=-18.0 spawned[zombies,animals]=[(8, 8), (5, 4)] reached=[(8, 8), (5, 4)] via_fork=12 first_s=[4.1, 10.7] elapsed_s=32.9
+GLACIER_CHASE wave=30 target=18.0 spawned[zombies,animals]=[(8, 8), (8, 8)] reached=[(8, 8), (8, 8)] via_fork=16 first_s=[9.75, 4.0] elapsed_s=31.2
+GLACIER_TRACK arrivals_LR={ "dog": (16, 11), "wolf": (6, 8), "leaper": (11, 2), "runner": (15, 6), "giant": (1, 2), "walker": (11, 28) } giant_promotions=2 samples=41133 outside=0 max_overrun_m=0.0 cuts=0 bad_crossings=0
+GLACIER_EVAC landing=(0.0, 0.0, 0.0) errors=0
+GLACIER_DONE checks=277 errors=0
+
+GÖRÜNTÜ KAYDI
+
+JPG ve karşılaştırmadaki kareler paketlenmiş sürümlerden alındı. HTML dosyasında dört açı ve bir ayırma çubuğu bulunuyor. 14,3 saniyelik MP4, v31 paketinden otomatik nişan ve kamera hareketleriyle alınan sesli oyun kaydıdır. Düşmanların yaklaşma süresi kısaltıldı ve oyuncu canı sabit tutuldu. Kayıt 30 kare/sn olarak dışa aktarıldı. Akıcılık ölçümü ayrı yapıldı.
+
+ROAD 14375 outside 0
+SHOT 46 21 (-0.83085, 0.0, -0.83085)
+CAPTURED 432
+
+DOSYA DOĞRULAMASI   /   SHA-256
+
+Brassfall_v31.zip   ea22b477cb18659d30226bc80ec3e576149cb03433bdd2230f033227ed77e8cc
+Brassfall_v31.exe   c5ef376fe1385fc8019500dd3f63682ba6846320f5d1dcedd4531b680281e77d

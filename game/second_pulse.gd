@@ -1,4 +1,6 @@
 extends RefCounted
+
+const Mix32 := preload("res://game/mix32.gd")
 ## The second heartbeat. Rescue a handful of actual death rigs before they are
 ## archived, reverse their capture and put the same actors back into the fight.
 ## All timing belongs to the run's physics loop, so pause and exit need no timers.
@@ -130,9 +132,10 @@ func begin(run: Node) -> bool:
 		run.hud_fx.add_child(_trace)
 		_trace.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_sound = AudioStreamPlayer.new()
+	_sound.bus = Mix32.CUES
 	_prime_beat()
 	_sound.stream = _beat
-	_sound.volume_db = -3.0
+	_sound.volume_db = -7.0
 	run.add_child(_sound)
 	_pulse(run, false)
 	return true

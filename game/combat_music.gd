@@ -1,5 +1,7 @@
 extends Node
 
+const Mix32 := preload("res://game/mix32.gd")
+
 const Assets = preload("res://game/asset_io.gd")
 
 const CLIPS := ["intro", "pulse", "drive", "surge"]
@@ -30,6 +32,7 @@ func _ready() -> void:
 		streams.append(track)
 	for i in 2:
 		var voice := AudioStreamPlayer.new()
+		voice.bus = Mix32.SCORE
 		add_child(voice)
 		voices.append(voice)
 		voice.volume_db = -80.0
@@ -73,8 +76,8 @@ func advance(delta: float, wave: int, player_at: Vector3, enemies: Array) -> voi
 		voices[current].play()
 		blend_left = BLEND
 		next_cue = -1.0
-	var desired := db_to_linear(lerpf(-16.0,-6.5,pressure))
-	gain = move_toward(gain, desired, delta*(0.048 if gain < desired else 0.036))
+	var desired := db_to_linear(lerpf(-8.2,-7.1,pressure))
+	gain = move_toward(gain, desired, delta*(0.27 if gain < desired else 0.18))
 	blend_left = maxf(0.0,blend_left-delta)
 	var phase := (1.0-blend_left/BLEND)*PI*0.5
 	voices[current].volume_db = linear_to_db(maxf(0.0001,gain*sin(phase)))

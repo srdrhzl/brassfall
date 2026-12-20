@@ -1,4 +1,6 @@
 extends RefCounted
+
+const Mix32 := preload("res://game/mix32.gd")
 ## Original dry percussion. Bake a two-bar low groove, a one-bar top groove and
 ## a short descending fill once, then let the audio mixer advance all samples.
 const Synth := preload("res://game/synth.gd")
@@ -96,6 +98,7 @@ func setup(parent: Node, mix: Array[AudioStreamPlayer], beat: float) -> void:
 	for i in layers.size():
 		var voice := AudioStreamPlayer.new()
 		voice.name = ["Floor", "Wire", "Fill"][i]
+		voice.bus = Mix32.SCORE
 		voice.stream = layers[i]
 		voice.volume_db = -80.0
 		parent.add_child(voice)

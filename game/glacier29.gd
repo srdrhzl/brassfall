@@ -28,6 +28,9 @@ static var _grid:Dictionary={}
 static var _all:=PackedInt32Array()
 static var _terrain:Array[ArrayMesh]=[]
 static var _ice:Texture2D
+static var _fracture:Texture2D
+static var _wind:Texture2D
+static var _horizon:Texture2D
 
 static func _world(x:float,z:float)->Vector3:
 	return Vector3((x-310.)/PPU,0.,(z-910.)/(PPU*.8))
@@ -129,11 +132,35 @@ static func step(start:Vector3,to:Vector3)->Vector3:
 static func hero_step(start:Vector3,to:Vector3)->Vector3:
 	return _slide(start,to,true)
 
+# Lane widths vary between segments. A sample is only memoized if the
+# whole 12.5 cm cell fits inside the narrowest radius, including at a bend.
+# Distance to the centreline changes by at most the cell diagonal (0.177 m).
+# Uncertain cells, nonzero margins and general movement keep exact projection.
+static var _interior:=PackedByteArray()
+static var _core:=0.
+
+static func _clear_sample(pt:Vector3)->bool:
+	if not pt.is_finite(): return false
+	var x:=floori(pt.x*8.)+384
+	var z:=floori(pt.z*8.)+704
+	if x<0 or x>=1024 or z<0 or z>=1024: return inside(pt)
+	var index:=z*1024+x
+	if _interior.is_empty():
+		_init_arms()
+		_interior.resize(1024*1024)
+		_core=_r[0]
+		for r in _r: _core=minf(_core,r)
+		_core-=.18
+	if _interior[index]!=0: return true
+	var loc:=_locate(pt)
+	if loc.w<_core: _interior[index]=1
+	return loc.w<=loc.z+.0001
+
 static func clear(a:Vector3,b:Vector3)->bool:
-	if not inside(a) or not inside(b): return false
+	if not _clear_sample(a) or not _clear_sample(b): return false
 	var count:=ceili(a.distance_to(b)/.35)
 	for j in range(1,count):
-		if not inside(a.lerp(b,float(j)/count)): return false
+		if not _clear_sample(a.lerp(b,float(j)/count)): return false
 	return true
 
 static func waypoint(a:Vector3,b:Vector3)->Vector3:
@@ -199,6 +226,15 @@ static func build(parent:Node3D,quality:int)->ShaderMaterial:
 		var field:=Image.create_from_data(1024,1024,false,Image.FORMAT_R8,FileAccess.get_file_as_bytes("res://game/art/fissures30.bin"))
 		field.generate_mipmaps()
 		_ice=ImageTexture.create_from_image(field)
+		var lake:=Image.create_from_data(4096,4096,false,Image.FORMAT_RG8,FileAccess.get_file_as_bytes("res://game/art/lake31.bin"))
+		lake.generate_mipmaps()
+		_fracture=ImageTexture.create_from_image(lake)
+		var wind:=Image.create_from_data(2048,2048,false,Image.FORMAT_RGBA8,FileAccess.get_file_as_bytes("res://game/art/drift31.bin"))
+		wind.generate_mipmaps()
+		_wind=ImageTexture.create_from_image(wind)
+		var contact:=Image.create_from_data(4096,2560,false,Image.FORMAT_R8,FileAccess.get_file_as_bytes("res://game/art/relief31.bin"))
+		contact.generate_mipmaps()
+		_horizon=ImageTexture.create_from_image(contact)
 	var mat:=ShaderMaterial.new()
 	mat.shader=preload("res://game/icefield30.gdshader")
 	var photos:={"slate":"rock061","powder":"snow006","crust":"snow012"}
@@ -207,6 +243,9 @@ static func build(parent:Node3D,quality:int)->ShaderMaterial:
 		mat.set_shader_parameter(key,photo[0])
 		mat.set_shader_parameter(key+"_normal",photo[1])
 	mat.set_shader_parameter("cracks",_ice)
+	mat.set_shader_parameter("lake",_fracture)
+	mat.set_shader_parameter("sastrugi",_wind)
+	mat.set_shader_parameter("horizon",_horizon)
 	mat.set_shader_parameter("high",quality>0)
 	for tile in _terrain:
 		var ice:=MeshInstance3D.new()
@@ -239,9 +278,9 @@ static func build(parent:Node3D,quality:int)->ShaderMaterial:
 	sun.shadow_enabled=quality>0
 	sun.directional_shadow_mode=DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance=76.
-	sun.shadow_normal_bias=.88
-	sun.shadow_bias=.092
-	sun.shadow_blur=1.12
+	sun.shadow_normal_bias=1.23
+	sun.shadow_bias=.23
+	sun.shadow_blur=1.03
 	root.add_child(sun)
 	sun.look_at(Vector3(1.14,-1.18,.51),Vector3.UP)
 	if weather: Air.build(root,quality)

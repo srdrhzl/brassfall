@@ -1,4 +1,6 @@
 extends RefCounted
+
+const Mix32 := preload("res://game/mix32.gd")
 ## Shared-screen team. Slot zero is the existing leader. Other slots share the
 ## world, projectile pipeline, score and objectives but keep their own state.
 const COLORS := [Color("#ffe3ab"), Color("#67f4ea"), Color("#aebbff"), Color("#ff9fdc")]
@@ -68,8 +70,9 @@ func setup(run, count: int) -> void:
 				model.position = Vector3(0.28, 0.91, -0.25) * run.FIGHTER_MODEL_SCALE
 				m.marker = model.get_node(^"Muzzle")
 			m.voice = AudioStreamPlayer.new()
+			m.voice.bus = Mix32.GUNS
 			m.voice.stream = run.shot_voices[1].stream
-			m.voice.volume_db = -9.0
+			m.voice.volume_db = Mix32.AK_SINGLE - 5.5
 			m.voice.max_polyphony = 2
 			m.actor.add_child(m.voice)
 		m.tag = run._world_label(m.actor, "", 2.18, COLORS[i])

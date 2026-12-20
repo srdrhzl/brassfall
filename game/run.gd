@@ -1,5 +1,7 @@
 extends Node3D
 
+const Mix32 := preload("res://game/mix32.gd")
+
 const Assets = preload("res://game/asset_io.gd")
 
 const ShotGeometry := preload("res://game/shot_geometry.gd")
@@ -403,6 +405,7 @@ var frost := false
 var grove := false
 var glacier := false
 var ice_material: ShaderMaterial
+var ice_tracks := preload("res://game/ice_tracks31.gd").new()
 var glacier_entry := 0
 var glacier_pack := 0
 var tower := false
@@ -410,8 +413,6 @@ var tower_camera := Vector3.INF
 var court: Court
 var grove_opening := 1.0
 var frost_aspect := -1
-var winter_mantle: MeshInstance3D
-var cloth_bias := Vector2.ZERO
 var world: EndlessWorld
 var flashlight: SpotLight3D
 var leash_clock := 0.0
@@ -513,6 +514,7 @@ var crosshair: Label
 
 
 func _ready() -> void:
+	Mix32.install()
 	random.randomize()
 	sphere_geometry.radial_segments = 12
 	sphere_geometry.rings = 6
@@ -552,9 +554,6 @@ func _ready() -> void:
 			Frost.build(self)
 	elif glacier:
 		ice_material = Glacier.build(self,cinema.quality)
-		tracks26.W = 1024
-		tracks26.H = 1024
-		tracks26.PPU = 24.
 		camera_offset = Glacier.OFFSET
 		camera.size = Glacier.SIZE
 		tower_camera = Vector3.ZERO
@@ -624,7 +623,6 @@ func _ready() -> void:
 	elif tower:
 		player.position = Tower.START
 	if frost or tower or glacier or map_id == "citadel":
-		winter_mantle = Frost.cloak(player)
 		player.rotation.y = -PI*.5
 	damaged_scene.setup(self, scenery_enabled and mode == "survival")
 	_set_weapon(0)
@@ -820,6 +818,10 @@ func _warm_effects() -> void:
 	camera.position = home_camera
 	_aim_weapon()
 	player.reset_physics_interpolation()
+	# A test throw or impact may still be queued on the audio thread.
+	for cue in [throw_voice,bounce_voice,impact_voice,splash_voice,pump_voice,t40_voice]:
+		if is_instance_valid(cue): cue.stop()
+	for blast in blast_voices: blast.stop()
 	AudioServer.set_bus_mute(0, muted)
 	cover.queue_free()
 
@@ -916,16 +918,10 @@ func _input(event: InputEvent) -> void:
 		using_pad = false
 
 func _advance_terrain26(delta: float) -> void:
-	if is_instance_valid(winter_mantle):
-		var local_motion := player.basis.transposed() * player_velocity
-		var wind_load := Vector2(clampf(-local_motion.x*.22,-1.,1.),clampf(-local_motion.z*.21,-.4,1.))
-		cloth_bias = cloth_bias.lerp(wind_load,1.-exp(-5.5*delta))
-		var fabric := winter_mantle.mesh.surface_get_material(0) as ShaderMaterial
-		if fabric!=null: fabric.set_shader_parameter("motion",cloth_bias)
 	if court != null:
 		court.advance(player.position,delta)
 	elif glacier:
-		tracks26.advance(player.position,delta,ice_material,null,enemies)
+		ice_tracks.advance(player,enemies,creatures.living,delta,ice_material)
 	elif frost or grove:
 		tracks26.advance(player.position, delta, Frost.surface if frost else null, null if frost else Grove.Meadow.blade_material, enemies)
 
@@ -1149,9 +1145,6 @@ func _move_player(delta: float) -> void:
 	player.rotation.y += yaw_step
 	if is_instance_valid(player.mocap):
 		player.mocap.move(global_basis * step, player_jogging, delta, yaw_step/delta)
-		if is_instance_valid(winter_mantle):
-			var height := .68 if Input.is_action_pressed("crouch") else 1.0
-			winter_mantle.scale.y = lerpf(winter_mantle.scale.y, height, minf(delta * 13.0, 1.0))
 		return
 	_animate_fighter(player, clampf(speed / max_speed, 0.0, 1.0), delta)
 	player.body.rotation.x = recoil * 0.12
@@ -4460,21 +4453,25 @@ func _show_feedback(message: String) -> void:
 
 func _create_audio() -> void:
 	level_voice = AudioStreamPlayer.new()
-	level_voice.volume_db = -7.0
+	level_voice.bus = Mix32.CUES
+	level_voice.volume_db = -11.0
 	level_voice.stream = Synth.level_up()
 	add_child(level_voice)
 	for i in 3:
 		var voice := AudioStreamPlayer.new()
-		voice.volume_db = -3.0
+		voice.bus = Mix32.BLAST
+		voice.volume_db = -5.0
 		add_child(voice)
 		blast_voices.append(voice)
+	pump_voice.bus = Mix32.FOLEY
 	add_child(pump_voice)
 	pump_voice.stream = Assets.sound("res://game/art/pump_trial/pump.mp3")
-	pump_voice.volume_db = -7
+	pump_voice.volume_db = -2.0
 	for rifle: bool in [false, true]:
 		var voice := AudioStreamPlayer.new()
 		voice.stream = Assets.sound(AK_SINGLE) if rifle else Assets.sound("res://game/art/pump_trial/shot.mp3")
-		voice.volume_db = 0.0 if rifle else -7.0
+		voice.bus = Mix32.GUNS
+		voice.volume_db = Mix32.AK_SINGLE if rifle else Mix32.SPAS
 		voice.max_polyphony = 4
 		add_child(voice)
 		shot_voices.append(voice)
@@ -4482,7 +4479,8 @@ func _create_audio() -> void:
 	hmg_take = GunTake.new()
 	add_child(hmg_take)
 	hmg_take.setup(Assets.sound("res://game/sfx/hmg_auto.ogg"), HMG_LOOP_OFFSET, Assets.sound("res://game/sfx/hmg_last.ogg"),
-			rifle_interval / float(RATE_FACTOR[Loadout.HEAVY_MG]), 0.0)
+			rifle_interval / float(RATE_FACTOR[Loadout.HEAVY_MG]), Mix32.HMG_AUTO)
+	hmg_take.last_voice.volume_db = Mix32.HMG_LAST
 	for side in 2:
 		# Each Uzi fires every other round of the pair: the right one a little to the right, the left
 		# one a little to the left and a shade lower. The mix carries an outdoor echo, so letting go
@@ -4491,49 +4489,61 @@ func _create_audio() -> void:
 		var take := GunTake.new()
 		add_child(take)
 		take.setup(Assets.sound("res://game/sfx/uzi_auto_%s.ogg" % hand), UZI_LOOP_OFFSET, Assets.sound("res://game/sfx/uzi_last_%s.ogg" % hand),
-				2.0 * rifle_interval / float(RATE_FACTOR[Loadout.DUAL_UZI]), -3.0, 0.97 if side == 1 else 1.0, 0.05, 0.09)
+				2.0 * rifle_interval / float(RATE_FACTOR[Loadout.DUAL_UZI]), Mix32.UZI_AUTO, 0.97 if side == 1 else 1.0, 0.05, 0.09)
+		take.last_voice.volume_db = Mix32.UZI_LAST
 		uzi_takes.append(take)
 	add_child(m4_audio)
 	t40_voice = AudioStreamPlayer.new()
+	t40_voice.bus = Mix32.GUNS
 	t40_voice.stream = Synth.whomp()
-	t40_voice.volume_db = -2.0
+	t40_voice.volume_db = -5.0
 	t40_voice.max_polyphony = 2
 	add_child(t40_voice)
 	ak_auto_voice = AudioStreamPlayer.new()
+	ak_auto_voice.bus = Mix32.GUNS
 	ak_auto_voice.stream = Assets.sound(AK_AUTO)
-	ak_auto_voice.volume_db = 0.0
+	ak_auto_voice.volume_db = Mix32.AK_AUTO
 	add_child(ak_auto_voice)
 	var launch_voice := AudioStreamPlayer.new()
 	launch_voice.stream = Synth.rocket_launch()
-	launch_voice.volume_db = -4.0
+	launch_voice.bus = Mix32.GUNS
+	launch_voice.volume_db = -7.2
 	launch_voice.max_polyphony = 2
 	add_child(launch_voice)
 	shot_voices.append(launch_voice)
 	throw_voice = AudioStreamPlayer.new()
+	throw_voice.bus = Mix32.FOLEY
 	throw_voice.stream = Synth.grenade_throw()
-	throw_voice.volume_db = -8.0
+	throw_voice.volume_db = -13.0
 	add_child(throw_voice)
 	bounce_voice = AudioStreamPlayer.new()
+	bounce_voice.bus = Mix32.FOLEY
 	bounce_voice.stream = Synth.grenade_bounce()
-	bounce_voice.volume_db = -10.0
+	bounce_voice.volume_db = -4.5
 	bounce_voice.max_polyphony = 3
 	add_child(bounce_voice)
 	splash_voice = AudioStreamPlayer2D.new()
+	splash_voice.bus = Mix32.FOLEY
 	splash_voice.stream = CombatAudio.splash()
-	splash_voice.max_distance = 1500.0
+	splash_voice.max_distance = 8192.0
+	splash_voice.attenuation = 0.0
 	add_child(splash_voice)
 	projectile_fx.connect("floor_splash", _on_floor_splash)
 	reload_sound = AudioStreamPlayer.new()
-	reload_sound.volume_db = -19.0
+	reload_sound.bus = Mix32.FOLEY
+	reload_sound.volume_db = -0.5
 	reload_sound.stream = CombatAudio.reload_clip(false)
 	add_child(reload_sound)
 	relay_sound = AudioStreamPlayer.new()
-	relay_sound.volume_db = -23.0
+	relay_sound.bus = Mix32.CUES
+	relay_sound.volume_db = -5.5
 	relay_sound.stream = _make_sound(0.075, 330.0, 49.0, 0.32)
 	add_child(relay_sound)
 	impact_voice = AudioStreamPlayer2D.new()
+	impact_voice.bus = Mix32.FOLEY
 	impact_voice.stream = CombatAudio.impact()
-	impact_voice.max_distance = 1500.0
+	impact_voice.max_distance = 8192.0
+	impact_voice.attenuation = 0.0
 	impact_voice.max_polyphony = 3
 	add_child(impact_voice)
 
@@ -4541,7 +4551,7 @@ func _create_audio() -> void:
 func _play_impact(at: Vector3, pellet_count: int, head: bool) -> void:
 	var distance := at.distance_to(player.global_position)
 	impact_voice.position = camera.unproject_position(at)
-	var level := -14.0 if head else (-17.0 if pellet_count == 1 else -19.0)
+	var level := 7.5 if head else (6.5 if pellet_count == 1 else 5.5)
 	impact_voice.volume_db = level - distance * 0.7
 	impact_voice.play()
 
@@ -4557,7 +4567,7 @@ func _on_floor_splash(at: Vector3) -> void:
 	if distance > 9.0 or splash_voice.playing:
 		return
 	splash_voice.position = camera.unproject_position(at)
-	splash_voice.volume_db = -16.0 - distance * 0.9
+	splash_voice.volume_db = 5.0 - distance * 0.9
 	splash_voice.play()
 
 
@@ -4692,7 +4702,7 @@ func _play_blast(at: Vector3, extra_db: float) -> void:
 	voice.stream = Synth.boom(blast_count)
 	blast_count += 1
 	var distance := at.distance_to(player.global_position)
-	voice.volume_db = -2.0 + extra_db - clampf(distance - 4.0, 0.0, 30.0) * 0.45
+	voice.volume_db = -0.7 + extra_db - clampf(distance - 4.0, 0.0, 30.0) * 0.45
 	voice.pitch_scale = random.randf_range(0.9, 1.08)
 	voice.play()
 
@@ -4752,7 +4762,7 @@ func _shockwave(center: Vector3, radius: float, wound: bool) -> void:
 	var voice := blast_voices[blast_count % blast_voices.size()]
 	blast_count += 1
 	voice.stream = Synth.whomp()
-	voice.volume_db = -4.0
+	voice.volume_db = -6.1
 	voice.pitch_scale = 1.0
 	voice.play()
 

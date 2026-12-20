@@ -1,5 +1,7 @@
 extends Node
 
+const Mix32 := preload("res://game/mix32.gd")
+
 const RATE := 24000
 static var taps: Dictionary = {}
 var voices: Array[AudioStreamPlayer2D] = []
@@ -15,7 +17,8 @@ func _ready() -> void:
 				taps[key] = _tap(rifle, hard)
 	for i in 8:
 		var voice := AudioStreamPlayer2D.new()
-		voice.max_distance = 2000.0
+		voice.bus = Mix32.FOLEY
+		voice.max_distance = 8192.0
 		voice.attenuation = 0.0
 		add_child(voice)
 		voices.append(voice)
@@ -29,7 +32,8 @@ func play_contact(screen_position: Vector2, distance: float, rifle: bool, hard: 
 			voice.position = screen_position
 			voice.stream = taps[Vector2i(int(rifle), int(hard))]
 			voice.pitch_scale = rng.randf_range(0.88, 1.12)
-			voice.volume_db = (4.0 if rifle else 0.0) + (-15.0 if hard else -23.0) + linear_to_db(clampf(strength, 0.1, 1.0)) - distance * 1.15
+			var trim := (-1.3 if hard else 4.0) if rifle else (4.5 if hard else 6.0)
+			voice.volume_db = trim + linear_to_db(clampf(strength, 0.1, 1.0)) - distance * 1.15
 			voice.play()
 			return
 

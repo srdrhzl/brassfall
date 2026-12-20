@@ -1,5 +1,7 @@
 extends Node
 
+const Mix32 := preload("res://game/mix32.gd")
+
 const RATE := 16000
 static var growls: Array[AudioStreamWAV] = []
 var voices: Array[AudioStreamPlayer2D] = []
@@ -14,7 +16,9 @@ func _ready() -> void:
 			growls.append(_growl(generator, i))
 	for i in 3:
 		var voice := AudioStreamPlayer2D.new()
-		voice.max_distance = 2000.0
+		voice.bus = Mix32.ENEMY
+		voice.attenuation = 0.0
+		voice.max_distance = 8192.0
 		add_child(voice)
 		voices.append(voice)
 
@@ -27,7 +31,7 @@ func windup(at: Vector3, listener: Vector3, right: Vector3, hunger: float, crawl
 		var screen := get_viewport().get_visible_rect().size
 		var pan := clampf(offset.dot(right) / 3.0, -1.0, 1.0)
 		voice.position = screen * Vector2(0.5 + 0.3 * pan, 0.5)
-		voice.volume_db = -8.0 - minf(7.0, offset.length()) * 0.65
+		voice.volume_db = -3.6 - minf(7.0, offset.length()) * 0.65
 		voice.pitch_scale = random.randf_range(0.90, 1.08) * (0.83 if crawling else 1.0) + hunger * 0.16
 		voice.stream = growls[random.randi_range(0, growls.size() - 1)]
 		voice.play()

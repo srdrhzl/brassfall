@@ -1,4 +1,6 @@
 extends RefCounted
+
+const Mix32 := preload("res://game/mix32.gd")
 ## Short environmental passes. No world lighting, time, control or collision changes.
 ## One reusable particle draw, one voice and, in the harbor, one projected cargo silhouette.
 const PASS_TIME := 4.8
@@ -55,6 +57,7 @@ func setup(run, enabled := true) -> void:
 		shadow = _cargo()
 		rig.add_child(shadow)
 	motor = AudioStreamPlayer.new()
+	motor.bus = Mix32.WORLD
 	motor.stream = _sound(id == "harbor")
 	motor.volume_db = -65.0
 	rig.add_child(motor)
@@ -101,7 +104,7 @@ func advance(run, delta: float) -> void:
 	if elapsed >= PASS_TIME - TRAIL_TIME and gust.emitting:
 		gust.emitting = false
 	var level := smoothstep(0.0, 0.35, progress) * (1.0 - smoothstep(0.57, 1.0, progress))
-	motor.volume_db = (-15.0 if shadow != null else -17.0) + linear_to_db(maxf(level, 0.001))
+	motor.volume_db = (-8.0 if shadow != null else -10.0) + linear_to_db(maxf(level, 0.001))
 	motor.pitch_scale = 1.12 - progress * 0.27
 
 

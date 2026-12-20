@@ -1,4 +1,6 @@
 extends Node3D
+
+const Mix32 := preload("res://game/mix32.gd")
 ## An endless survival world, streamed in 24 m chunks around a focus point.
 ##
 ## Every chunk is generated from the map seed and its grid key, so the same place always
@@ -1125,14 +1127,16 @@ func _update_lightning(delta: float) -> void:
 func _ambience() -> void:
 	var weather := str(map.get("weather", ""))
 	ambience = AudioStreamPlayer.new()
+	ambience.bus = Mix32.WORLD
 	ambience.stream = _noise_loop(weather)
-	ambience.volume_db = -21.0 if weather == "rain" else -27.0
+	ambience.volume_db = -12.0 if weather == "rain" else -6.0
 	ambience.autoplay = true
 	add_child(ambience)
 	if weather == "rain":
 		thunder = AudioStreamPlayer.new()
+		thunder.bus = Mix32.WORLD
 		thunder.stream = _thunder_clip()
-		thunder.volume_db = -8.0
+		thunder.volume_db = -6.5
 		add_child(thunder)
 
 

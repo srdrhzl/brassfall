@@ -1,4 +1,6 @@
 extends RefCounted
+
+const Mix32 := preload("res://game/mix32.gd")
 ## One temporary landmark at a time. Everything advances on simulation time,
 ## including expiry and the lure. No timers or callbacks survive the run.
 
@@ -271,8 +273,9 @@ func _begin(run) -> void:
 	_model.add_child(_light)
 	if kind in ["harbor", "night"] and is_instance_valid(run.relay_sound):
 		_tone = AudioStreamPlayer.new()
+		_tone.bus = Mix32.CUES
 		_tone.stream = run.relay_sound.stream
-		_tone.volume_db = -18.0
+		_tone.volume_db = -5.5
 		_root.add_child(_tone)
 	_overlay = CanvasLayer.new()
 	_overlay.layer = 1

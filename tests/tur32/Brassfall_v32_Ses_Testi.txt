@@ -1,0 +1,59 @@
+BRASSFALL  /  SES MİKSİ  /  v32.0
+20 Aralık 2026  •  Windows  •  Godot 4.7.2
+
+Windows sürümünü açmak için Brassfall_v32.zip arşivini çıkarıp Brassfall_v32.exe dosyasını çalıştır. Mevcut ses tercihini korudum. Oyun dışındaki sistem sesine dokunmadım.
+
+Aynı gruptaki en yüksek ve en düşük anlık ses seviyesi arasındaki fark
+
+Silahlar, 11 senaryo   11,3 → 2,8 LU
+Adımlar, 5 yüzey       13,9 → 2,7 LU
+Müzik, 2 durum         8,4 → 0,3 LU
+
+Sesleri silah, patlama, hareket, düşman, bildirim, müzik ve ortam olarak yedi kanalda topladım. Kısa ve uzun atışları ayrı ayarladım. Adım kayıtlarını yüzeye ve kayıt örneğine göre dengeledim. Müzik geçişlerini ve perküsyon katmanlarını korudum. Uzak düşmanlar yakındakilere göre daha sessiz kalıyor. Darbe, şarjör ve kovan gibi kısa efektleri daha duyulur hâle getirdim. Ana çıkışta tepe sınırlayıcı var.
+
+Ölçüm yöntemi
+
+İki Windows paketinin gerçek ses oynatıcılarını aynı sırayla çalıştırdım. 48 kHz stereo çıkış, %100 oyun sesi, iki saniyelik 29 bölüm. Her olay için EBU R128 ile 100 ms aralıkla hesaplanan 400 ms’lik ses seviyelerinin en yüksek değerini aldım. Sıfıra yakın LUFS-M daha yüksek algılanan ses, LU ise iki seviye arasındaki farktır. dBTP, yeniden oluşturulan dalganın tepe seviyesidir. İki müzik durumu testte önceden kararlı seviyeye getirildi. Kayıtlar aynı kurguyu izliyor ancak rastgele seçilen efekt varyantları ve zamanlama az miktarda değişebiliyor. Bu ölçüm her oyun anı için sabit ses yüksekliği anlamına gelmez.
+
+Olay                              v31 (LUFS-M)    v32 (LUFS-M)     v32 (dBTP)
+SPAS-12                                -18,4           -20,4            -3,6
+AK-47 tekli                            -11,3           -19,6            -8,4
+AK-47 seri                              -7,1           -18,5            -8,4
+M4A1 tekli                             -16,6           -19,3            -5,4
+M4A1 seri                              -12,3           -18,6            -5,4
+Ağır makineli tekli                    -16,9           -19,2            -5,5
+Ağır makineli seri                      -9,8           -18,4            -5,5
+Uzi tekli                              -18,2           -20,0            -7,7
+Çift Uzi                               -10,0           -17,6            -6,7
+Roketatar                              -15,6           -19,0            -7,9
+T40                                    -14,6           -19,2            -7,7
+Patlama                                -15,9           -19,9            -4,7
+El bombası atışı                       -16,8           -21,8           -15,1
+Pompa mekanizması                      -28,7           -24,0            -6,0
+Şarjör değişimi                        -43,3           -25,3            -6,1
+Seviye atlama                          -16,8           -20,8           -13,2
+Zombi hırıltısı                        -28,0           -23,1           -14,6
+Taş                                    -37,0           -27,2            -2,3
+Toprak                                 -34,5           -27,0            -2,4
+Gövde                                  -23,1           -24,6           -10,6
+Kan                                    -25,8           -24,5            -4,8
+Çakıl                                  -30,6           -25,5            -5,2
+Kovan                                  -36,5           -27,0           -12,7
+İsabet                                 -49,7           -27,9            -7,6
+Sakin müzik                            -31,1           -23,5           -13,5
+Yoğun müzik                            -22,7           -23,8           -14,9
+Yoğun çatışma • AK                      -6,6           -15,4            -2,4
+Yoğun çatışma • ağır makineli           -7,1           -15,8            -2,7
+
+29. bölümde sessiz mod açıkken atış ve patlama tetiklendi. Son bir saniyedeki her iki kanalın bütün örnekleri sıfırdı. Ölçülen en yüksek tepe v31’de 0,5 dBTP, v32’de -2,3 dBTP oldu.
+
+İçerik ve doğrulama
+
+• Ses karşılaştırması 16 çift kayıt içeriyor. Dinleme için aynı dosyada önce ve sonra sütunları var. Kayıtların ses seviyesine sonradan müdahale edilmedi.
+• Sesli oyun videosu otomatik nişan, silah değişimleri ve sabitlenen oyuncu canıyla kaydedildi. Oyunun ses ayarı %85. Videonun başı ve sonunda kısa bir ses geçişi var. Kayıt 1920 × 1080, stereo, 19,0 saniye. AAC çıktısı -20,6 LUFS ve -4,9 dBTP.
+• 324 ses kontrolü, 617 genel kontrol, 995 oyun akışı kontrolü ve 277 Buzul Geçidi kontrolü geçti. Altı harita üç grafik ayarında açıldı. Model yüklemede önceki sürümde de bulunan FBX okuma uyarıları ve bir kısa başlatma testinde kapanış uyarısı kaydedildi.
+• Ses dengesi test düzeneğinde ölçüldü. Farklı hoparlör ve kulaklıklarda algılanan bas ve tiz dengesi değişebilir.
+
+SHA-256
+Brassfall_v32.exe   e902949681fbe2ca0130e7c1a92abec9fe3df467a782c4a3704816df7c690f72
+Brassfall_v32.zip   62d8a1851af98f6b00edb1fb6cc8bc6e74a3a357ef4262a3d5c2a284848654ae

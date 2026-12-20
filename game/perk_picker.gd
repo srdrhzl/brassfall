@@ -1,4 +1,6 @@
 extends Control
+
+const Mix32 := preload("res://game/mix32.gd")
 ## The level-up screen: three perk cards over the paused run.
 ## Opens on the player's request (Q / Select), pauses the tree, and stays until a card is
 ## chosen or the player backs out to pick later. Mouse, keys 1-3, arrows and a pad all work.
@@ -147,10 +149,12 @@ func setup(state: Perks, random: RandomNumberGenerator) -> void:
 	resized.connect(_layout)
 
 	voice = AudioStreamPlayer.new()
-	voice.volume_db = -6.0
+	voice.bus = Mix32.CUES
+	voice.volume_db = -6.7
 	add_child(voice)
 	tick_voice = AudioStreamPlayer.new()
-	tick_voice.volume_db = -14.0
+	tick_voice.bus = Mix32.CUES
+	tick_voice.volume_db = 1.0
 	tick_voice.stream = Synth.tick()
 	add_child(tick_voice)
 	hide()
