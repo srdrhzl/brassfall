@@ -1120,7 +1120,11 @@ func _move_player(delta: float) -> void:
 	var speed := player_velocity.length()
 	player_jogging = speed > (JOG_EXIT_SPEED if player_jogging else JOG_ENTER_SPEED)
 	aiming_at_cursor = false
-	if aim_stick.length_squared() > 0.01:
+	# While the trigger is held with the mouse, stick drift must not take over.
+	var mouse_fire := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	if mouse_fire:
+		using_pad = false
+	if not mouse_fire and aim_stick.length_squared() > 0.01:
 		var pitch := maxf(0.1, absf(camera.global_basis.z.y))
 		aim = _screen_direction(Vector2(aim_stick.x, aim_stick.y / pitch)).normalized()
 	elif not using_pad:
@@ -1142,6 +1146,11 @@ func _move_player(delta: float) -> void:
 	var turn := angle_difference(player.rotation.y,desired)
 	var turning := absf(turn)>deg_to_rad(13.0) or (player.mocap!=null and player.mocap.turn_step and absf(turn)>0.025)
 	var yaw_step := clampf(turn,-delta*3.5,delta*3.5) if turning or speed>0.03 else 0.0
+	if aiming_at_cursor and Input.is_action_pressed("fire") and not fire_lock and reload_delay <= 0.0:
+		# Keep the target within the shoulders' range even on a sudden reversal.
+		# Leave some of the 32 degree swing for the offset grip and vertical aim.
+		var shoulder_room := deg_to_rad(16.0)
+		yaw_step = turn - clampf(turn - yaw_step, -shoulder_room, shoulder_room)
 	player.rotation.y += yaw_step
 	if is_instance_valid(player.mocap):
 		player.mocap.move(global_basis * step, player_jogging, delta, yaw_step/delta)
@@ -1497,19 +1506,24 @@ func _fire() -> void:
 		m4_audio.fire()
 	else:
 		shot_voices[selected_weapon].play()
-	var muzzle := _weapon_muzzle()
-	var shot_direction := muzzle.direction_to(weapon_target) if aiming_at_cursor else -muzzle_marker.global_basis.z.normalized()
-	if aiming_at_cursor and aiming_at_empty_space:
-		var pixel := camera.unproject_position(weapon_target)
-		var origin := camera.project_ray_origin(pixel)
-		var ray := camera.project_ray_normal(pixel)
-		var at_height := origin + ray * ((muzzle.y - origin.y) / ray.y)
-		shot_direction = muzzle.direction_to(at_height)
+	# Sample the firing hand after animation and the dual-Uzi hand swap.
+	var muzzle := _shot_origin(_weapon_muzzle())
+	var shot_direction := -muzzle_marker.global_basis.z.normalized()
+	if aiming_at_cursor:
+		var target := weapon_target
+		if aiming_at_empty_space:
+			# The running pose changes muzzle height after the frame's cursor pick.
+			# Reproject the same pixel without a second crowd scan.
+			var pixel := camera.unproject_position(target)
+			var origin := camera.project_ray_origin(pixel)
+			var ray := camera.project_ray_normal(pixel)
+			target = origin + ray * ((muzzle.y - origin.y) / ray.y)
+		# A close target can be between the chest and the barrel tip.
+		if (target - muzzle).dot(aim) < 0.0 and (target - player.global_position).dot(aim) >= 0.0:
+			muzzle = Vector3(player.global_position.x, muzzle.y, player.global_position.z)
+		shot_direction = muzzle.direction_to(target)
 		if shot_direction.is_zero_approx():
 			shot_direction = aim
-	var visible_axis := -muzzle_marker.global_basis.z.normalized()
-	if visible_axis.dot(shot_direction) < cos(deg_to_rad(8.0)):
-		shot_direction = visible_axis
 	var port := _ejection_port(rifle)
 	if rifle:
 		casings.eject(port, true, player_velocity)
@@ -1593,6 +1607,14 @@ func _weapon_muzzle() -> Vector3:
 	return muzzle_marker.global_position
 
 
+func _shot_origin(tip: Vector3) -> Vector3:
+	# An extended barrel can overlap the inner tower wall. Start on the player's
+	# side and let the normal sweep resolve any wall between us and the target.
+	if tower and not Tower.clear(player.global_position, tip):
+		return Vector3(player.global_position.x, tip.y, player.global_position.z)
+	return tip
+
+
 func _aim_weapon() -> void:
 	var muzzle := _weapon_muzzle()
 	weapon_target = cursor_target if aiming_at_cursor else _directional_aim_point(muzzle.y)
@@ -1636,7 +1658,8 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 	projectile.spread_applied = true
 	if not rifle:
 		if index > 0:
-			var basis := muzzle_marker.global_basis.orthonormalized()
+			# Spread is a cone around the actual center pellet, including Dragon's Breath.
+			var basis := Basis.looking_at(direction, Vector3.RIGHT if absf(direction.y) > 0.98 else Vector3.UP)
 			var sector := TAU / (count - 1)
 			var phase := pattern_rotation + sector * (index - 1 + random.randf_range(-0.46, 0.46))
 			var radius := TRIAL_SPREAD * sqrt(random.randf_range(0.04, 1.0))
@@ -1814,14 +1837,15 @@ func _fire_rocket() -> void:
 	fire_delay += ROCKET_INTERVAL / _rate_scale()
 	recoil = 1.0
 	shot_voices[2].play()
-	var muzzle := _weapon_muzzle()
+	var muzzle := _shot_origin(_weapon_muzzle())
 	var forward := -muzzle_marker.global_basis.z.normalized()
 	var landing := _rocket_aim_point()
 	var direction := muzzle.direction_to(landing)
-	# The round leaves along the tube's heading; a target off to the side is missed, not chased.
-	# It may dip, though: the gunner aims at the ground under the cursor.
+	# The mouse preview fixes the launch direction once. Stick aim follows the tube.
 	var heading := Vector2(forward.x, forward.z).normalized()
-	if direction.is_zero_approx() or heading.dot(Vector2(direction.x, direction.z).normalized()) < cos(deg_to_rad(12.0)):
+	if direction.is_zero_approx():
+		direction = forward
+	elif not aiming_at_cursor and heading.dot(Vector2(direction.x, direction.z).normalized()) < cos(deg_to_rad(12.0)):
 		var across := Vector2(landing.x - muzzle.x, landing.z - muzzle.z).length()
 		direction = Vector3(heading.x * across, landing.y - muzzle.y, heading.y * across).normalized()
 	var projectile := Projectile.new()
@@ -2172,7 +2196,7 @@ func _fire_t40() -> void:
 	t40_rounds -= 1
 	t40_delay = T40_INTERVAL
 	var mouth := rifle_node.get_node(^"LauncherMuzzle") as Node3D
-	var start := mouth.global_position
+	var start := _shot_origin(mouth.global_position)
 	# Use the shared cursor point before applying this mode's own range.
 	var target := _rocket_aim_point()
 	var flat := Vector2(target.x - start.x, target.z - start.z)
