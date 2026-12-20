@@ -1,0 +1,94 @@
+BRASSFALL   /   v37.0   /   20 Aralık 2026
+Kent Meydanı ve enfekteler
+
+OYNA
+
+Brassfall_v37.zip dosyasını bir klasöre çıkar ve Brassfall_v37.exe
+dosyasını aç. Harita şeridinden 07 Kent Meydanı kartını seç.
+Hayatta Kalma veya Son Tahliye modunu seçip Oyna'ya bas.
+Altı eski harita ve v36 silah sistemi aynı pakette.
+
+KAVŞAK
+
+• Dört caddeden yaklaşan sürü, araçların ve köşe parsellerinin
+  çevresinden ilerler. Oyuncu caddelerde ve kaldırımlarda yürüyebilir.
+• Meydanda 12 araç engeli var. Mermi, aracın kaputunun üzerinden
+  geçebilir. Kabin, cam ve tavanın yüksekliği ayrıca hesaplanır.
+• Kavşakta ateş alan araçlar görsel dekor. Yıldızlı RPG-7'nin yerde
+  bıraktığı ateş ise oynanışta hasar verir.
+• KOR için sol tuşu basılı tut. R yakıt doldurur. İlk F sandığı
+  açar, ikinci F seçilen silahı alır. Q ile kart seçersin.
+
+YENİ GÖRÜNÜMLER
+
+Komando      Filtreli maske, gece görüş optiği ve kırmızı cepler
+SWAT         Vizör, üst gövde zırhı ve yeleğe bağlı kalkan
+Mühimmatçı   Sarı baret, telsiz ve reflektörlü kurtarma yeleği
+Enfekteler   Üç gövdede dokuz görünüm, göz çukurları, giysi ve yara izleri
+Sıçrayan     Köz desenli omuzlar, kavisli pençeler ve sırt çıkıntıları
+Dev          Kalınlaşmış omuz ve kollar, yıpranmış atlet
+Ezici        Geniş siluet, ağır kol yapısı ve sırt çıkıntıları
+Toplayıcı    Tek tarafta büyüyen doku ve asimetrik kol
+
+VİDEO DİZİNİ
+
+İki kayıt da 1280 × 720, 30 kare/sn ve stereo sesli. Her bölüm
+300 kare sürer. Görüntüler oyun motorunda özel kamera, seçili
+düşman dizilimleri ve önceden belirlenmiş girdilerle kaydedildi.
+Videodaki silah sıklığı ve sürü yoğunluğu tanıtım için ayarlandı.
+
+Brassfall_v37_Kent_Meydani.mp4   /   1 dakika 30 saniye
+00:00  Kent Meydanı            00:10  Komando
+00:20  SWAT                    00:30  Mühimmatçı
+00:40  Enfekteler              00:50  Mutasyona uğramış devler
+01:00  Ezici                   01:10  Toplayıcı
+01:20  Kavşak savunması
+
+Brassfall_v36_Tum_Yenilikler.mp4   /   4 dakika
+00:00  KOR                     00:10  Menzil ve yakıt
+00:20  M4A1 rütbeleri          00:30  Mermi delişi
+00:40  RPG-7 patlama alanı     00:50  İkmal aralıkları
+01:00  Silahsızlandırma        01:10  SWAT
+01:20  Komando                 01:30  Ağır piyade
+01:40  Yakıcı                  01:50  Piro
+02:00  Mühimmatçı              02:10  Elit taşıyıcı
+02:20  Lider ödülü             02:30  Yıldızlı M4A1
+02:40  Yıldızlı KOR            02:50  Yıldızlı RPG-7
+03:00  Askerî sandık           03:10  Havadan ikmal
+03:20  İkmal sesine yönelme    03:30  Silah karşılaştırma
+03:40  Otomatik mühimmat       03:50  Koşarken geriye ateş
+
+OYUN PAKETİYLE YAPILAN KONTROLLER
+
+Godot 4.7.2, Windows, NVIDIA GeForce RTX 3070 Laptop GPU
+Oyun menüsü v37.0 ile açıldı. Yedi harita kartı göründü.
+Silah ve efekt kontrolleri                          617 geçti
+Menü ve önceki oyun akışları                       995 geçti
+Yedi harita, ikmal ve silah etkileşimleri           175 geçti
+Şehir, menü, görevler ve tahliye                   350 geçti
+
+Şehir yolları ayrıca 14.641 başlangıç-hedef çifti, 3.000 tam geçiş
+ve 50.000 rastgele hareket adımıyla sınandı. Taşıyıcıların dokuz
+ekipman seti üç gövdede denendi.
+
+PERFORMANS VE AÇIK NOKTALAR
+
+24. dalga, önceden yerleştirilmiş 90 düşman, yüksek grafik ayarı.
+1440 × 810 pencere, motorun raporladığı 2160 × 1215 çizim yüzeyi.
+Yükleme aşamasını içeren normal Oyna akışıyla iki kısa ölçüm yapıldı.
+İlk ölçüm 270 karede 57,5 FPS, tekrarı 600 karede 60,4 FPS verdi.
+İkinci koşuda oyuncunun canı gözlem süresini uzatmak için artırıldı.
+Ortanca kare 14,34 ms, yüzde 95 sınırı 19,00 ms, en uzun kare
+340,37 ms. İki koşuda da kısa duraksamalar görüldü. Bu ölçümler
+bir tam dalga veya başka bir bilgisayar için performans garantisi vermez.
+Sıçrayan iri enfektenin koltuk altındaki kumaş bazı pozlarda geriliyor.
+Motor, hayvan modelini yüklerken kısa okuma ve bir açılış testinin
+kapanışında iki nesne uyarısı kaydetti. Testler tamamlandı.
+
+PAKET DOĞRULAMASI
+
+Arşivde tek dosya bulunur. Çıkarılan dosyanın özeti doğrulandı.
+Brassfall_v37.exe   SHA-256
+aeb6d26c6f39270a43cef2d0bf3cd70a974fbc0f6773f3a3d1632e1aac09c5b1
+Brassfall_v37.zip   SHA-256
+77fc52dea59701acb8d56028cfad4d044210fb6783e7b7f737efc1c7947b5bd2

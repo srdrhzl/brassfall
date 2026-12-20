@@ -168,6 +168,7 @@ func _audio(voice:AudioStreamPlayer,cue:String,gain:float) -> void:
 
 func deploy(at:Vector3,air:bool,kind:int,rank:int) -> void:
 	if busy() or not at.is_finite(): return
+	if _run.city and not _run.Avenue.inside(at,1.1): return
 	_at=at
 	_air=air
 	_kind=kind
@@ -212,6 +213,7 @@ func can_open() -> bool:
 	var here:Vector3=_run.player.global_position
 	if here.distance_squared_to(_at)>OPEN_RANGE*OPEN_RANGE: return false
 	if _run.glacier and not _run.Glacier.clear(here,_at): return false
+	if _run.city and not _run.Avenue.clear(here,_at): return false
 	if _run.tower and not _run.Tower.clear(here,_at): return false
 	return _run.player.hp>0 and not _run.ended
 
@@ -310,12 +312,19 @@ func _pointer() -> void:
 	var center:=size*.5
 	var limit:=center-Vector2(71.,74.)
 	var offset:=screen-center
+	var here:Vector3=_run.player.global_position
+	var meters:=here.distance_to(_at)
+	if _run.city and not _run.Avenue.clear(here,_at):
+		var turn:Vector3=_run.Avenue.waypoint(here,_at)
+		meters=here.distance_to(turn)+turn.distance_to(_at)
+		var origin:Vector2=_run.camera.unproject_position(here)
+		var next:Vector2=_run.camera.unproject_position(turn)
+		offset=origin.direction_to(next)*size.length()
 	_arrow.visible=(absf(offset.x)>center.x-20. or absf(offset.y)>center.y-26.) and is_visible_in_tree()
 	if not _arrow.visible: return
 	var pos:=center+offset/maxf(absf(offset.x)/maxf(1.,limit.x),absf(offset.y)/maxf(1.,limit.y))
 	var dir:int=posmod(roundi(offset.angle()*4./PI),8)
 	var mark:String=["→","↘","↓","↙","←","↖","↑","↗"][dir]
-	var meters:float=_run.player.global_position.distance_to(_at)
 	var title:="%s  %s  %d m"%[mark,"İKMAL" if _air else "SANDIK",roundi(meters)]
 	if _arrow.text!=title: _arrow.text=title
 	_arrow.modulate=TINT[_rank]

@@ -25,6 +25,9 @@ const CorpseBake := preload("res://game/corpse_bake.gd")
 const InfectedCreatures := preload("res://game/infected_creatures.gd")
 const PhysicsProps := preload("res://game/physics_props.gd")
 const EndlessWorld := preload("res://game/endless_world.gd")
+const Merkez := preload("res://game/merkez37.gd")
+const Avenue := preload("res://game/avenue37.gd")
+const Mutant37 := preload("res://game/mutant37.gd")
 const Glacier := preload("res://game/glacier29.gd")
 const Tower := preload("res://game/tower28.gd")
 const Court := preload("res://game/court27.gd")
@@ -407,6 +410,8 @@ var map_id := WorldMaps.DEFAULT
 var map_info: Dictionary = {}
 var frost := false
 var grove := false
+var city := false
+var city_entry := 0
 var glacier := false
 var ice_material: ShaderMaterial
 var ice_tracks := preload("res://game/ice_tracks31.gd").new()
@@ -541,6 +546,7 @@ func _ready() -> void:
 	grove = map_info.id == "grove"
 	tower = map_id == "tower"
 	glacier = map_id == "glacier"
+	city = map_id == "city"
 	projectile_surfaces = ProjectileSurfaces.new(layout,camera,Vector2.ZERO)
 	if frost or grove:
 		# Preserve the horizontal field of view on ultrawide displays.
@@ -556,6 +562,12 @@ func _ready() -> void:
 			Grove.build(self, cinema.quality)
 		else:
 			Frost.build(self)
+	elif city:
+		Merkez.build(self,cinema.quality)
+		camera_offset=Merkez.OFFSET
+		camera.size=Merkez.SIZE
+		camera.global_position=camera_offset
+		camera.look_at(Vector3.ZERO)
 	elif glacier:
 		ice_material = Glacier.build(self,cinema.quality)
 		camera_offset = Glacier.OFFSET
@@ -592,7 +604,7 @@ func _ready() -> void:
 	add_child(music)
 	casings.casing_contact.connect(_on_casing_contact)
 	# Both arena layouts use a single dry floor. Keep the callback on mixed maps.
-	if not (frost or grove or tower or glacier or court != null):
+	if not (frost or grove or tower or glacier or city or court != null):
 		projectile_fx.surface_at = projectile_surfaces.floor_at
 	add_child(infected_audio)
 	add_child(landing_fx)
@@ -603,7 +615,11 @@ func _ready() -> void:
 	creatures.body_settled = _body_settled
 	creatures.ground_splash = projectile_fx.ground_splash
 	creatures.arena_step = _creature_step
-	if glacier:
+	if city:
+		creatures.arena_route=Avenue.waypoint
+		creatures.arena_clear=Avenue.clear
+		creatures.arena_inside=Avenue.inside
+	elif glacier:
 		creatures.arena_route = Glacier.waypoint
 		creatures.arena_clear = Glacier.clear
 		creatures.arena_inside = Glacier.inside
@@ -619,14 +635,14 @@ func _ready() -> void:
 		layer.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_warm_infected()
 	player = _create_fighter(false, true)
-	player.position = Vector3.ZERO if frost or glacier else Vector3(-1.2,0,4.2)
+	player.position = Vector3.ZERO if frost or glacier or city else Vector3(-1.2,0,4.2)
 	if grove:
 		player.position = Grove.START
 	elif court != null:
 		player.position = court.center
 	elif tower:
 		player.position = Tower.START
-	if frost or tower or glacier or map_id == "citadel":
+	if frost or tower or glacier or city or map_id == "citadel":
 		player.rotation.y = -PI*.5
 	damaged_scene.setup(self, scenery_enabled and mode == "survival")
 	_set_weapon(0)
@@ -676,6 +692,7 @@ func _warm_infected() -> void:
 			WaistSplit.prepare(MocapZombie.Wardrobe.crowd_mesh(style))
 			WaistSplit.prepare(MocapZombie.Wardrobe.crowd_mesh(style,true))
 			CarrierGear.fit(rig)
+			rig.make_leaper()
 	holder.free()
 	pack_kinds.clear()
 	for kind in InfectedCreatures.KINDS:
@@ -832,6 +849,7 @@ func _warm_effects() -> void:
 
 
 func _max_zoom() -> float:
+	if city: return 1.43
 	if glacier: return 1.47
 	if tower: return Tower.MAX_ZOOM
 	if court != null: return Court.MAX_ZOOM
@@ -1031,7 +1049,8 @@ func _follow_camera(delta: float) -> void:
 	if cinema.time > 0.0:
 		blend = 1.0 - exp(-delta * 30.0)
 	var normal := minf(Frost.SIZE * zoom_level, FROST_MAX_SIZE) if frost else (Grove.SIZE if grove else 21.0) * zoom_level
-	if glacier: normal = Glacier.SIZE * zoom_level
+	if city: normal = Merkez.SIZE * zoom_level
+	elif glacier: normal = Glacier.SIZE * zoom_level
 	elif tower: normal = Tower.SIZE * zoom_level
 	elif court != null: normal = court.view_height(zoom_level)
 	var close_size := minf(normal, maxf(9.5, normal * 0.52))
@@ -1060,7 +1079,7 @@ func _follow_camera(delta: float) -> void:
 	# Follow from where the camera was left if something else placed it since the last frame.
 	if not camera_rest.is_finite() or not camera.global_position.is_equal_approx(camera_placed):
 		camera_rest = camera.global_position
-	var offset := camera_offset if frost or grove or court != null else camera_offset * (camera.size / 21.0)
+	var offset := camera_offset if city or frost or grove or court != null else camera_offset * (camera.size / 21.0)
 	if court != null:
 		anchor = court.frame(anchor, camera.size)
 	camera_rest = camera_rest.lerp(anchor + offset, blend)
@@ -1241,7 +1260,7 @@ func _path_intercept(muzzle: Vector3, point: Vector2, ray: Vector3) -> Vector3:
 	var reach_squared := (reach + 2.0) * (reach + 2.0)
 	if not screen_axis.is_zero_approx():
 		for enemy in enemies:
-			if (glacier and not Glacier.clear(player.position,enemy.position)) or (tower and not Tower.clear(player.position,enemy.position)): continue
+			if (city and not Avenue.clear(player.position,enemy.position)) or (glacier and not Glacier.clear(player.position,enemy.position)) or (tower and not Tower.clear(player.position,enemy.position)): continue
 			if muzzle.distance_squared_to(enemy.global_position) > reach_squared:
 				continue
 			if is_finite(nearest_hit):
@@ -1299,7 +1318,7 @@ func _directional_aim_point(muzzle_height: float) -> Vector3:
 	target.y = muzzle_height
 	var nearest := 16.0 if selected_weapon == 1 else SHOTGUN_FULL_RANGE
 	for enemy in enemies:
-		if (glacier and not Glacier.clear(origin,enemy.position)) or (tower and not Tower.clear(origin,enemy.position)): continue
+		if (city and not Avenue.clear(origin,enemy.position)) or (glacier and not Glacier.clear(origin,enemy.position)) or (tower and not Tower.clear(origin,enemy.position)): continue
 		var offset := enemy.global_position - origin
 		offset.y = 0.0
 		var ahead := aim.dot(offset)
@@ -1335,6 +1354,9 @@ func _frost_step(from: Vector3, to: Vector3) -> Vector3:
 
 func _move_in_arena(fighter: Fighter, amount: Vector3, margin: float) -> void:
 	var next := fighter.position + amount
+	if city:
+		fighter.position = Avenue.hero_step(fighter.position,next) if fighter==player else Avenue.step(fighter.position,next)
+		return
 	if glacier:
 		fighter.position = Glacier.hero_step(fighter.position,next) if fighter == player else Glacier.step(fighter.position,next)
 		return
@@ -1390,6 +1412,7 @@ func _slide_by_wagon(start: Vector3, goal: Vector3, clearance: float) -> Vector3
 ## A short straight walk must reach the pickup before it disappears. Test only
 ## when a token spawns, using the same clearance and obstacles as player movement.
 func can_reach_pickup(goal: Vector3) -> bool:
+	if city: return Avenue.inside(goal,.38) and Avenue.clear(player.position,goal)
 	if glacier: return Glacier.inside(goal) and Glacier.clear(player.position,goal)
 	if tower and not Tower.inside(goal): return false
 	if court != null and not court.inside(goal): return false
@@ -1667,7 +1690,7 @@ func _weapon_muzzle() -> Vector3:
 func _shot_origin(tip: Vector3) -> Vector3:
 	# An extended barrel can overlap a wall or mountain. Start on the player's
 	# side and let the normal sweep resolve any wall between us and the target.
-	if (tower and not Tower.clear(player.global_position, tip)) or (glacier and not Glacier.clear(player.global_position, tip)):
+	if (tower and not Tower.clear(player.global_position, tip)) or (city and not Avenue.clear(player.global_position, tip)) or (glacier and not Glacier.clear(player.global_position, tip)):
 		return Vector3(player.global_position.x, tip.y, player.global_position.z)
 	return tip
 
@@ -1881,7 +1904,7 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 		_finish_tracer(projectile)
 		return false
 	if not contact.is_empty():
-		projectile_fx.surface_impact(projectile.position, contact.normal, contact.surface, projectile.dragon, frost or tower or glacier or map_id=="citadel")
+		projectile_fx.surface_impact(projectile.position, contact.normal, contact.surface, projectile.dragon, frost or tower or glacier or city or map_id=="citadel")
 	if not contact.is_empty() and contact.has("collider") and props.owns(contact.collider):
 		var force := float(DAMAGE_POINTS[projectile.loadout]) * (1.5 if _is_shotgun(projectile.loadout) else 3.2)
 		props.shot(contact.collider, projectile.position, direction, force)
@@ -2074,6 +2097,7 @@ func _supply_site36()->Vector3:
 		for i in 18:
 			var point:=player.position+Vector3.RIGHT.rotated(Vector3.UP,rotation_start+i*TAU/18.)*float(radius)
 			point.y=0.
+			if city and not Avenue.inside(point,1.1):continue
 			if not can_reach_pickup(point) or (tower and not Tower.clear(player.position,point)):continue
 			if encounters19.blocks(point) or not props.clear_at(point,1.1):continue
 			if not camera.is_position_in_frustum(point+Vector3.UP):continue
@@ -2181,6 +2205,7 @@ func _interact36()->bool:
 
 func _close36(point:Vector3)->bool:
 	if player.position.distance_squared_to(point)>=PICKUP_REACH*PICKUP_REACH:return false
+	if city and not Avenue.clear(player.position,point):return false
 	if tower and not Tower.clear(player.position,point):return false
 	if glacier and not Glacier.clear(player.position,point):return false
 	return true
@@ -2210,7 +2235,11 @@ func _spawn_bonus(kind: int, location: Vector3, carried: Node3D,rank:=1,source:=
 		model.scale = Vector3.ONE * CarrierGear.WEAPON_SCALE
 		model.position.y = 1.4
 	var release := model.global_transform
-	if glacier:
+	if city:
+		var source_at:=Vector3(location.x,0.,location.z)
+		var resting:=Avenue.step(source_at,release.origin)
+		release.origin=Vector3(resting.x,release.origin.y,resting.z)
+	elif glacier:
 		release.origin = Glacier.step(player.position,release.origin)
 	elif tower:
 		release.origin = Tower.step(player.position,release.origin)
@@ -2500,7 +2529,13 @@ func _process_thrown(delta: float) -> void:
 		var velocity: Vector3 = entry.velocity
 		velocity.y -= GRENADE_GRAVITY * delta
 		var at := node.global_position + velocity * delta
-		if (glacier and not Glacier.clear(node.global_position,at)) or (tower and not Tower.clear(node.global_position,at)):
+		if city:
+			var block:=Avenue.contact(node.global_position,at)
+			if not block.is_empty():
+				var face:Vector3=block.normal
+				at=block.position+face*.045
+				if velocity.dot(face)<0.: velocity=velocity.bounce(face)*.59
+		elif (glacier and not Glacier.clear(node.global_position,at)) or (tower and not Tower.clear(node.global_position,at)):
 			var n := at.slide(Vector3.UP).normalized()
 			at = n*10.08+Vector3.UP*at.y
 			if velocity.dot(n)<0.: velocity = velocity.bounce(n)*.59
@@ -2608,7 +2643,7 @@ func _process_t40(delta: float) -> void:
 		if entry.wisp > 0.03:
 			entry.wisp = 0.0
 			rocket_fx.fuse_wisp(at, 0.9)
-		var struck: bool = (glacier and not Glacier.clear(from,at)) or (tower and not Tower.clear(from,at)) or at.y <= ProjectileFX.FLOOR_Y + 0.05 or float(entry.age) > 3.0
+		var struck: bool = (city and not Avenue.clear(from,at)) or (glacier and not Glacier.clear(from,at)) or (tower and not Tower.clear(from,at)) or at.y <= ProjectileFX.FLOOR_Y + 0.05 or float(entry.age) > 3.0
 		if not struck and float(entry.age) > 0.05:
 			for enemy: Fighter in enemies:
 				var body := enemy.global_position
@@ -2691,17 +2726,17 @@ func _explode(center: Vector3, radius: float, kind: int, look := -1.0) -> void:
 	var ground := Vector2(center.x, center.z)
 	for enemy: Fighter in enemies.duplicate():
 		var at := enemy.global_position
-		if ground.distance_to(Vector2(at.x, at.z)) <= radius and (not tower or Tower.clear(center,at)) and (not glacier or Glacier.clear(center,at)):
+		if ground.distance_to(Vector2(at.x, at.z)) <= radius and (not tower or Tower.clear(center,at)) and (not city or Avenue.clear(center,at)) and (not glacier or Glacier.clear(center,at)):
 			if boss19.absorb_blast(enemy): continue
 			_kill(enemy, (at - center + Vector3.UP * 0.1).normalized(), at)
 	creatures.blast(center, radius)
 	props.blast(center, radius)
 	var player_at := player.global_position
 	var distance := ground.distance_to(Vector2(player_at.x, player_at.z))
-	if distance < radius and (not tower or Tower.clear(center,player_at)) and (not glacier or Glacier.clear(center,player_at)):
+	if distance < radius and (not tower or Tower.clear(center,player_at)) and (not city or Avenue.clear(center,player_at)) and (not glacier or Glacier.clear(center,player_at)):
 		_damage_player(maxi(1, roundi(45.0 * (1.0 - distance / radius))))
 	combat_glow.impact(center, Vector3.UP, &"stone")
-	projectile_fx.surface_impact(center, Vector3.UP, &"stone", true, frost or tower or glacier or map_id=="citadel")
+	projectile_fx.surface_impact(center, Vector3.UP, &"stone", true, frost or tower or glacier or city or map_id=="citadel")
 	_play_blast(center, 0.0)
 	for heading in 3:
 		_add_sparks(to_local(center) + Vector3.UP * 0.4, Vector3(1, 0, 0).rotated(Vector3.UP, heading * TAU / 3.0), 10)
@@ -2746,9 +2781,12 @@ func _surface_contact(start: Vector3, direction: Vector3, step: float) -> Dictio
 		if floor_distance <= step:
 			step = floor_distance
 			var point := start + direction * step
-			contact = {"position": point, "normal": Vector3.UP, "surface": &"stone" if tower else projectile_surfaces.floor_at(point)}
+			contact = {"position": point, "normal": Vector3.UP, "surface": &"stone" if tower or city else projectile_surfaces.floor_at(point)}
 	if step <= 0.0:
 		return contact
+	if city:
+		var block := Avenue.contact(start,start+direction*step)
+		return contact if block.is_empty() else block
 	if glacier:
 		# Use the same exact segment test as movement. Only the final segment
 		# against a mountain needs refinement for impact placement.
@@ -3230,6 +3268,9 @@ func _frost_entry(size: Vector2) -> Vector3:
 
 func _offscreen_point() -> Vector3:
 	var size := get_viewport().get_visible_rect().size
+	if city:
+		city_entry+=1
+		return Avenue.entry(player.position,random,city_entry)
 	if glacier:
 		glacier_entry = -glacier_entry if glacier_entry!=0 else (-1 if random.randf()<.5 else 1)
 		return Glacier.entry(player.position,random,glacier_entry)
@@ -3389,7 +3430,8 @@ func _spawn_enemy() -> void:
 	enemy.gait = random.randf_range(0.0, TAU)
 	enemy.pace = random.randf_range(0.91, 1.12) * (1.08 if officer else 1.0)
 	var offset := player.position - enemy.position
-	if glacier: offset = Glacier.waypoint(enemy.position,player.position)-enemy.position
+	if city: offset = Avenue.waypoint(enemy.position,player.position)-enemy.position
+	elif glacier: offset = Glacier.waypoint(enemy.position,player.position)-enemy.position
 	enemy.rotation.y = atan2(-offset.x, -offset.z)
 	enemy.pose_phase = wave_spawned % 12
 	if enemy.zombie_rig != null:
@@ -3420,6 +3462,7 @@ func _make_giant(enemy: Fighter) -> void:
 	enemy.scale = Vector3.ONE * GIANT_BULK
 	enemy.hp = _walker_health() * 7
 	enemy.pace *= 0.8
+	Mutant37.giant(enemy.zombie_rig)
 	enemy.zombie_rig.foot_planted.connect(_giant_step)
 	_show_feedback("Mutasyona uğramış dev yaklaşıyor")
 
@@ -3430,7 +3473,7 @@ func _giant_step(at: Vector3) -> void:
 	var offset := at - player.global_position
 	if offset.length_squared() < 16.0 * 16.0:
 		landing_fx.impact(at)
-		projectile_fx.surface_impact(at, Vector3.UP, &"earth", false, frost or tower or glacier or map_id=="citadel")
+		projectile_fx.surface_impact(at, Vector3.UP, &"earth", false, frost or tower or glacier or city or map_id=="citadel")
 		footsteps.play_heavy_step(offset, camera.global_basis.x)
 
 
@@ -3450,14 +3493,17 @@ func _spawn_pack() -> bool:
 	else:
 		at = _offscreen_point()
 	var toward := (player.position - at).slide(Vector3.UP).normalized()
-	if glacier: toward = at.direction_to(Glacier.waypoint(at,player.position))
+	if city: toward=at.direction_to(Avenue.waypoint(at,player.position))
+	elif glacier: toward = at.direction_to(Glacier.waypoint(at,player.position))
 	var side := Vector3.UP.cross(toward)
 	var count := random.randi_range(1, 2) if kind == &"wolf" else random.randi_range(2, 3)
 	count = mini(count, slots)
 	var spawned := 0
 	for index in count:
 		var spot := at + side * (index - (count - 1) * 0.5) * 1.1 - toward * random.randf_range(0.0, 0.8)
-		if glacier:
+		if city:
+			spot=Avenue.step(at,spot)
+		elif glacier:
 			spot = Glacier.step(at,spot)
 		elif tower:
 			spot = Tower.step(at,spot)
@@ -3485,6 +3531,7 @@ func _bump_props() -> void:
 
 
 func _creature_step(from: Vector3, to: Vector3) -> Vector3:
+	if city: return Avenue.step(from,to)
 	if glacier: return Glacier.step(from,to)
 	if tower: return Tower.step(from,to)
 	if court != null: return court.step(from, to)
@@ -3703,7 +3750,10 @@ func _move_enemies(delta: float) -> void:
 			if lure.is_finite():goal=lure
 			if tactics and goal == here and wagon == null:
 				goal = _flank_goal(enemy, offset, distance, goal)
-			if glacier:
+			if city:
+				if not Avenue.inside(goal,.35) or (not lure.is_finite() and (distance>5. or not Avenue.clear(here,goal))): goal=here
+				goal=Avenue.waypoint(enemy.position,goal)
+			elif glacier:
 				if (distance>5. and not lure.is_finite()) or not Glacier.inside(goal,.12) or not Glacier.clear(here,goal): goal=here
 				goal=Glacier.waypoint(enemy.position,goal)
 			elif tower:
@@ -3720,7 +3770,7 @@ func _move_enemies(delta: float) -> void:
 			elif world != null:
 				route = world.detour(enemy.position, goal, 0.4 * enemy.bulk)
 			var desired_heading := CrowdSteering.separate(enemy,route,enemy_cells)
-			if glacier and distance>attack_reach+.48:
+			if (city or glacier) and distance>attack_reach+.48:
 				desired_heading=desired_heading.lerp(route.normalized(),.34)
 			if distance > attack_reach + .48 and not enemy.separation_heading.is_zero_approx() and desired_heading.dot(enemy.separation_heading) > .12:
 				# Time since this actor last sampled its neighbours. Do not lag on sharp turns.
@@ -3738,7 +3788,7 @@ func _move_enemies(delta: float) -> void:
 			var turn_rate := 2.3 if enemy.crawling else 4.0
 			enemy.rotation.y = rotate_toward(enemy.rotation.y, facing, delta * turn_rate)
 		var forward := -enemy.basis.z.normalized()
-		var faces_player := distance <= 0.001 or forward.dot(offset / distance) >= 0.965
+		var faces_player := (distance <= 0.001 or forward.dot(offset / distance) >= 0.965) and (not city or distance>attack_reach or Avenue.clear(enemy.position,here))
 		if enemy.leap_prep<=0.0 and enemy.leap_timer <= 0.0 and distance <= attack_reach and faces_player and enemy.attack_cooldown <= 0.0 and enemy.stagger <= 0.0:
 			_begin_enemy_swing(enemy)
 			continue
@@ -3764,7 +3814,7 @@ func _move_enemies(delta: float) -> void:
 		var jumping := false
 		if enemy.leaper and not enemy.crawling:
 			enemy.leap_cooldown = maxf(0.0,enemy.leap_cooldown-delta)
-			if enemy.leap_timer==0.0 and enemy.leap_prep==0.0 and enemy.leap_cooldown==0.0 and enemy.stagger==0.0 and distance>2.4 and distance<8.0 and forward.dot(offset.normalized())>0.84 and (not glacier or Glacier.clear(enemy.position,here)):
+			if enemy.leap_timer==0.0 and enemy.leap_prep==0.0 and enemy.leap_cooldown==0.0 and enemy.stagger==0.0 and distance>2.4 and distance<8.0 and forward.dot(offset.normalized())>0.84 and (not city or Avenue.clear(enemy.position,here)) and (not glacier or Glacier.clear(enemy.position,here)):
 				enemy.leap_prep = 0.34
 				enemy.leap_heading = offset.slide(Vector3.UP).normalized()
 				enemy.leap_speed = minf(distance,4.3)/0.58
@@ -3788,7 +3838,7 @@ func _move_enemies(delta: float) -> void:
 				_move_in_arena(enemy,enemy.leap_heading*enemy.leap_speed*flight_step,0.4)
 				if enemy.leap_timer==0.0:
 					landing_fx.impact(enemy.position)
-					projectile_fx.surface_impact(enemy.position, Vector3.UP, &"earth", false, frost or tower or glacier or map_id=="citadel")
+					projectile_fx.surface_impact(enemy.position, Vector3.UP, &"earth", false, frost or tower or glacier or city or map_id=="citadel")
 					casings.step_on(enemy.position,enemy.leap_heading)
 					enemy.attack_cooldown = 0.48
 					if enemy.position.distance_squared_to(here)<0.85*0.85:
@@ -3897,6 +3947,7 @@ func _enemy_hands(enemy: Fighter) -> PackedVector3Array:
 
 
 func _check_enemy_contact(enemy: Fighter, previous: float, hands_now: PackedVector3Array) -> void:
+	if city and not Avenue.clear(enemy.position,player.position):return
 	var span := enemy.swing_time - previous
 	if span <= 0.0:
 		return
@@ -4545,7 +4596,7 @@ func _foot_contact(at: Vector3, is_player: bool, actor_id := 0) -> void:
 		return
 	if not is_player:
 		casings.step_on(at, at.direction_to(player.global_position).slide(Vector3.UP).normalized())
-	var surface := &"earth" if grove or map_id=="oasis" else (&"gravel" if frost or tower or glacier or map_id=="citadel" else projectile_surfaces.step_at(at))
+	var surface := &"earth" if grove or map_id=="oasis" else (&"gravel" if frost or tower or glacier or city or map_id=="citadel" else projectile_surfaces.step_at(at))
 	if _on_body(at):
 		surface = &"body"
 	elif projectile_fx.wet_at(at):
@@ -4768,8 +4819,8 @@ func _update_hunt_arrow() -> void:
 	for group in [enemies, creatures.living]:
 		for enemy: Node3D in group:
 			var pixel := camera.unproject_position(enemy.position + Vector3.UP)
-			if (glacier and not Glacier.clear(player.position,enemy.position)) or (tower and not Tower.clear(player.position,enemy.position)):
-				var waypoint := Glacier.waypoint(player.position,enemy.position) if glacier else Tower.waypoint(player.position,enemy.position)
+			if (city and not Avenue.clear(player.position,enemy.position)) or (glacier and not Glacier.clear(player.position,enemy.position)) or (tower and not Tower.clear(player.position,enemy.position)):
+				var waypoint := Avenue.waypoint(player.position,enemy.position) if city else (Glacier.waypoint(player.position,enemy.position) if glacier else Tower.waypoint(player.position,enemy.position))
 				pixel = center + (camera.unproject_position(waypoint)-camera.unproject_position(player.position)).normalized()*screen.length()
 			if Rect2(Vector2.ZERO, screen).has_point(pixel):
 				continue
@@ -4967,7 +5018,7 @@ func _play_impact(at: Vector3, pellet_count: int, head: bool) -> void:
 
 func _on_casing_contact(at: Vector3, rifle: bool, strength: float) -> void:
 	var distance := at.distance_to(player.global_position)
-	var hard := tower or glacier or projectile_surfaces.step_at(at) != &"earth"
+	var hard := tower or city or glacier or projectile_surfaces.step_at(at) != &"earth"
 	casing_audio.play_contact(camera.unproject_position(at), distance, rifle, hard, strength)
 
 

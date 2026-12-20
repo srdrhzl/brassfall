@@ -3,6 +3,7 @@ extends RefCounted
 ## condition: ordinary enemy accounting, death, scoring and Second Pulse still apply.
 
 const Survival := preload("res://game/survival.gd")
+const Mutant37 := preload("res://game/mutant37.gd")
 enum Role { SCREAMER, HEAVY, MOTHER, STALKER, ALPHA, COLLECTOR }
 enum Phase { PURSUIT, WARNING, RECOVERY }
 
@@ -24,6 +25,7 @@ const TERRAIN := {
 	"oasis": ["GÜNEŞ VAHASI", 0.92, 3.9, 1.0],
 	"tower": ["ZİRVE KULESİ", 0.90, 4.0, 1.0],
 	"glacier": ["BUZUL GEÇİDİ", 0.85, 4.0, 1.0],
+	"city": ["KENT MEYDANI", 1.0, 3.9, 1.0],
 }
 const ARRIVAL := 15.0
 const WINDUP := 1.35
@@ -45,8 +47,8 @@ var _rim: MeshInstance3D
 var _timer: MeshInstance3D
 var _tag: Label3D
 var _crest: Node3D
-var _growth: BoneAttachment3D
-var _shell: StandardMaterial3D
+var _growth: MeshInstance3D
+var _shell: ShaderMaterial
 var _readout := ""
 var _blessed: Array[Dictionary] = []
 var _drained := {}
@@ -56,6 +58,7 @@ var _enraged := false
 
 func setup(run) -> void:
 	_disarm()
+	Mutant37.prewarm()
 	_ready = run.mode == "survival"
 	_wave = 0
 	_terrain = TERRAIN.get(run.map_id, TERRAIN.grove)
@@ -79,12 +82,14 @@ func spawn_if_due(run) -> bool:
 	var direction: Vector3 = run.player.position - actor.position
 	if run.map_id == "glacier":
 		direction = run.Glacier.waypoint(actor.position, run.player.position) - actor.position
+	elif run.map_id == "city":
+		direction = run.Avenue.waypoint(actor.position, run.player.position) - actor.position
 	actor.rotation.y = atan2(-direction.x, -direction.z)
 	actor.pose_phase = run.wave_spawned % 12
 	actor.giant = true # No instant defeats or duplicate boss from Second Pulse.
 	actor.bulk = float(profile[4])
 	actor.scale = Vector3.ONE * actor.bulk
-	if run.map_id == "glacier":
+	if run.map_id in ["glacier", "city"]:
 		actor.reset_physics_interpolation()
 	actor.pace = float(profile[6]) * float(_terrain[3])
 	max_hp = run._walker_health() * int(profile[5])
@@ -127,65 +132,12 @@ func spawn_if_due(run) -> bool:
 	return true
 
 
-# A single rigid surface on the upper spine: vocal sacs, armor, eggs,
-# paired fins, a narrow mane or a full fan. It follows the live mocap pose.
+# Body growths share the actor's skinned bind pose. Only vascular streaks
+# flash during the attack cue. Keep tissue on the corpse after defeat.
 func _carapace(skeleton: Skeleton3D) -> void:
-	if not is_instance_valid(skeleton) or skeleton.find_bone("Spine2") < 0:
-		return
-	_growth = BoneAttachment3D.new()
-	_growth.name = "LeaderGrowth"
-	skeleton.add_child(_growth)
-	_growth.bone_name = "Spine2"
-	var bulb := SphereMesh.new()
-	bulb.radial_segments = 10
-	bulb.rings = 5
-	var spike := CylinderMesh.new()
-	spike.radial_segments = 8
-	spike.rings = 1
-	spike.top_radius = 0.015
-	spike.bottom_radius = 0.5
-	spike.height = 1.0
-	var surface := SurfaceTool.new()
-	var lobes: int = [2, 3, 5, 2, 5, 9][role]
-	for i in lobes:
-		var t := 2.0 * float(i) / (lobes - 1) - 1.0
-		var shape: Mesh = bulb
-		var center := Vector3(t * 0.18, 0.12, -0.13)
-		var size := Vector3(0.23, 0.27, 0.22)
-		var angle := Vector3(-0.48, 0.0, -t * 0.52)
-		match role:
-			Role.HEAVY:
-				size = Vector3(0.34, 0.25, 0.39)
-				center.x *= 1.32
-			Role.MOTHER:
-				center.y += 0.12 * (i % 2)
-				center.z -= 0.09 * (1 - i % 2)
-				size = Vector3(0.19, 0.23, 0.18)
-			Role.STALKER, Role.ALPHA, Role.COLLECTOR:
-				shape = spike
-				size = Vector3(0.14, 0.49 - absf(t) * 0.11, 0.15)
-				center.y += 0.08
-				center.z -= 0.07
-				if role == Role.STALKER:
-					size.y = 0.53
-					angle.z = -t * 0.86
-				elif role == Role.COLLECTOR:
-					size.y = 0.58 - 0.13 * (i % 2)
-					angle.z = -t * 1.31
-					center.x *= 1.45
-		var basis := Basis.from_euler(angle) * Basis.from_scale(size)
-		surface.append_from(shape, 0, Transform3D(basis, center))
-	_shell = StandardMaterial3D.new()
-	_shell.albedo_color = _ink.darkened(0.5)
-	_shell.roughness = 0.62
-	_shell.emission_enabled = true
-	_shell.emission = _ink
-	_shell.emission_energy_multiplier = 0.14
-	surface.set_material(_shell)
-	var instance := MeshInstance3D.new()
-	instance.mesh = surface.commit()
-	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_growth.add_child(instance)
+	_growth = Mutant37.actor(skeleton, role, _ink)
+	if is_instance_valid(_growth):
+		_shell = _growth.material_override as ShaderMaterial
 
 
 func _circle(parent: Node3D, color: Color, radius: float, width: float) -> MeshInstance3D:
@@ -235,10 +187,10 @@ func advance(run, delta: float) -> void:
 	if phase == Phase.WARNING:
 		_timer.scale = _rim.scale * clampf(_left / WINDUP, 0.04, 1.0)
 		if _shell:
-			_shell.emission_energy_multiplier = 0.25 + 0.95 * (1.0 - _left / WINDUP)
+			_shell.set_shader_parameter("pulse", 0.23 + 0.92 * (1.0 - _left / WINDUP))
 		if _left <= 0:
 			if _shell:
-				_shell.emission_energy_multiplier = 0.14
+				_shell.set_shader_parameter("pulse", 0.0)
 			phase = Phase.RECOVERY
 			_left = float(_terrain[2]) * (0.63 if _enraged else 1.0)
 			_cue.hide()
@@ -283,6 +235,11 @@ func _flank(run) -> Vector3:
 	for i in 6:
 		var turn := (PI * 0.53 + floori(i / 2.0) * 0.56) * (-1 if (i + _casts) % 2 else 1)
 		var spot: Vector3 = run.player.position + heading.rotated(Vector3.UP, turn) * 4.8
+		if run.map_id == "city":
+			# Do not jump across a car or clip the corner of a building.
+			if _city_landing(run, spot):
+				return spot
+			continue
 		if run.map_id == "glacier" and (not run.Glacier.inside(spot, 0.85) or not run.Glacier.clear(target.position, spot)):
 			continue
 		if run.map_id == "tower" and not run.Tower.inside(spot, 0.85):
@@ -291,6 +248,11 @@ func _flank(run) -> Vector3:
 			continue
 		if run.can_reach_pickup(spot) and (run.world == null or run.world.clear_at(spot, 0.65)):
 			return spot
+	if run.map_id == "city":
+		var path: Vector3 = run.Avenue.waypoint(target.position, run.player.position)
+		var approach: Vector3 = run.Avenue.step(target.position, target.position.move_toward(path, 4.8))
+		if _city_landing(run, approach) and approach.distance_squared_to(target.position) > 1.:
+			return approach
 	if run.map_id == "tower":
 		# Switch directions on the balcony without ever jumping into the shaft.
 		var here: Vector3 = run.player.position.slide(Vector3.UP)
@@ -306,6 +268,10 @@ func _flank(run) -> Vector3:
 		if not inward.is_zero_approx() and run.court.inside(fallback, 0.85) and run.can_reach_pickup(fallback):
 			return fallback
 	return Vector3.INF
+
+
+func _city_landing(run, at: Vector3) -> bool:
+	return run.Avenue.inside(at, 0.85) and run.Avenue.clear(target.position, at) and run.Avenue.step(target.position, at).is_equal_approx(at)
 
 
 func _resolve(run) -> void:
@@ -331,6 +297,8 @@ func _resolve(run) -> void:
 		Role.STALKER:
 			# Knockback during the warning can invalidate the original corridor.
 			if run.map_id == "glacier" and (not run.Glacier.inside(at, 0.85) or not run.Glacier.clear(target.position, at)):
+				return
+			if run.map_id == "city" and not _city_landing(run, at):
 				return
 			if run.world == null or run.world.clear_at(at, 0.65):
 				run._ring(target.position, _ink, 1.4, 0.31)
@@ -380,6 +348,12 @@ func _brood(run, at: Vector3, radius: float) -> void:
 			spot = run._offscreen_point()
 			if not run.Glacier.inside(spot):
 				continue
+		elif run.map_id == "city":
+			# Route each new child down a lane rather than placing one
+			# behind the kerb or in a parked car at the side of the mother.
+			spot = run._offscreen_point()
+			if not run.Avenue.inside(spot, 0.4):
+				continue
 		elif run.map_id == "tower" and not run.Tower.inside(spot, 0.4):
 			var lane := clampf(at.length(), 11.2, 18.2)
 			spot = at.normalized().rotated(Vector3.UP, radius * signum / lane) * lane
@@ -387,7 +361,7 @@ func _brood(run, at: Vector3, radius: float) -> void:
 				continue
 		if run.map_id in ["citadel", "oasis"] and not run.court.inside(spot, 0.4):
 			continue
-		if spot.distance_squared_to(run.player.position) < 2.0 or (run.map_id != "glacier" and not run.can_reach_pickup(spot)):
+		if spot.distance_squared_to(run.player.position) < 2.0 or (run.map_id not in ["glacier", "city"] and not run.can_reach_pickup(spot)):
 			continue
 		var child = run._create_fighter(false)
 		child.position = spot
@@ -400,6 +374,10 @@ func _brood(run, at: Vector3, radius: float) -> void:
 		if run.map_id == "glacier":
 			var direction: Vector3 = run.Glacier.waypoint(spot, run.player.position) - spot
 			child.rotation.y = atan2(-direction.x, -direction.z)
+		elif run.map_id == "city":
+			var lane_direction: Vector3 = run.Avenue.waypoint(spot, run.player.position) - spot
+			child.rotation.y = atan2(-lane_direction.x, -lane_direction.z)
+		if run.map_id in ["glacier", "city"]:
 			child.reset_physics_interpolation()
 		run.enemies.append(child)
 		run.wave_spawned += 1
@@ -434,7 +412,9 @@ func _unrally() -> void:
 func _disarm() -> void:
 	_unrally()
 	_drained.clear()
-	for node in [_tag, _crest, _cue, _growth]:
+	if _shell:
+		_shell.set_shader_parameter("pulse", 0.0)
+	for node in [_tag, _crest, _cue]:
 		if is_instance_valid(node):
 			node.hide()
 			node.queue_free()

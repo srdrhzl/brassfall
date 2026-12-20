@@ -269,8 +269,8 @@ func warm_nodes(at: Vector3) -> Array[Node]:
 
 ## A token rises out of a flash at `at`.
 func spawn(kind: int, at: Vector3) -> void:
-	# Direct grants also need a walkable approach across the ice.
-	if run.glacier and (not at.is_finite() or not run.can_reach_pickup(at)):
+	# Direct grants also need a walkable approach, including behind parked cars.
+	if (run.glacier or run.city) and (not at.is_finite() or not run.can_reach_pickup(at)):
 		return
 	var token := Node3D.new()
 	token.name = "Power-up " + IDS[kind]
@@ -364,7 +364,8 @@ func _tend_tokens(delta: float) -> void:
 			token.visible = fposmod(age * (6.0 if remaining > 0.6 else 12.0), 1.0) < 0.62
 		var reach := Vector2(hero.x - token.global_position.x, hero.z - token.global_position.z).length()
 		if (age >= 0.25 and reach < PICK_REACH and run.player.hp > 0
-				and (not run.glacier or run.Glacier.clear(hero, token.global_position))):
+				and (not run.glacier or run.Glacier.clear(hero, token.global_position))
+				and (not run.city or run.Avenue.clear(hero, token.global_position))):
 			tokens.erase(entry)
 			token.queue_free()
 			_activate(int(entry.kind))
@@ -637,9 +638,22 @@ func _shell_target() -> Vector3:
 		if run.glacier:
 			var reach := rng.randf_range(8.0, 12.0)
 			return run.Glacier.open_spot(hero, reach, angle, 0.8, Vector3.INF, SHELL_RADIUS + 1.8)
+		if run.city:
+			# Find a clear strip of asphalt. Skip a shell rather than slide a
+			# distant point back into the player's blast radius at a corner.
+			for radius in [rng.randf_range(8.0, 12.0), 6.0]:
+				for i in 16:
+					var spot := hero + Vector3.RIGHT.rotated(Vector3.UP, angle + TAU * i / 16.0) * float(radius)
+					if run.Avenue.inside(spot, 0.8) and run.Avenue.clear(hero, spot):
+						return spot.slide(Vector3.UP)
+			return Vector3.INF
 		return hero + Vector3(cos(angle), 0.0, sin(angle)) * rng.randf_range(7.0, 12.0)
 	var pick: Vector3 = candidates[rng.randi_range(0, candidates.size() - 1)]
 	var aim := Vector3(pick.x, 0.0, pick.z) + Vector3(rng.randf_range(-0.6, 0.6), 0.0, rng.randf_range(-0.6, 0.6))
+	if run.city:
+		aim = run.Avenue.step(pick.slide(Vector3.UP), aim)
+		if aim.distance_to(hero) <= SHELL_RADIUS + 1.6:
+			return pick.slide(Vector3.UP)
 	if run.glacier:
 		# Keep scatter on the same side of the ridge as the selected enemy.
 		aim = run.Glacier.step(pick, aim)

@@ -42,7 +42,7 @@ var gait_time := 0.0
 var gait_bones := PackedInt32Array()
 var gait_rest: Array[Quaternion] = []
 var leaping_form := false
-static var spine_plate: SphereMesh
+static var cinder_skin := {}
 static var hand_claws: ArrayMesh
 static var back_claws: ArrayMesh
 var missing_parts := {}
@@ -317,54 +317,66 @@ func locomote(state: StringName, speed: float, delta: float, per_frame := false)
 
 
 func make_leaper() -> void:
-	leaping_form = true
-	scale *= Vector3(1.17,0.78,1.16)
-	if spine_plate == null:
-		spine_plate = SphereMesh.new()
-		spine_plate.radial_segments = 10
-		spine_plate.rings = 5
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color("#454337")
-		mat.roughness = 0.78
-		spine_plate.material = mat
-	for bone in ["Spine2","LeftArm","RightArm"]:
-		var anchor := BoneAttachment3D.new()
+	if leaping_form:return
+	leaping_form=true
+	scale*=Vector3(1.17,.78,1.16)
+	var material:=outfit.get_surface_override_material(0) as ShaderMaterial
+	if material!=null:
+		if not cinder_skin.has(material):
+			var ash:=material.duplicate() as ShaderMaterial
+			ash.set_shader_parameter(&"ember37",true)
+			cinder_skin[material]=ash
+		outfit.set_surface_override_material(0,cinder_skin[material])
+	# Each articulated cluster costs a single surface. The scorched neck and
+	# shoulders now follow the full body skin, without rigid floating plates.
+	if hand_claws==null:
+		hand_claws=_talons37(false)
+		back_claws=_talons37(true)
+	for bone_name in ["LeftHand","RightHand","Spine2"]:
+		var anchor:=BoneAttachment3D.new()
 		skeleton.add_child(anchor)
-		anchor.bone_name = bone
-		var plate := MeshInstance3D.new()
-		anchor.add_child(plate)
-		plate.mesh = spine_plate
-		plate.scale = Vector3(0.43,0.26,0.35) if bone=="Spine2" else Vector3(0.22,0.27,0.20)
+		anchor.bone_name=bone_name
+		var keratin:=MeshInstance3D.new()
+		keratin.mesh=back_claws if bone_name=="Spine2" else hand_claws
+		anchor.add_child(keratin)
 
-	if hand_claws == null:
-		var talon := CylinderMesh.new()
-		talon.top_radius = 0.005
-		talon.bottom_radius = 0.045
-		talon.height = 0.25
-		talon.radial_segments = 7
-		talon.rings = 1
-		talon.material = spine_plate.material
-		hand_claws = _claw_cluster(talon, false)
-		back_claws = _claw_cluster(talon, true)
-	for bone_name in ["LeftHand", "RightHand", "Spine2"]:
-		var anchor := BoneAttachment3D.new()
-		skeleton.add_child(anchor)
-		anchor.bone_name = bone_name
-		var cluster := MeshInstance3D.new()
-		cluster.mesh = back_claws if bone_name == "Spine2" else hand_claws
-		anchor.add_child(cluster)
+static func _talons37(back:bool)->ArrayMesh:
+	var surf:=SurfaceTool.new()
+	surf.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var count:=7 if back else 4
+	var offset:float=(count-1)*.5
+	for k in count:
+		var i:=k-offset
+		var ratio:=absf(i)/offset
+		var root:=Vector3(i*.051,.046-.015*ratio,-.080) if back else Vector3(i*.026,.074,.015)
+		var length:=.192-.068*ratio+.019*sin(k*4.16) if back else .168-.025*ratio
+		var rad:=.039-.014*ratio if back else .016
+		var base:=k*7*8
+		for n in 7:
+			var t:=float(n)/6.
+			var tilt:=t*t
+			var center:=Vector3(i*.018*t,t*.52-tilt*.29,-t*.82) if back else Vector3(i*.102*t,t*.93,t*.14+tilt*.44)
+			var width:=rad*pow(1.-t*.994,.81)*([.86,1.14,.95,1.,.92,1.,.31][n] as float)
+			for j in 8:
+				var a:=j*TAU/8.
+				var r:=width*(1. if j%2==0 else .87)
+				var edge:=Vector3(cos(a),sin(a),sin(a)*.29) if back else Vector3(cos(a),-sin(a)*.33,sin(a)*.81)
+				var col:=Color("492424").lerp(Color("1c1516"),minf(1.,t*1.88)).lerp(Color("c8ab80"),smoothstep(.49,1.,t))
+				if back and n==1:col=Color("cd5b28")
+				surf.set_color(col)
+				surf.add_vertex(root+center*length+edge*r)
+				if n==0:continue
+				var v:=base+n*8+j
+				var w:=base+n*8+(j+1)%8
+				for id in [v-8,v,w,w,w-8,v-8]:surf.add_index(id)
+	surf.generate_normals()
+	var mat:=StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo=true
+	mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+	mat.roughness=.47
+	surf.set_material(mat)
+	return surf.commit()
 
-
-# All three claws on a bone share one material and transform rigidly together.
-# Keep the same geometry and shadows while submitting one surface per anchor.
-static func _claw_cluster(talon: CylinderMesh, back: bool) -> ArrayMesh:
-	var tool := SurfaceTool.new()
-	for k in range(-1, 2):
-		var offset := Vector3(k * 0.13, 0.15, -0.11) if back else Vector3(k * 0.048, 0.10, 0.055)
-		var angles := Vector3(-0.54 if back else 0.60, 0.0, -k * 0.22)
-		tool.append_from(talon, 0, Transform3D(Basis.from_euler(angles), offset))
-	tool.set_material(talon.material)
-	return tool.commit()
 
 
 func _shape_gait(state: StringName,speed: float,delta: float) -> void:

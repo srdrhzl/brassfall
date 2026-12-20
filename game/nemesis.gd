@@ -92,6 +92,8 @@ func spawn_if_due(run) -> bool:
 	var enemy = run._create_fighter(bool(_pending.officer), false, int(_pending.body))
 	enemy.position = run._offscreen_point()
 	var offset: Vector3 = run.player.position - enemy.position
+	if run.city:
+		offset = run.Avenue.waypoint(enemy.position, run.player.position) - enemy.position
 	enemy.rotation.y = atan2(-offset.x, -offset.z)
 	enemy.pose_phase = run.wave_spawned % 12
 	enemy.gait = run.random.randf_range(0.0, TAU)
@@ -111,7 +113,7 @@ func spawn_if_due(run) -> bool:
 			enemy.zombie_rig.set_limb_lost(run._leg_part(enemy.missing_leg))
 	enemy.pace = float(_pending.pace)
 	enemy.hp = ceili(enemy.hp * 1.25)
-	if run.glacier: enemy.reset_physics_interpolation()
+	if run.glacier or run.city: enemy.reset_physics_interpolation()
 	run.enemies.append(enemy)
 	run.wave_spawned += 1
 	target = enemy

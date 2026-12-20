@@ -1,14 +1,14 @@
 extends RefCounted
-## Turned soldiers and security guards carry the bonus weapons. Their kit is built in code
-## and hung on the zombie skeleton: a combat helmet and plate carrier with a spare rocket for
-## the soldier, a cap and a reflective vest with grenades for the guard, and the weapon itself
-## in the right hand.
+## Each carrier wears a fitted kit on the infected skeleton. A weapon remains
+## independent of the outfit so it can be disarmed and used by the survivor.
 
 const RPG7 := preload("res://game/rpg7.gd")
 const Grenade := preload("res://game/grenade.gd")
 const HeavyWeapons := preload("res://game/heavy_weapons.gd")
 
 const Flame36 := preload("res://game/flame36.gd")
+const Kit := preload("res://game/kit37.gd")
+const Role := Kit.Role
 enum Kind { NONE, ROCKET, GRENADE, M4A1, UZI, HMG, FLAME, DRAGON, SCOUT, SWAT, AK }
 
 const NAMES := ["", "ASKER · RPG-7", "İKMALCİ · EL BOMBASI", "ASKER · M4A1 + T40", "GÜVENLİK · ÇİFT UZİ", "AĞIR PİYADE · MAKİNELİ",
@@ -61,13 +61,7 @@ static func equip(rig: Node3D, kind: int) -> Node3D:
 	var front: float = torso.front
 	var back: float = torso.back
 	var middle: Vector3 = torso.center
-	var soldier := kind not in [Kind.UZI, Kind.GRENADE]
-	var style := int(rig.get("body_type"))
-	if soldier:
-		_place(head, _copy("helmet %d" % style, _helmet.bind(skull.radii)), skull.center, BODY_SCALE)
-		_place(chest, _copy("soldier vest %d" % style, _vest.bind(torso, true)), Vector3.ZERO, BODY_SCALE)
-		var strap := _copy("webbing %d" % kind, _webbing.bind(kind))
-		_place(chest, strap, Vector3(middle.x,-0.114,middle.z-front-0.045), BODY_SCALE)
+	_dress(rig,skeleton,head,chest,skull,torso,_role(kind),kind==Kind.HMG)
 	if kind == Kind.ROCKET:
 		var spare := Node3D.new()
 		spare.name = "Spare rocket"
@@ -75,39 +69,105 @@ static func equip(rig: Node3D, kind: int) -> Node3D:
 		round.position.z = 0.54
 		spare.add_child(round)
 		_settle(chest, spare, Transform3D(UPRIGHT * Basis(Vector3.FORWARD, 0.5) * Basis(Vector3.RIGHT, PI * 0.5), UPRIGHT * Vector3(middle.x - 0.03, 0.02, middle.z + back + 0.06)), BODY_SCALE)
-	if not soldier:
-		_place(head, _copy("cap %d" % style, _cap.bind(skull.radii)), skull.center, BODY_SCALE)
-		_place(chest, _copy("guard vest %d" % style, _vest.bind(torso, false)), Vector3.ZERO, BODY_SCALE)
 	if kind == Kind.GRENADE:
 		for x in [-0.065, 0.06]:
 			var spare := _copy("grenade", Grenade.build)
 			_settle(chest, spare, Transform3D(UPRIGHT, UPRIGHT * Vector3(middle.x + x, -0.2, middle.z - front - 0.045)), BODY_SCALE)
-	if kind in [Kind.FLAME, Kind.DRAGON, Kind.SCOUT, Kind.SWAT, Kind.HMG, Kind.GRENADE]:
+	if kind in [Kind.FLAME, Kind.DRAGON, Kind.HMG]:
 		var chest_origin := Vector3(middle.x, -0.1, middle.z + back + 0.044)
 		_place(chest, _copy("pack %d" % kind, _pack.bind(kind)), chest_origin, BODY_SCALE)
-		if kind != Kind.GRENADE:
-			var face := _copy("face %d" % kind, _face.bind(kind))
-			_place(head, face, skull.center + Vector3(0, 0, -float(skull.radii.z) - 0.026), BODY_SCALE)
 	var weapon := build_weapon(kind)
 	weapon.name = "Carried"
 	_settle(hand, weapon, hold_grenade if kind in [Kind.GRENADE, Kind.DRAGON] else hold_rocket, WEAPON_SCALE)
 	if kind == Kind.SWAT:
 		# The infected swings its gun freely. Suspend the shield from its
 		# off-side shoulder so the plate cannot swing through the floor.
-		var shield := weapon.get_node(^"SWAT/Shield") as Node3D
+		var shield := weapon.get_node(^"SWAT/Shield") as MeshInstance3D
 		weapon.set_meta(&"carried_shield", weakref(shield))
-		var axes := UPRIGHT * Basis(Vector3.UP,0.20)
-		_settle(chest, shield, Transform3D(axes, UPRIGHT * Vector3(middle.x + 0.15, -0.07, middle.z - front - 0.333)), BODY_SCALE)
+		shield.set_meta(&"clean_finish",shield.material_override)
+		shield.material_override=Kit.field_finish
+		shield.add_child(_panel("harness",Role.POLICE))
+		# Hinge the carrier plate at the upper edge. Its lower half stands
+		# forward of the swaying hands and stock even when the spine curls.
+		var plate:=Basis(Vector3.UP,.07)*Basis(Vector3.RIGHT,.39)
+		var hinge:=Vector3(-.244,.163,.215)
+		var gap:=.241 if int(rig.get("body_type"))==2 else .207
+		var anchor:=Vector3(middle.x-.060,.093,middle.z-front-gap)
+		_settle(chest,shield,Transform3D(UPRIGHT*plate,UPRIGHT*(anchor-plate*hinge)),BODY_SCALE)
 	return weapon
+
+
+static func _role(kind:int)->int:
+	match kind:
+		Kind.GRENADE:return Role.RESCUE
+		Kind.SWAT:return Role.POLICE
+		Kind.SCOUT:return Role.SCOUT
+		Kind.FLAME,Kind.DRAGON:return Role.FIRE
+		Kind.UZI:return Role.SECURITY
+	return Role.FIELD
+
+
+static func _panel(piece:String,role:int)->Node3D:
+	var key:="%s37 %d"%[piece,role]
+	if not _templates.has(key):
+		var build:=Kit.new()
+		_templates[key]=build.call(piece,role)
+	return (_templates[key] as Node3D).duplicate()
+
+
+static func _dress(rig:Node3D,skeleton:Skeleton3D,head:Node3D,chest:Node3D,skull:Dictionary,torso:Dictionary,role:int,heavy:bool)->void:
+	var style:=int(rig.get("body_type"))
+	var broad:=style==2
+	if role==Role.SECURITY:
+		_place(head,_copy("cap %d"%style,_cap.bind(skull.radii)),skull.center,BODY_SCALE)
+	else:
+		var hat:=_panel("helmet",role)
+		var size:Vector3=skull.radii
+		_place(head,hat,skull.center,BODY_SCALE)
+		hat.scale*=Vector3((size.x+.031)/.096,(size.y+.041)/.098,(maxf(size.z,.083)+.027)/.115)
+	var coat:=_panel("vest",role)
+	var center:Vector3=torso.center
+	var depth:float=(torso.front+torso.back)*.5
+	_place(chest,coat,center+Vector3(0,.016,(torso.back-torso.front)*.5),BODY_SCALE)
+	coat.scale*=Vector3(1.53 if broad else 1.,1.05,(depth+.029)/.127)
+	if heavy:role=Role.POLICE
+	if role not in [Role.SCOUT,Role.POLICE,Role.RESCUE] or style not in [0,1,2]:return
+	# Bone axes on the T-pose mannequin differ from each imported body's skin
+	# bind poses. Centres below were measured from vertices with >27% weight
+	# on the bone at 70 mm below the joint (woman, lean, heavy). Each pair
+	# stores x and z in the joint's local upright frame, left then right.
+	var arm_centres:Vector4=[Vector4(.032,.072,-.039,.068),Vector4(.020,.019,-.033,.022),Vector4(.009,.129,-.020,.124)][style]
+	var leg_centres:Vector4=[Vector4(-.010,.087,-.001,.085),Vector4(-.008,.040,.011,.044),Vector4(-.025,.147,.004,.144)][style]
+	for side:int in [-1,1]:
+		var at:=0 if side<0 else 2
+		var arm:=attach(skeleton,"RightArm" if side==1 else "LeftArm")
+		var leg:=attach(skeleton,"RightLeg" if side==1 else "LeftLeg")
+		if arm!=null:
+			var sleeve:=_panel("sleeve",role)
+			var axes:=Basis(-Vector3.BACK,Vector3.RIGHT*side,Vector3.DOWN*side)
+			var offset:=Vector3(arm_centres[at],0.,arm_centres[at+1])
+			_settle(arm,sleeve,Transform3D(axes,axes*offset),BODY_SCALE)
+			sleeve.scale*=Vector3(1.24,1.06,1.69) if broad else Vector3(.91,.91,1.)
+		if leg!=null:
+			var knee:=_panel("knee",role)
+			var axes:=Basis(Vector3.BACK,Vector3.LEFT*side,Vector3.DOWN*side)
+			var offset:=Vector3(leg_centres[at],0. if role==Role.RESCUE else .055,leg_centres[at+1])
+			_settle(leg,knee,Transform3D(axes,axes*offset),BODY_SCALE)
+			knee.scale*=Vector3(1.28,1.,1.52) if broad else Vector3(.99,.94,1.06)
 
 
 # Place the separated plate flat under the carbine before the drop settles.
 static func release_shield(weapon: Node3D) -> void:
 	if not is_instance_valid(weapon) or not weapon.has_meta(&"carried_shield"):
 		return
-	var shield := (weapon.get_meta(&"carried_shield") as WeakRef).get_ref() as Node3D
+	var shield := (weapon.get_meta(&"carried_shield") as WeakRef).get_ref() as MeshInstance3D
 	weapon.remove_meta(&"carried_shield")
 	if is_instance_valid(shield):
+		var mount:=shield.get_node_or_null(^"Carrier harness")
+		if mount!=null:mount.free()
+		if shield.has_meta(&"clean_finish"):
+			shield.material_override=shield.get_meta(&"clean_finish")
+			shield.remove_meta(&"clean_finish")
 		shield.reparent(weapon.get_node(^"SWAT"), false)
 		shield.transform = SHIELD_AT_REST
 
@@ -124,12 +184,15 @@ static func build_weapon(kind: int) -> Node3D:
 static func prewarm() -> void:
 	for kind in ORDER:
 		_copy("weapon %d" % kind, _make_weapon.bind(kind)).free()
-		if kind not in [Kind.UZI, Kind.GRENADE]:
-			_copy("webbing %d" % kind, _webbing.bind(kind)).free()
-	for kind in [Kind.FLAME, Kind.DRAGON, Kind.SCOUT, Kind.SWAT, Kind.HMG, Kind.GRENADE]:
+	for role:int in Role.values():
+		_panel("vest",role).free()
+		if role==Role.POLICE:_panel("harness",role).free()
+		if role!=Role.SECURITY:_panel("helmet",role).free()
+		if role in [Role.SCOUT,Role.POLICE,Role.RESCUE]:
+			_panel("sleeve",role).free()
+			_panel("knee",role).free()
+	for kind in [Kind.FLAME, Kind.DRAGON, Kind.HMG]:
 		_copy("pack %d" % kind, _pack.bind(kind)).free()
-		if kind != Kind.GRENADE:
-			_copy("face %d" % kind, _face.bind(kind)).free()
 	_copy("elite", _elite).free()
 	_copy("spare rocket", RPG7.rocket.bind(true)).free()
 	_copy("grenade", Grenade.build).free()
@@ -369,42 +432,6 @@ static func _settle(bone: Node3D, kit: Node3D, local: Transform3D, scale: float)
 	kit.global_transform = Transform3D((axes * local.basis).orthonormalized().scaled_local(Vector3.ONE * scale), frame.origin + axes * (local.origin * scale))
 
 
-static func _helmet(skull: Vector3) -> Node3D:
-	var root := Node3D.new()
-	root.name = "Helmet"
-	var shell := SphereMesh.new()
-	shell.radius = 0.128
-	# A hemisphere's height is already measured from its visor to its crown.
-	shell.height = 0.136
-	shell.is_hemisphere = true
-	shell.radial_segments = 28
-	shell.rings = 10
-	var dome := _mesh(root, shell, material(&"helmet"))
-	var fitted := (skull + Vector3(0.024, 0.026, 0.026)) / 0.128
-	dome.scale = fitted
-	var rim := TorusMesh.new()
-	rim.inner_radius = 0.118
-	rim.outer_radius = 0.140
-	rim.rings = 28
-	rim.ring_segments = 8
-	var brim := _mesh(root, rim, material(&"helmet"))
-	brim.scale = Vector3(fitted.x * 0.97, 0.32, fitted.z * 0.97)
-	# A band around the cover, the night-vision plate at the front and the chin strap.
-	var band := TorusMesh.new()
-	band.inner_radius = 0.112
-	band.outer_radius = 0.124
-	band.rings = 28
-	band.ring_segments = 6
-	var strap := _mesh(root, band, material(&"strap"))
-	strap.position.y = fitted.y * 0.128 * 0.36
-	strap.scale = Vector3(fitted.x * 0.985, 0.5, fitted.z * 0.985)
-	_box(root, Vector3(0.0, fitted.y * 0.128 * 0.55, -fitted.z * 0.128 * 0.86), Vector3(0.05, 0.034, 0.012), material(&"metal"))
-	for x in [-fitted.x * 0.128 * 0.86, fitted.x * 0.128 * 0.86]:
-		var side := _box(root, Vector3(x, -0.045, 0.0), Vector3(0.012, 0.10, 0.018), material(&"strap"))
-		side.rotation.z = signf(x) * 0.18
-	return root
-
-
 static func _cap(skull: Vector3) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Cap"
@@ -429,98 +456,6 @@ static func _cap(skull: Vector3) -> Node3D:
 	var badge := _box(root, Vector3(0.0, 0.04, -fitted.z * 0.112 * 0.93), Vector3(0.036, 0.024, 0.006), material(&"badge"))
 	badge.rotation.x = -0.35
 	return root
-
-
-# A vest lofted over the measured chest: a padded shell with shoulder straps and, for the
-# soldier, magazine pouches and plates; for the guard, reflective bands and a printed back.
-static func _vest(torso: Dictionary, soldier: bool) -> Node3D:
-	var root := Node3D.new()
-	root.name = "Vest"
-	var cloth := material(&"plate" if soldier else &"guard")
-	var center: Vector3 = torso.center
-	var front: float = torso.front
-	var back: float = torso.back
-	_mesh(root, _loft(torso, 0, TORSO_HEIGHTS.size() - 1, 0.010, 0.032), cloth)
-	var top: float = TORSO_HEIGHTS[-1]
-	for x in [-0.08, 0.08]:
-		var over := _box(root, Vector3(center.x + x, top + 0.045, center.z + (back - front) * 0.5), Vector3(0.05, 0.022, front + back + 0.05), cloth)
-		over.rotation.z = signf(x) * -0.12
-	if soldier:
-		for x in [-0.068, 0.0, 0.068]:
-			_box(root, Vector3(center.x + x, -0.25, center.z - front - 0.05), Vector3(0.058, 0.09, 0.036), material(&"pouch"))
-		_box(root, Vector3(center.x, -0.12, center.z - front - 0.036), Vector3(0.20, 0.17, 0.014), cloth)
-		_box(root, Vector3(center.x, -0.13, center.z + back + 0.036), Vector3(0.20, 0.2, 0.014), cloth)
-	else:
-		for band in [[1, 2], [3, 4]]:
-			_mesh(root, _loft(torso, band[0], band[1], 0.034, 0.0365, 0.35), material(&"reflect"))
-		var print := Label3D.new()
-		print.text = "GÜVENLİK"
-		print.font_size = 64
-		print.pixel_size = 0.0011
-		print.outline_size = 0
-		print.modulate = Color("#f4e36b")
-		print.double_sided = false
-		print.position = Vector3(center.x, -0.07, center.z + back + 0.037)
-		print.rotation.y = PI
-		root.add_child(print)
-	return root
-
-
-# A shell `inner`..`outer` off the measured surface between two rings; `span` keeps only
-# part of the height between them (for bands).
-static func _loft(torso: Dictionary, first: int, last: int, inner: float, outer: float, span := 1.0) -> ArrayMesh:
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	tool.set_smooth_group(0)
-	var center: Vector3 = torso.center
-	var rings: Array = torso.rings
-	var heights := []
-	var radii := []
-	for index in range(first, last + 1):
-		heights.append(TORSO_HEIGHTS[index])
-		radii.append(_smoothed(rings[index]))
-	if span < 1.0:
-		var mid: float = (heights[0] + heights[-1]) * 0.5
-		var half: float = (heights[-1] - heights[0]) * 0.5 * span
-		heights = [mid - half, mid + half]
-		radii = [radii[0], radii[-1]]
-	var columns := SECTORS + 1
-	var layers := [outer, inner]
-	for offset in layers:
-		for level in heights.size():
-			for s in columns:
-				var angle := TAU * (s % SECTORS) / SECTORS + PI / SECTORS
-				var r: float = radii[level][s % SECTORS] + offset
-				tool.add_vertex(Vector3(center.x + cos(angle) * r, heights[level], center.z + sin(angle) * r))
-	var inner_base := heights.size() * columns
-	for base in [0, inner_base]:
-		for level in heights.size() - 1:
-			for s in SECTORS:
-				var a: int = base + level * columns + s
-				var b: int = a + columns
-				for index in [a, a + 1, b, a + 1, b + 1, b]:
-					tool.add_index(index)
-	# Close the top and bottom edges between the two layers.
-	for level in [0, heights.size() - 1]:
-		for s in SECTORS:
-			var o: int = level * columns + s
-			var i: int = inner_base + o
-			for index in [o, i, o + 1, o + 1, i, i + 1]:
-				tool.add_index(index)
-	tool.generate_normals()
-	return tool.commit()
-
-
-# Radii eased around the ring so one stray vertex does not dent the vest.
-static func _smoothed(radii: PackedFloat32Array) -> PackedFloat32Array:
-	var result := PackedFloat32Array()
-	var count := radii.size()
-	for s in count:
-		var before := radii[(s + count - 1) % count]
-		var after := radii[(s + 1) % count]
-		var peak := maxf(radii[s], maxf(before, after))
-		result.append((radii[s] * 2.0 + peak * 2.0 + before + after) / 6.0)
-	return result
 
 
 static func _mesh(parent: Node3D, mesh: Mesh, surface: Material) -> MeshInstance3D:
@@ -725,25 +660,6 @@ static func _case() -> Node3D:
 	result.add_child(kit.finish("Dragon shells"))
 	return result
 
-static func _face(kind: int) -> Node3D:
-	var kit := Trim.new()
-	kit.box(0,-0.024,0,0.18,0.056,0.035,RUBBER)
-	var glass := AMBER if kind in [Kind.FLAME,Kind.DRAGON] else (Color("#7ab651") if kind == Kind.SCOUT else BLUE)
-	for side in [-1,1]:
-		kit.box(side*0.043,-0.023,-0.019,0.07,0.038,0.009,LENS)
-		kit.box(side*0.043,-0.013,-0.025,0.07,0.013,0.005,glass)
-		if kind in [Kind.FLAME,Kind.DRAGON]:
-			kit.barrel(side*0.055,-0.091,-0.018,0.058,0.062,GUN)
-			kit.barrel(side*0.055,-0.091,-0.051,0.047,0.012,FIRE)
-			kit.barrel(side*0.055,-0.091,-0.058,0.032,0.004,RUBBER)
-		if kind == Kind.SCOUT:
-			kit.barrel(side*0.038,0.04,-0.013,0.046,0.087,MOSS)
-			kit.barrel(side*0.038,0.04,-0.058,0.031,0.006,glass)
-	if kind in [Kind.FLAME,Kind.DRAGON]:
-		kit.add(Vector3(0,-0.071,0),Vector3(0.127,0.133,0.096),RUBBER,Vector3.ZERO,2)
-		kit.box(0,0.026,0.012,0.18,0.026,0.043,FIRE)
-	return kit.finish("Visor")
-
 static func _pack(kind: int) -> Node3D:
 	var kit := Trim.new()
 	kit.box(0,0,0.024,0.274,0.361,0.068,RUBBER)
@@ -776,31 +692,9 @@ static func _pack(kind: int) -> Node3D:
 			for j in 9:
 				kit.box(-0.12+j*0.03,0.113-j*0.028,0.149,0.038,0.088,0.025,RUBBER,-0.75)
 				kit.box(-0.12+j*0.03,0.113-j*0.028,0.166,0.021,0.072,0.018,BRASS,-0.75)
-		Kind.SCOUT:
-			kit.box(0,-0.03,0.073,0.273,0.271,0.103,MOSS)
-			kit.box(-0.105,0.183,0.066,0.009,0.414,0.009,GUN,-0.126)
-			for j in 4:
-				for i in 8:
-					var s := sin(851.3*i+79.42*j)
-					kit.box(-0.162+0.046*i+s*0.014,-0.13+j*0.082,0.136+j*0.01,0.065,0.14+0.038*s,0.022,KHAKI if s>0.27 else MOSS if s> -0.51 else Color("#2c3723"),s*0.56)
-		Kind.SWAT:
-			kit.box(0,0,0.063,0.309,0.335,0.08,GUN)
-			for side in [-1,1]:
-				kit.box(side*0.168,0.125,0,0.103,0.098,0.165,GUN,side*-0.35)
-				kit.box(side*0.18,0.11,0,0.11,0.028,0.17,BLUE,side*-0.35)
-				kit.box(side*0.064,0.017,0.11,0.156,0.049,0.018,BLUE,side*0.526)
-			for y in [-0.122,0.115]:
-				kit.box(0,y,0.11,0.298,0.024,0.018,GRAY)
-		Kind.GRENADE:
-			kit.box(0,0,0.096,0.33,0.357,0.138,KHAKI)
-			for side in [-1,1]:
-				kit.box(side*0.086,-0.073,0.155,0.156,0.144,0.089,MOSS)
-				kit.box(side*0.086,0,0.103,0.028,0.36,0.201,GUN)
-				kit.box(side*0.086,0.038,0.204,0.042,0.039,0.016,BRASS)
-			for j in 4:
-				kit.upright(-0.091+j*0.06,0.121,0.164,0.055,0.098,WINE)
-				kit.upright(-0.091+j*0.06,0.174,0.164,0.05,0.024,AMBER)
-	return kit.finish("Field pack")
+	var pack:=kit.finish("Field pack")
+	pack.material_override=Kit.field_finish
+	return pack
 
 static func _elite() -> Node3D:
 	var kit := Trim.new()
@@ -809,26 +703,6 @@ static func _elite() -> Node3D:
 			kit.box((0.171+0.03*step)*side,0.09-0.017*step,0,0.081,0.069,0.201,BRASS if step==0 else WINE,side*-0.45)
 		kit.box(0.216*side,0.106,0,0.025,0.025,0.209,AMBER)
 	return kit.finish("Elite pauldrons")
-
-static func _webbing(kind: int) -> Node3D:
-	var kit := Trim.new()
-	var accent := GRAY
-	match kind:
-		Kind.FLAME, Kind.DRAGON: accent = FIRE
-		Kind.SCOUT: accent = KHAKI
-		Kind.HMG: accent = BRASS
-		Kind.ROCKET: accent = AMBER
-		Kind.M4A1, Kind.SWAT: accent = BLUE
-	for side in [-1, 1]:
-		kit.box(0.085*side,0.031,0.005,0.037,0.178,0.022,MOSS,-0.09*side)
-		kit.box(0.087*side,0.062,-0.009,0.045,0.026,0.01,GUN)
-	for j in 3:
-		kit.box(0,-0.049+j*0.028,-0.008,0.17,0.015,0.011,Color("#3f412e"))
-		kit.box(-0.068+j*0.068,-0.125,-0.016,0.059,0.037,0.032,MOSS)
-		kit.box(-0.068+j*0.068,-0.144,-0.019,0.013,0.055,0.032,GUN)
-	kit.box(0,0.052,-0.009,0.104,0.043,0.012,RUBBER)
-	kit.box(0,0.052,-0.018,0.089,0.018,0.009,accent)
-	return kit.finish("Webbing")
 
 static func mark_elite(rig: Node3D) -> void:
 	if not is_instance_valid(rig): return

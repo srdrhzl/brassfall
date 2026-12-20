@@ -16,6 +16,7 @@ const INFO := {
 	"oasis": ["Vahadaki ilk yardım çantasına ulaş", "İLK YARDIM", MINT],
 	"tower": ["Kule balkonundaki ilk yardım çantasına ulaş", "İLK YARDIM", MINT],
 	"glacier": ["Buzuldaki ilk yardım çantasına ulaş", "İLK YARDIM", MINT],
+	"city": ["Caddedeki ilk yardım çantasına ulaş", "İLK YARDIM", MINT],
 }
 
 var active := false
@@ -100,6 +101,8 @@ func _site(run) -> Vector3:
 			var offset := Vector3.RIGHT.rotated(Vector3.UP, TAU * (run.wave + i) / 8.0)
 			var point := here + offset * float(radius)
 			if kind == "tower" and not run.Tower.inside(point, 0.9):
+				continue
+			if kind == "city" and (not run.Avenue.inside(point, 0.8) or not run.Avenue.clear(here, point)):
 				continue
 			if kind in ["citadel", "oasis"] and not run.court.inside(point, 0.6):
 				continue
@@ -200,13 +203,15 @@ func interact(run) -> bool:
 		return false
 	if run.player.position.distance_squared_to(site) > REACH * REACH or not run.can_reach_pickup(site):
 		return false
+	if kind == "city" and not run.Avenue.clear(run.player.position, site):
+		return false
 	var bonus := 250
 	var note := "Alarm sustu"
 	match kind:
 		"harbor", "classic":
 			run.power_ups._activate(PowerUps.Kind.SHIELD)
 			note = "İkmal alındı · Kalkan açık" if kind == "harbor" else "Tekneye ulaştın · Kalkan açık"
-		"snow", "dust", "frost", "grove", "citadel", "oasis", "tower", "glacier":
+		"snow", "dust", "frost", "grove", "citadel", "oasis", "tower", "glacier", "city":
 			var hp: int = mini(30, 100 - run.player.hp)
 			run.player.hp += hp
 			note = "Can dolu" if hp == 0 else "+%d can" % hp
@@ -295,8 +300,11 @@ func _guide(run) -> void:
 	if kind == "glacier" and not run.Glacier.clear(run.player.position, site):
 		turn = run.Glacier.waypoint(run.player.position, site)
 		dist = run.Glacier.distance(run.player.position, site)
+	elif kind == "city" and not run.Avenue.clear(run.player.position, site):
+		turn = run.Avenue.waypoint(run.player.position, site)
+		dist = run.player.position.distance_to(turn) + turn.distance_to(site)
 	var action := ""
-	if dist <= REACH and _ready_to_use():
+	if dist <= REACH and _ready_to_use() and not turn.is_finite():
 		action = "[A] " if run.using_pad else "[F] "
 		if not run.using_pad and InputMap.has_action(&"interact"):
 			for binding in InputMap.action_get_events(&"interact"):
@@ -444,10 +452,10 @@ func _signal(tint: Color) -> void:
 		[Vector3(-0.34,1.18,0),Vector3(0.045,0.63,0.045),steel],
 		[Vector3(-0.34,1.53,0),Vector3(0.16,0.16,0.16),tint]
 	]
-	if kind in ["snow", "citadel", "oasis", "tower", "glacier"]:
+	if kind in ["snow", "citadel", "oasis", "tower", "glacier", "city"]:
 		pieces.append([Vector3(0,0.44,0.339),Vector3(0.49,0.13,0.03),Color.WHITE])
 		pieces.append([Vector3(0,0.44,0.339),Vector3(0.13,0.49,0.03),Color.WHITE])
-		if kind in ["citadel", "oasis", "tower", "glacier"]:
+		if kind in ["citadel", "oasis", "tower", "glacier", "city"]:
 			pieces.append([Vector3(0,0.90,0),Vector3(0.50,0.025,0.13),Color.WHITE])
 			pieces.append([Vector3(0,0.90,0),Vector3(0.13,0.025,0.50),Color.WHITE])
 	elif kind == "olive":

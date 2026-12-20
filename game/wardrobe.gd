@@ -17,7 +17,8 @@ static func _look(mesh: ArrayMesh,style: int) -> Material:
 	if not looks.has(key):
 		var source := mesh.surface_get_material(0) as StandardMaterial3D
 		var mat := ShaderMaterial.new()
-		mat.shader=preload("res://game/cast_detail.gdshader")
+		# Keep the survivor's dedicated jacket and cap shading untouched.
+		mat.shader=preload("res://game/cast_detail.gdshader") if style==3 else preload("res://game/zombie37.gdshader")
 		mat.set_shader_parameter("base_map",source.albedo_texture)
 		mat.set_shader_parameter("relief_map",source.normal_texture)
 		mat.set_shader_parameter("orm",source.roughness_texture)

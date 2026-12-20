@@ -64,6 +64,12 @@ func setup(run: Node) -> void:
 	_label(run, _sos_marker, "SOS  +1500", AMBER)
 	_sos_marker.hide()
 	_hold_radius = 3.95 if run.map_id == "tower" else HOLD_RADIUS
+	if run.map_id == "city":
+		# Descend along the avenue, not diagonally through the corner blocks.
+		_hold_radius = 6.0
+		_landing_yaw = 0.0
+		_craft_offset = Vector3(-1.45, CRAFT_OFFSET.y, 0.0)
+		_approach = Vector3(0.0, 11.0, 21.0)
 	if run.map_id == "glacier":
 		_hold_radius = 2.40
 		# The northeast approach leaves room for the full rotor between the two ridges.
@@ -101,6 +107,11 @@ func _banner(run: Node, heading: String, note: String, tint := TEAL) -> void:
 func _landing_clear(run: Node, point: Vector3) -> bool:
 	var fuselage := point + CRAFT_OFFSET
 	var tail := Vector3(2.22, 0.0, -2.22)
+	if run.map_id == "city":
+		fuselage = point + _craft_offset
+		tail = Vector3.BACK * 4.8
+		return (run.Avenue.inside(point, _hold_radius) and run.Avenue.inside(fuselage, 4.5)
+				and run.Avenue.inside(fuselage + tail, 1.15) and run.Avenue.clear(fuselage, fuselage + tail))
 	if run.map_id == "glacier":
 		fuselage = point + _craft_offset
 		tail = Vector3.BACK.rotated(Vector3.UP, _landing_yaw) * 4.8
@@ -141,6 +152,11 @@ func _landing_clear(run: Node, point: Vector3) -> bool:
 func _site(run: Node, distance: float, avoid := Vector3.INF, for_landing := false) -> Vector3:
 	var origin: Vector3 = run.player.position
 	var angle := _rng.randf_range(0.0, TAU)
+	if run.map_id == "city" and for_landing:
+		# Parked cars start outside the junction. Keep the boarding point beside the door.
+		if not _landing_clear(run, Vector3.ZERO):
+			_craft_offset = Vector3.UP * CRAFT_OFFSET.y
+		return Vector3.ZERO
 	if run.map_id == "glacier":
 		if for_landing:
 			if not _landing_clear(run, Vector3.ZERO):
@@ -183,6 +199,8 @@ func _site(run: Node, distance: float, avoid := Vector3.INF, for_landing := fals
 	for ring in [distance, distance * 0.62, 3.8]:
 		for i in 12:
 			var p := origin + Vector3.RIGHT.rotated(Vector3.UP, angle + i * TAU / 12.0) * float(ring)
+			if run.map_id == "city" and (not run.Avenue.inside(p, 0.8) or not run.Avenue.clear(origin, p)):
+				continue
 			if p.distance_squared_to(avoid) > 16.0 and run.can_reach_pickup(p):
 				if not for_landing or _landing_clear(run, p):
 					return p
@@ -190,6 +208,8 @@ func _site(run: Node, distance: float, avoid := Vector3.INF, for_landing := fals
 					fallback = p
 	if fallback.is_finite():
 		return fallback
+	if run.map_id == "city":
+		return Vector3.INF if avoid.is_finite() else Vector3.ZERO
 	# In a pocket that has no straight exit, use the occupied, walkable cell.
 	# An optional SOS must never compete with the boarding interaction.
 	return origin if not avoid.is_finite() or origin.distance_to(avoid) > 4.0 else Vector3.INF
@@ -234,7 +254,7 @@ func _complete_job(run: Node) -> void:
 	target = landing
 	_marker.position = landing
 	_tag.text = "İNİŞ ALANI"
-	_zone.position = landing + Vector3.UP * 0.075 if run.map_id in ["tower", "glacier"] else landing
+	_zone.position = landing + Vector3.UP * 0.075 if run.map_id in ["tower", "glacier", "city"] else landing
 	_zone.show()
 	run.power_ups.begin_stage()
 	run.second_wind_used = false
@@ -246,7 +266,9 @@ func _together() -> bool:
 
 
 func _near(run: Node, point: Vector3) -> bool:
-	return point.is_finite() and run.player.position.distance_squared_to(point) <= REACH * REACH and (run.map_id != "glacier" or run.Glacier.clear(run.player.position, point))
+	return (point.is_finite() and run.player.position.distance_squared_to(point) <= REACH * REACH
+			and (run.map_id != "glacier" or run.Glacier.clear(run.player.position, point))
+			and (run.map_id != "city" or run.Avenue.clear(run.player.position, point)))
 
 
 func interact(run: Node) -> bool:
@@ -286,7 +308,8 @@ func advance(run: Node, delta: float) -> void:
 	run.wave_clock += delta
 	_tag.position.y = 1.65 + 0.07 * sin(_t * 3.0)
 	if phase == Phase.TASK:
-		if _calibration > 0.0 and run.player.position.distance_to(target) <= 3.0:
+		if (_calibration > 0.0 and run.player.position.distance_to(target) <= 3.0
+				and (run.map_id != "city" or run.Avenue.clear(run.player.position, target))):
 			_calibration -= delta
 			if _calibration <= 0.00001:
 				_complete_job(run)
@@ -308,7 +331,8 @@ func advance(run: Node, delta: float) -> void:
 					_banner(run, "HELİKOPTER İNDİ", "Hemen ayrıl veya sarı SOS işaretine git")
 				else:
 					_banner(run, "HELİKOPTER İNDİ", "İniş alanına dön")
-	elif phase == Phase.RESCUE and run.player.position.distance_to(sos) <= 3.5:
+	elif (phase == Phase.RESCUE and run.player.position.distance_to(sos) <= 3.5
+			and (run.map_id != "city" or run.Avenue.clear(run.player.position, sos))):
 		_rescue_left -= delta
 		if _rescue_left <= 0.00001:
 			phase = Phase.BOARD
@@ -347,6 +371,9 @@ func update_hud(run: Node) -> void:
 	elif run.map_id == "glacier" and not run.Glacier.clear(run.player.position, target):
 		turn = run.Glacier.waypoint(run.player.position, target)
 		distance = run.Glacier.distance(run.player.position, target)
+	elif run.map_id == "city" and not run.Avenue.clear(run.player.position, target):
+		turn = run.Avenue.waypoint(run.player.position, target)
+		distance = run.player.position.distance_to(turn) + turn.distance_to(target)
 	var key := "A / Çarpı" if run.using_pad else "F"
 	if not run.using_pad and InputMap.has_action(&"interact"):
 		for event in InputMap.action_get_events(&"interact"):
@@ -359,15 +386,15 @@ func update_hud(run: Node) -> void:
 		title = "GÖREV  %d / 3" % (completed + 1)
 		message = SECOND[tasks[completed]] if _second else ACTIONS[tasks[completed]]
 		if _calibration > 0.0:
-			message = ("Rölenin yanında kal" if distance <= 3.0 else "Röleye dön") + "  ·  %d sn" % ceili(_calibration)
-		elif distance <= REACH:
+			message = ("Rölenin yanında kal" if distance <= 3.0 and not turn.is_finite() else "Röleye dön") + "  ·  %d sn" % ceili(_calibration)
+		elif distance <= REACH and _near(run, target):
 			message = "[%s]  " % key + message
 	elif phase == Phase.DEFEND:
 		title = "TAHLİYE  ·  %02d:%02d" % [floori(ceili(remaining) / 60.0), ceili(remaining) % 60]
 		message = "Yeşil çemberi koru" if distance <= _hold_radius else "Çembere dön  ·  Sayaç durdu"
 	elif phase == Phase.RESCUE:
 		title = "SOS  ·  %d sn" % ceili(_rescue_left)
-		message = "Sığınağı koru" if distance <= 3.5 else "SOS noktasına dön  ·  Sayaç durdu"
+		message = "Sığınağı koru" if distance <= 3.5 and not turn.is_finite() else "SOS noktasına dön  ·  Sayaç durdu"
 	else:
 		if _near(run, sos) and not rescued:
 			message = "[%s]  Sığınağı koru  ·  12 sn  ·  +1500" % key

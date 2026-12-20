@@ -50,6 +50,14 @@ const MAPS := [
 		"threat": "İki cephe", "light": "Kış güneşi", "area": "Havza",
 		"preview": "res://game/art/glacier31.jpg",
 	},
+	{
+		"id":"city", "name":"Kent Meydanı", "tag":"ŞEHİR MERKEZİ  ·  ARENA",
+		"desc":"Dört caddenin kesiştiği meydanda sürüyü karşıla. Araçların arkasından gelenleri izle, kaldırımda kaçış yolu bırak.",
+		"endless":false, "accent":Color("#ffb467"), "sky":Color("#91574a"),
+		"ground":[Color("#43434a"),Color("#8c8072"),Color("#695848")],
+		"threat":"Dört cephe", "light":"Gün batımı", "area":"Kavşak",
+		"preview":"res://game/merkez37.jpg",
+	},
 ]
 const DEFAULT: String = MAPS[0].id
 static var _plates := {}
