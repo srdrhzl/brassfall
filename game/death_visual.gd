@@ -48,6 +48,7 @@ var burst_debris: Node3D
 var loose_limb: Node3D
 
 static var _shadow_shader: Shader
+static var _shadow_material: ShaderMaterial
 static var _shadow_plane: PlaneMesh
 static var _fragment_mesh: PrismMesh
 static var _fragment_materials: Array[StandardMaterial3D] = []
@@ -57,6 +58,7 @@ var _burst_touched_ground := false
 var _burst_pieces: Array[BurstPiece] = []
 
 var _actor: Node3D
+var _peer_actor := false
 var _rig: Node3D
 var _native_motion: Node3D
 var _shadow_locked:=false
@@ -84,12 +86,14 @@ var _loose_spin := 0.0
 var _loose_landed := false
 var _missing_part := -1
 var _native_death_time := 0.0
+var burned_out := false
 var _limb_only := false
 var _loose_initial_axis: Vector3
 
 
-static func spawn(parent: Node3D, actor: Node3D, camera: Camera3D, officer: bool, direction: Vector3, hit_point: Vector3, severed: int, random: RandomNumberGenerator, missing_leg := 0, motion: Node3D = null, head_center := Vector3.INF) -> Node3D:
+static func spawn(parent: Node3D, actor: Node3D, camera: Camera3D, officer: bool, direction: Vector3, hit_point: Vector3, severed: int, random: RandomNumberGenerator, missing_leg := 0, motion: Node3D = null, head_center := Vector3.INF, peer := false, burned := false) -> Node3D:
 	var death := new()
+	death.burned_out = burned
 	death.name = "Death Visual"
 	death._actor = actor
 	death._camera = camera
@@ -118,17 +122,23 @@ static func spawn(parent: Node3D, actor: Node3D, camera: Camera3D, officer: bool
 	death._loose_spin = death._mirror * random.randf_range(4.0, 6.5)
 	# The collapse is animated every frame, not every physics tick.
 	death.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-	parent.add_child(death, true)
-	actor.reparent(death)
-	death._rig = Node3D.new()
-	death._rig.name = "Collapse Rig"
-	death.add_child(death._rig)
+	parent.add_child(death)
+	# The actor stays in the scene tree. Avoid detaching the whole rig,
+	# its equipment and its animation player just to change owners.
+	death._peer_actor = peer and actor.get_parent() == parent
+	if death._peer_actor:
+		actor.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	else:
+		actor.reparent(death)
 	var native_available := is_instance_valid(motion) and motion.has_method("play_death")
 	if death.head_destroyed:
 		death._spawn_head_burst(head_center, officer, random)
 		native_available = native_available and motion.has_method("set_head_lost") and motion.call("set_head_lost") == true
 	if native_available:
-		death._native_death_time = float(motion.call("play_death", direction, missing_leg != 0))
+		if burned:
+			death._native_death_time = float(motion.call("play_death", direction, missing_leg != 0, true))
+		else:
+			death._native_death_time = float(motion.call("play_death", direction, missing_leg != 0))
 	if death._native_death_time > 0.0:
 		death._native_motion = motion
 		death._detach_native_hit(actor, motion, officer)
@@ -137,6 +147,9 @@ static func spawn(parent: Node3D, actor: Node3D, camera: Camera3D, officer: bool
 				child.hide()
 		death._shadow = death._make_shadow()
 		return death
+	death._rig = Node3D.new()
+	death._rig.name = "Collapse Rig"
+	death.add_child(death._rig)
 	death._rig.visible = false
 	death._make_poses()
 	if missing_leg != 0:
@@ -372,14 +385,15 @@ func _make_shadow() -> MeshInstance3D:
 		_shadow_shader.code = SHADOW_CODE
 		_shadow_plane = PlaneMesh.new()
 		_shadow_plane.size = Vector2.ONE
-	var material := ShaderMaterial.new()
-	material.shader = _shadow_shader
+		_shadow_material = ShaderMaterial.new()
+		_shadow_material.shader = _shadow_shader
 	var shadow := MeshInstance3D.new()
 	shadow.name = "Ground Contact"
 	shadow.mesh = _shadow_plane
-	shadow.material_override = material
+	shadow.material_override = _shadow_material
 	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_rig.add_child(shadow)
+	if _rig == null: add_child(shadow)
+	else: _rig.add_child(shadow)
 	return shadow
 
 
@@ -445,6 +459,8 @@ func retire() -> void:
 		if animator.is_playing():
 			animator.seek(animator.current_animation_length,true)
 		get_parent().call("archive_body",_native_motion)
+	if _peer_actor and is_instance_valid(_actor):
+		_actor.queue_free()
 	queue_free()
 
 func _joint(index: int, stage: int, progress: float) -> Vector3:
@@ -517,7 +533,6 @@ func _advance_limb(delta: float, opacity: float) -> void:
 	_limb_shadow.global_position = Vector3(_loose_center.x, _origin.y + 0.023, _loose_center.z)
 	_limb_shadow.rotation.y = atan2(_loose_axis.x, _loose_axis.z)
 	_limb_shadow.scale = Vector3(WIDTHS[_severed] * 1.55, 1.0, _loose_span * 1.60) * _scale
-	(_limb_shadow.material_override as ShaderMaterial).set_shader_parameter("opacity", opacity)
 
 
 func _update_native_shadow(opacity: float) -> void:
@@ -545,4 +560,3 @@ func _place_shadow(contact: Vector3, extension: float, opacity: float) -> void:
 	_shadow.global_position = Vector3(contact.x, _origin.y + 0.019, contact.z)
 	_shadow.rotation.y = atan2(_fall_axis.x, _fall_axis.z)
 	_shadow.scale = Vector3(lerpf(1.10, 1.43, extension), 1.0, lerpf(0.91, 2.92, extension)) * _scale
-	(_shadow.material_override as ShaderMaterial).set_shader_parameter("opacity", opacity)

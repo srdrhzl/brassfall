@@ -155,9 +155,7 @@ func _tend_cloud(run: Node) -> void:
 			continue
 		run.poisoned[enemy] = [run.POISON_TIME, 0.0, 0.0]
 		run.power_ups.sicken(enemy, VENOM)
-		if not run.burning.has(enemy):
-			run.burning[enemy] = [1.25, 0.0, 12.0]
-			run.fire_fx.burn_body(enemy, 1.25)
+		run._ignite38(enemy)
 		_cloud_hits += 1
 
 

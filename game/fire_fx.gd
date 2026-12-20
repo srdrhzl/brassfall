@@ -278,11 +278,23 @@ func burn_body(body: Node3D, seconds: float) -> void:
 		return
 	body_flames += 1
 	for i in 2:
-		var tongue := _flame_at(body.global_position, (2.0 if i == 0 else 1.4) * random.randf_range(0.9, 1.1), seconds + random.randf_range(1.5, 3.0), 0.05 * i)
+		var tongue := _flame_at(body.global_position, (2.0 if i == 0 else 1.4) * random.randf_range(0.9, 1.1), seconds+.05-.05*i, 0.05 * i)
+		tongue.fade_out = .42
+		tongue.fps *= .58 if i == 0 else .72
+		tongue.flicker = .035
+		tongue.grow_time = .47
 		tongue.follow = body
 		tongue.follow_offset = Vector3(random.randf_range(-0.15, 0.15), 0.1 + 0.3 * i, random.randf_range(-0.15, 0.15))
 		tongue.shrink = 0.6
 		tongue.set_meta(&"body", i == 0)
+
+
+## Light wisps at the actual contact point. Leave the silhouette exposed.
+func cooling_body(at: Vector3, bulk: float) -> void:
+	if not ready_to_draw() or sprites.size() >= MAX_SPRITES:
+		return
+	var size := clampf(bulk, .88, 1.55)
+	_smoke_puff(at+Vector3.UP*.23, Color("#514c48"), size*.55, .28, 1.12)
 
 
 ## Whether a point stands in burning fuel.
@@ -573,6 +585,8 @@ func _advance_sprite(sprite: Sprite, delta: float) -> void:
 	if sprite.follow != null:
 		if is_instance_valid(sprite.follow) and sprite.follow.is_visible_in_tree():
 			sprite.position = sprite.follow.global_position + sprite.follow_offset
+			if sprite.has_meta(&"body"):
+				sprite.position.y -= sprite.follow_offset.y * (1.0-smoothstep(0.0,.55,sprite.life-age))
 		else:
 			# What it rode on is gone: the flame sinks to the ground and burns out there.
 			sprite.follow = null

@@ -8,6 +8,7 @@ uniform int style;
 uniform int giant_fit = 0;
 uniform float variation;
 uniform bool ember37 = false;
+instance uniform float scorch38 = 0.0;
 varying vec3 rest;
 
 void vertex(){
@@ -198,6 +199,20 @@ void fragment(){
 		ROUGHNESS=.85;
 		SPECULAR=.18;
 		EMISSION=fabric*.17+glint*.33;
+	}
+	if(scorch38>0.) {
+		// The incandescent boundary advances from the chest into the limbs.
+		float phase=1.33*scorch38-.36*abs(y-1.1)-.62*mottled-.09;
+		float burnt=smoothstep(-.19,.11,phase);
+		float seam=1.-smoothstep(.012,.089,abs(phase));
+		float fissures=burnt*(1.-smoothstep(.02,.064,abs(grain-.54)))*pools;
+		// Preserve fabric, features and volume under uneven dry soot.
+		float soot=burnt*(.36+.44*smoothstep(.15,.82,mottled));
+		vec3 ash=ALBEDO*vec3(.40,.31,.28)+vec3(.025,.017,.013)*grain;
+		ALBEDO=mix(ALBEDO,ash,soot);
+		ROUGHNESS=mix(ROUGHNESS,.94,burnt);
+		float hot=1.-smoothstep(.79,1.,scorch38);
+		EMISSION=EMISSION*(1.-soot*.72)+vec3(1.,.145,.009)*(seam*1.32+fissures*1.45)*hot;
 	}
 }
 

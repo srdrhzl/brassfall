@@ -29,6 +29,29 @@ static func prepare(r, label:Label, title:String) -> void:
 	# Use the same shadow flags, mesh resources and material variants as live casings.
 	var samples:=Node3D.new()
 	r.add_child(samples)
+	# The spark's lit emissive surface and level-up geometry use different
+	# shader variants with and without the blast light on the actual map.
+	var spark: MeshInstance3D = r._mesh(samples,r.box_geometry,at,Vector3(.028,.028,.15),r._material(Color("#ffb965"),true))
+	spark.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var tube:=CylinderMesh.new()
+	tube.cap_top=false
+	tube.cap_bottom=false
+	var pillar: MeshInstance3D = r._mesh(samples,tube,at,Vector3.ONE,r._glow_material(Color("#ffc46a"),.32))
+	pillar.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var glow:=OmniLight3D.new()
+	glow.light_color=Color("#ffcf7a")
+	glow.light_energy=2.6
+	glow.omni_range=6.
+	glow.position=at
+	samples.add_child(glow)
+	glow.hide()
+	var dummy=r._create_fighter(false,false,1)
+	dummy.position=home+Vector3.FORWARD
+	dummy.reset_physics_interpolation()
+	var body=r.DeathVisual.spawn(samples,dummy,camera,false,Vector3.RIGHT,dummy.position,-1,r.random,0,dummy.zombie_rig)
+	body._process(.03)
+	var pressure: float = r.combat_glow.get("_pressure")
+	r.combat_glow.impact(home,Vector3.UP,&"stone")
 	for mesh in [r.casings.shotgun_mesh,r.casings.rifle_mesh,r.casings.shadow_mesh]:
 		var model:=MeshInstance3D.new()
 		model.mesh=mesh
@@ -90,6 +113,7 @@ static func prepare(r, label:Label, title:String) -> void:
 	await RenderingServer.frame_post_draw
 	await tree.process_frame
 	print("PRIME scene ",Time.get_ticks_msec()-start)
+	glow.show()
 	label.text=title+"\nAtış efektleri"
 	var direction:=Vector3.RIGHT
 	var tip:=at+direction
@@ -110,7 +134,19 @@ static func prepare(r, label:Label, title:String) -> void:
 		batches.append(r.damaged_scene.marks)
 		batches.append(r.damaged_scene.chips)
 	var flame_node:MeshInstance3D
+	var fire_state: int = r.fire_fx.random.state
 	if r.fire_fx.ready_to_draw():
+		# Compile the real on-map blast lighting, rolling smoke, scorch,
+		# shell grid and shrapnel passes while still behind the curtain.
+		# No actual _explode, audio, damage, scores or changes to inventory.
+		var landing := home + Vector3.RIGHT * 2.
+		r.fire_fx.explosion(landing, 4.0, r.FireFx.Blast.FUEL)
+		r.fire_fx._process(.12)
+		r.fire_fx._process(.05)
+		r.rocket_fx.honeycomb(landing,4.0)
+		r.fragments38.trails.set_instance_transform(0,Transform3D(Basis.IDENTITY,at))
+		r.fragments38.trails.set_instance_custom_data(0,Color.WHITE)
+		r.fragments38.trails.visible_instance_count=1
 		var flame=r.fire_fx._card(r.fire_fx.flame,r.FireFx.Mode.UPRIGHT,2)
 		r.fire_fx.sprites.erase(flame)
 		flame_node=flame.node
@@ -142,6 +178,10 @@ static func prepare(r, label:Label, title:String) -> void:
 	await tree.process_frame
 	label.text=title+"\nSahne hazırlanıyor"
 	gun._process(.20)
+	glow.hide()
+	r.combat_glow.advance(1.)
+	r.combat_glow.set("_pressure",pressure)
+	for light in r.fire_fx.lights:light.hide()
 	if r.player.mocap!=null:r.player.mocap.held_mag.show()
 	r.rocket_fx.clear()
 	await RenderingServer.frame_post_draw
@@ -152,6 +192,9 @@ static func prepare(r, label:Label, title:String) -> void:
 	fx.impacts.advance(1.,camera)
 	for batch in batches:batch.visible_instance_count=0
 	if is_instance_valid(flame_node):flame_node.free()
+	r.fragments38.trails.visible_instance_count=0
+	r.fire_fx.clear()
+	r.fire_fx.random.state=fire_state
 	for light in r.fire_fx.lights:
 		if not r.fire_fx._light_busy(light):light.hide()
 	for item in fx.sprays:

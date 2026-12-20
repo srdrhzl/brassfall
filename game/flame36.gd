@@ -3,153 +3,40 @@ extends Node3D
 const RPG7 := preload("res://game/rpg7.gd")
 const Mix := preload("res://game/mix32.gd")
 
-# All sheets are already resident in FireFx. One indexed mesh, one material, no
-# particle node churn. Cards along the plume are animated in world metres so that
-# when the front reaches a wall, the base keeps emitting at exactly the same rate.
-const JET := """
-shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled, world_vertex_coords;
-uniform sampler2D atlas : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D vapor : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D eddies : filter_linear_mipmap, repeat_enable;
-uniform vec3 axis;
-uniform float reach;
-uniform float timer;
-uniform float strength;
-uniform float envelope;
-varying vec2 point;
-varying vec4 data;
-varying float pass_id;
+const Grades := preload("res://game/arsenal36.gd")
+const JET := preload("res://game/plume38.gdshader")
 
-float rnd(float s) { return fract(sin(s)*4537.51); }
+# 35 m/s matches _jet36. Even the longest shot fits in 32 samples, including
+# the last rolling pocket of fuel. Each sample remembers where it left the gun.
+const PACKETS := 32
+const PERIOD := 1.0 / 74.0
+const SPEED := 35.0
+# Soot, rolling flame and thin tongues drift at different fractions of the
+# contact-front speed. The contact samples and aim stay at full game speed.
+const FLOW := Vector3(0.17,0.33,0.54)
+const SERIAL_WRAP := 4096
+class Packet:
+	var origin := Vector3.ZERO
+	var axis := Vector3.RIGHT
+	var born := -1.0
+	var serial := 0
+	var limit := 0.0
+	var detached := false
 
-void vertex() {
-	vec3 eye = INV_VIEW_MATRIX[2].xyz;
-	vec3 up = INV_VIEW_MATRIX[1].xyz;
-	vec3 side = cross(eye, axis);
-	side = length(side) > 0.001 ? normalize(side) : INV_VIEW_MATRIX[0].xyz;
-	vec3 front = normalize(cross(side, eye));
-	float view_length = max(0.22,dot(axis,front));
-	vec3 pos = MODEL_MATRIX[3].xyz;
-	float id = UV2.y;
-	float seed = rnd(id*31.0+11.3);
-	float roll = rnd(id*17.1+7.33);
-	float wobble = rnd(id*49.2+2.98);
-	vec2 q = vec2(UV.x-0.5,0.5-UV.y);
-	point = UV;
-	data = vec4(0.0);
-	pass_id = UV2.x;
-	if (pass_id < 0.5) {
-		// Continuous fuel centre. Wide margins for the halo and turbulent tip.
-		float span = 0.13 + reach*0.25*strength;
-		pos += axis * (UV.x*reach) + side*q.y*2.0*span;
-		data = vec4(UV.x*reach,2.0*q.y*span,0.0,0.0);
-	} else if (pass_id < 2.5) {
-		bool soot = pass_id < 1.5;
-		float n = soot ? 11.0 : 27.0;
-		float period = max(4.0, reach);
-		float speed = soot ? 4.8+roll*4.0 : 13.0+roll*7.0;
-		float t = fract((id+0.31*seed)/n+timer*speed/period);
-		float d = t*reach;
-		float width = (0.10+0.127*d)*strength;
-		float billow = sin(roll*46.6+timer*5.6+t*4.0);
-		float drift = (soot ? 0.62 : 0.48)*(2.0*seed-1.0)+0.16*billow;
-		vec3 rotated = side;
-		vec3 tangent = front;
-		float lift = width*t*(soot ? 0.68+roll : 0.28);
-		pos += axis*d+side*(drift*width)+vec3(0.0,lift,0.0);
-		float spin = 0.18*billow + (0.5-wobble)*(soot ? 5.5 : 0.90);
-		float c = cos(spin);
-		float s = sin(spin);
-		rotated = side*c-front*s;
-		tangent = side*s+front*c;
-		float size = width*(1.49+1.13*roll);
-		float cross_size = size*(soot ? 1.5 : 0.85);
-		float along_size = size*(soot ? 1.7 : 1.9)*mix(0.55,1.0,view_length);
-		pos += rotated*q.x*cross_size + tangent*q.y*along_size;
-		if (seed > 0.5) {point.x=1.0-point.x;}
-		float frame = mod(roll*61.0 + timer*(soot ? 16.0 : 36.0)+wobble*21.0,64.0);
-		float alpha = smoothstep(0.0,soot ? 0.63 : 0.11,t)*(1.0-smoothstep(0.78,1.0,t));
-		data = vec4(frame,alpha,t,seed);
-	} else {
-		// Minute burning droplets, brighter near the core and cooling as they rise.
-		float t = fract(timer*(1.5+2.15*seed)+roll*11.3);
-		float d = t*reach;
-		float width = (0.09 + d*(0.20+0.10*roll))*strength;
-		float radial = 2.0*wobble-1.0;
-		vec3 rising = vec3(0.0,1.0,0.0);
-		pos += axis*d + side*radial*width + rising*((seed-0.26)*width*t);
-		vec3 velocity = normalize(front + side*0.24*radial + up*(seed-0.4)*0.7*t);
-		float length_m = (0.065 + roll*0.29)*(1.0-0.54*t);
-		pos += q.y*velocity*length_m+q.x*side*(0.026+0.032*seed);
-		data = vec4(0.0,smoothstep(0.0,0.24,t)*(1.0-smoothstep(0.77,1.0,t)),t,seed);
-	}
-	VERTEX = pos;
-}
-vec4 frame_at(sampler2D sheet, float index, vec2 grid) {
-	vec2 coord = vec2(mod(index,grid.x),floor(index/grid.x));
-	return texture(sheet,(coord+mix(vec2(0.018),vec2(0.982),point))/grid);
-}
-float turb(vec2 p) {
-	return texture(eddies,p).r * 0.62 + texture(eddies,p*2.6+0.71).r * 0.38;
-}
-vec3 heat(float h) {
-	vec3 cold = mix(vec3(0.29,0.024,0.007),vec3(1.0,0.19,0.01),smoothstep(0.0,0.56,h));
-	vec3 hot = mix(vec3(1.0,0.49,0.025),vec3(1.0,0.98,0.81),smoothstep(0.62,0.98,h));
-	return mix(cold,hot,smoothstep(0.32,0.77,h));
-}
-void fragment() {
-	vec3 color = vec3(0.0);
-	float alpha = 0.0;
-	if (pass_id < 0.5) {
-		float x = data.x;
-		float y = data.y;
-		float r = (0.074 + x*0.145)*strength;
-		vec2 uv = vec2(0.139*x-1.82*timer,0.202*y+timer*0.083);
-		float drift = turb(uv*0.71 + vec2(0.016,0.28));
-		float distortion = turb(uv + vec2(drift*0.18,drift*0.28));
-		float flow = turb(vec2(uv.x*1.5,uv.y*2.0)+distortion*0.17);
-		float v = y/r+(drift-0.5)*1.68;
-		float edge = abs(v) + (flow-0.5)*1.53 + (distortion-0.5)*1.14;
-		float tip = 1.0-smoothstep(0.46,1.0,point.x+(flow-0.5)*0.34);
-		float inner = 1.0-smoothstep(0.02,1.04,edge);
-		float glow = exp(-1.75*v*v)*0.41;
-		color = heat(clamp(inner*0.60+tip*0.38+(drift-0.5)*0.48,0.0,1.0));
-		color = mix(vec3(0.65,0.88,1.0),color,smoothstep(0.0,0.37,x));
-		alpha = min(1.0,(inner*1.23+glow)*tip)*(1.0-smoothstep(0.92,1.0,point.x));
-	} else if (pass_id < 2.5) {
-		float a = floor(data.x);
-		float b = mod(a+1.0,64.0);
-		vec4 raw;
-		if (pass_id < 1.5) {
-			raw = mix(frame_at(vapor,a,vec2(8.0)),frame_at(vapor,b,vec2(8.0)),fract(data.x));
-			color = mix(vec3(0.076,0.06,0.055),vec3(0.53,0.34,0.24),raw.r);
-			alpha = sqrt(raw.a)*data.y*0.32;
-		} else {
-			raw = mix(frame_at(atlas,a,vec2(16.0,4.0)),frame_at(atlas,b,vec2(16.0,4.0)),fract(data.x));
-			float temperature = raw.r*0.45+raw.g*0.40+raw.b*0.15;
-			color = mix(raw.rgb,heat(temperature+0.22*(1.0-data.z)),0.62);
-			// The original upright flipbook touches the bottom edge at full
-			// brightness. Taper the foot into the jet instead of flashing squares.
-			vec2 norm = (point-vec2(0.5,0.46))*vec2(1.98,2.14);
-			float soft = 1.0-smoothstep(0.35,1.0,dot(norm,norm));
-			float tail = 1.0-smoothstep(0.42,0.85,point.y);
-			color *= vec3(1.0,0.82,0.64);
-			alpha = raw.a*data.y*soft*tail*(0.86+data.w*0.14);
-		}
-		// Prevent the surrounding atlas cells from bleeding at distant zooms.
-		vec2 border = smoothstep(vec2(0.0),vec2(0.085),min(point,1.0-point));
-		alpha *= border.x*border.y;
-	} else {
-		vec2 p = point*2.0-1.0;
-		alpha = data.y*exp(-dot(p,p)*3.6)*1.5;
-		color = heat(mix(0.94,0.54,data.z)+data.w*0.1);
-	}
-	ALBEDO = color;
-	ALPHA = clamp(alpha*envelope,0.0,1.0);
-}
-"""
-
+var _fuel: Array[Packet] = []
+var _centres := PackedVector4Array()
+var _headings := PackedVector4Array()
+var _head := 0
+var _serial := 0
+var _carry := 0.0
+var _live := false
+var _bore := Vector3.ZERO
+var _aim := Vector3.RIGHT
+var _range := 1.0
+var _max_range := 1.0
+var _front := 0.0
+var _legendary: Dictionary
+var _flame_slot: int
 var _fire
 var _plume := MeshInstance3D.new()
 var _mat := ShaderMaterial.new()
@@ -166,10 +53,15 @@ var _random := RandomNumberGenerator.new()
 static var _loop: AudioStreamWAV
 static var _noise: ImageTexture
 static var _batch: ArrayMesh
-static var _code: Shader
 
 func setup(run) -> void:
 	_fire = run.fire_fx
+	_legendary = run.legendary36
+	_flame_slot = run.Loadout.FLAME
+	_centres.resize(PACKETS)
+	_headings.resize(PACKETS)
+	for i in PACKETS:
+		_fuel.append(Packet.new())
 	_random.seed = 0xFC36
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	if not _loop:
@@ -180,8 +72,6 @@ func setup(run) -> void:
 	add_child(_roar)
 	if not _batch:
 		_batch = _make_batch()
-		_code = Shader.new()
-		_code.code = JET
 		var noise := FastNoiseLite.new()
 		noise.seed = 156
 		noise.frequency = 0.043
@@ -191,15 +81,14 @@ func setup(run) -> void:
 		var field := noise.get_seamless_image(192,192)
 		field.generate_mipmaps()
 		_noise = ImageTexture.create_from_image(field)
-	_mat.shader = _code
+	_mat.shader = JET
 	_mat.render_priority = 4
 	_mat.set_shader_parameter("eddies",_noise)
 	_mat.set_shader_parameter("atlas",_fire.flame.texture)
 	_mat.set_shader_parameter("vapor",_fire.smoke.texture)
-	_mat.set_shader_parameter("axis",Vector3.RIGHT)
-	_mat.set_shader_parameter("strength",1.0)
-	_mat.set_shader_parameter("reach",0.1)
-	_mat.set_shader_parameter("envelope",0.0)
+	_mat.set_shader_parameter("billow",_fire.big.texture)
+	_mat.set_shader_parameter("centres",_centres)
+	_mat.set_shader_parameter("headings",_headings)
 	_plume.mesh = _batch
 	_plume.custom_aabb = AABB(Vector3(-18,-6,-18),Vector3(36,15,36))
 	_plume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -227,11 +116,12 @@ func _primed() -> void:
 		_plume.visible = false
 
 static func _make_batch() -> ArrayMesh:
-	# Alpha order: dark vapor, animated flame lobes, white jet, sparks.
+	# Single indexed draw. Composite the sooty backs, rolling heads, internal
+	# flame tongues, muzzle spray and incandescent droplets in that order.
 	var mesh := SurfaceTool.new()
 	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for kind in [1,2,0,3]:
-		var count: int = [1,11,27,83][kind]
+	for kind in 5:
+		var count: int = [PACKETS,PACKETS,PACKETS,5,PACKETS*2][kind]
 		for i in count:
 			for corner in [Vector2(0,0),Vector2(0,1),Vector2(1,0),Vector2(1,0),Vector2(0,1),Vector2(1,1)]:
 				mesh.set_uv(corner)
@@ -240,56 +130,131 @@ static func _make_batch() -> ArrayMesh:
 	mesh.index()
 	return mesh.commit()
 
+func _emit(delta:float, muzzle:Vector3, axis:Vector3, limit:float) -> void:
+	# Clock the injector in game time, including all intermediate samples on
+	# slower frames. A new burst cannot reconnect to the previous one.
+	if not _live:
+		_bore = muzzle
+		_aim = axis
+		_carry = 0.0
+		_front = 0.0
+	# Break interpolation between bursts or across a sudden change of aim.
+	if not _live or axis.dot(_aim) <= 0.70:
+		_serial = (_serial+1) % SERIAL_WRAP
+	_front = minf(_max_range,_front+delta*SPEED)
+	_carry = minf(_carry + delta, PERIOD * PACKETS)
+	while _carry >= PERIOD:
+		_carry -= PERIOD
+		var weight := minf(1.0,_carry/maxf(0.00001,delta))
+		_head = (_head+1) % PACKETS
+		var fuel := _fuel[_head]
+		fuel.origin = muzzle.lerp(_bore,weight)
+		fuel.axis = axis.slerp(_aim,weight) if axis.dot(_aim) > 0.70 else axis
+		fuel.born = _time-_carry
+		fuel.limit = _max_range
+		fuel.detached = false
+		fuel.serial = _serial
+		_serial = (_serial+1) % SERIAL_WRAP
+	_bore = muzzle
+	_aim = axis
+	_range = limit
+
+func _advect(live:bool) -> void:
+	for i in PACKETS:
+		var fuel := _fuel[(_head+i+1)%PACKETS]
+		_centres[i] = Vector4.ZERO
+		if fuel.born < 0.0:
+			continue
+		var age := _time-fuel.born
+		var d := age*SPEED
+		# The tip slows as the fuel disperses. Earlier fluid keeps its own
+		# direction at release. Clip against the same wall as the damage test.
+		if not fuel.detached and _range+0.01 < _front and fuel.axis.dot(_aim) > 0.88:
+			fuel.limit = minf(fuel.limit,_range)
+		var life := d/maxf(0.01,fuel.limit)
+		if life >= 1.15:
+			fuel.born = -1.0
+			continue
+		if life > 0.76:
+			d -= (life-0.76)*(life-0.76)*fuel.limit
+		var centre := fuel.origin + fuel.axis*d
+		if not fuel.detached:
+			# Keep the spray attached to a moving muzzle, but carry sideways
+			# momentum down the jet and detach the free tip during sweeps.
+			var aim_at := _bore + _aim*d
+			var drift := centre-aim_at
+			if fuel.axis.dot(_aim) > 0.70:
+				centre = aim_at + drift.limit_length(d*0.175)*smoothstep(0.04,0.67,life)
+			if not live or fuel.axis.dot(_aim) <= 0.70:
+				fuel.detached = true
+				fuel.origin = centre-fuel.axis*d
+		_centres[i] = Vector4(centre.x,centre.y,centre.z,life)
+		_headings[i] = Vector4(fuel.axis.x*d,fuel.axis.y*d,fuel.axis.z*d,fuel.serial)
+	_mat.set_shader_parameter("centres",_centres)
+	_mat.set_shader_parameter("headings",_headings)
+
 func advance(delta:float, firing:bool, muzzle:Vector3, direction:Vector3, reach:float, rank:int) -> void:
 	var live := firing and reach > 0.03 and not direction.is_zero_approx()
 	if not live and _release <= 0.0:
 		return
 	_time += delta
-	_pressure = move_toward(_pressure, 1.0 if live else 0.0,delta*(26.0 if live else 7.2))
-	_release = move_toward(_release, 1.0 if live else 0.0,delta*(24.0 if live else 3.6))
+	_pressure = move_toward(_pressure,1.0 if live else 0.0,delta*(26.0 if live else 6.0))
+	_release = move_toward(_release,1.0 if live else 0.0,delta*(26.0 if live else 2.62))
 	if _release > 0.0:
 		if not _roar.playing:
 			_roar.play()
 		_roar.pitch_scale = 1.025 + sin(_time*5.15)*0.019-0.026*(rank-1)
-		_roar.volume_db = -4.5+linear_to_db(_release)
+		_roar.volume_db = -4.5+linear_to_db(_release*_release)
 	else:
 		_roar.stop()
-	_plume.visible = _priming or _pressure > 0.0
-	_mat.set_shader_parameter("envelope",_pressure)
+		for fuel in _fuel:
+			fuel.born = -1.0
+	_plume.visible = _priming or _release > 0.0
+	_mat.set_shader_parameter("envelope",smoothstep(0.0,0.36,_release))
+	_mat.set_shader_parameter("injecting",_pressure if live else 0.0)
 	_mat.set_shader_parameter("timer",_time)
+	# Shift each layer back along the sampled path by the unused fraction
+	# of its forward speed. Keep the fractional part precise in long runs.
+	var steps := _time / PERIOD
+	_mat.set_shader_parameter("scroll",Vector3(
+		fposmod(steps*(1.0-FLOW.x),SERIAL_WRAP),
+		fposmod(steps*(1.0-FLOW.y),SERIAL_WRAP),
+		fposmod(steps*(1.0-FLOW.z),SERIAL_WRAP)))
 	if live:
+		_max_range = Grades.REACH[rank]
+		_emit(delta,muzzle,direction,reach)
 		_plume.global_position = muzzle
-		_mat.set_shader_parameter("strength",0.94+0.12*(rank-1))
+		var spread := 0.102+0.012*rank+(0.036 if _legendary.get(_flame_slot,false) else 0.0)
+		_mat.set_shader_parameter("spread",spread)
 		_mat.set_shader_parameter("axis",direction)
 		_mat.set_shader_parameter("reach",reach)
 		_traces(delta,muzzle,direction,reach,rank)
+	_advect(live)
+	_live = live
 	for i in _lights.size():
 		var source := _lights[i]
-		source.visible = _pressure > 0.0
-		if live:
-			source.global_position = muzzle + direction * (0.21 if i == 0 else 0.73)*reach
-			source.omni_range = 2.65+0.72*i+0.31*rank+0.06*reach
-		var flicker := 1.0+0.095*sin(_time*37.35+i*3.5)+0.083*sin(_time*17.79)
-		source.light_energy = _pressure*flicker*(2.75+0.7*i+rank*0.38)
+		source.visible = _release > 0.0
+		source.global_position = _bore + _aim * minf(_range, (0.21 if i == 0 else 0.73)*_range+(1.0-_release)*_range)
+		source.omni_range = 2.65+0.72*i+0.31*rank+0.06*_range
+		var flicker := 1.0+0.054*sin(_time*18.15+i*3.5)+0.071*sin(_time*8.91)
+		source.light_energy = _release*flicker*(2.75+0.7*i+rank*0.38)
 
 func _traces(delta:float, origin:Vector3, axis:Vector3, reach:float, rank:int) -> void:
 	_smoke_at -= delta
 	_scar_at -= delta
 	if reach < 0.3 or _smoke_at > 0.0 or not _fire.ready_to_draw():
 		return
-	_smoke_at = 0.09
+	_smoke_at = 0.14
 	# Residue rises independently in the world after the player sweeps away.
 	var end := origin+axis*reach
 	var width := clampf(0.17*reach,0.36,1.65)
 	var center := origin.lerp(end,_random.randf_range(0.68,0.96))
 	if _fire.sprites.size() < _fire.MAX_SPRITES-12:
-		var soot = _fire._smoke_puff(center+Vector3.UP*0.32,Color(0.18,0.15,0.14),width*1.2,0.34,1.46)
-		soot.velocity += axis*0.46
-		var tongue = _fire._fireball(_fire.small,center-Vector3.UP*0.19,width*1.51,0.57,Color(0.2,0.14,0.11),0.63)
-		tongue.velocity = axis*0.72 + Vector3.UP*0.88
-		tongue.grow_time = 0.16
-		tongue.fade_out = 0.29
-		tongue.peak = 0.69
+		var soot = _fire._smoke_puff(center+Vector3.UP*0.32,Color(0.18,0.15,0.14),width*1.54,0.48,1.91)
+		soot.velocity = soot.velocity*0.64 + axis*0.76 + Vector3.UP*0.22
+		soot.fade_in = 0.38
+		soot.fps *= 0.63
+		soot.spin_rate *= 0.68
 		var at := Vector3(center.x,0.0,center.z)
 		if _scar_at <= 0.0 and center.y < 1.65 and _previous_scar.distance_squared_to(at) > 0.92:
 			_previous_scar = at

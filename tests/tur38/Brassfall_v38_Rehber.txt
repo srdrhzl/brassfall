@@ -1,0 +1,64 @@
+BRASSFALL    /    v38.0
+Windows için özel oyun testi    •    20 Aralık 2026
+
+BAŞLATMA
+Arşivi yeni bir klasöre çıkar ve Brassfall_v38.exe dosyasını aç.
+Oyun dosyaları çalıştırılabilir dosyanın içinde. Önceki sürümü saklayabilirsin.
+
+YEDİ DEĞİŞİKLİK    /    VİDEO ZAMANLARI
+
+00:00   KOR
+Tetiği basılı tutarak nişanı değiştir. Namludan ayrılan alevler ilk yönlerinde
+ilerlerken yeni alevler dönüşü izliyor. Akışın ucunda koyu duman oluşuyor.
+
+00:10   Yanma
+Tutuşan zombiler iki oyun saniyesi içinde karararak eriyor. Yeniden alev
+almak sayacı uzatmıyor. KOR, yerdeki ateş, zehirli alev ve Dragon’s Breath
+isabetinden sağ çıkan zombiler aynı kuralı kullanıyor. Devler ve liderler de
+dahil. Önceki bir isabet öldürücüyse normal ölüm ve puan sistemi çalışıyor.
+Erime taşıyıcının ganimetini yok etmiyor.
+
+00:20   El bombası
+Patlama merkezinden her yöne 48 ayrı parça fırlıyor. İlk isabet, engeller ve
+mesafe her parçanın etkisini değiştiriyor. RPG-7 ve T40 ayrı kalıyor.
+Gösterimde ilk patlama ağır çekimde, ikincisi gerçek hızda. Şarapnelin
+etkisini göstermek için bazı zombiler çekime yaralı başladı.
+
+00:30   Topçu desteği
+Dört gerçek M119 atış kaydı sırayla çalıyor. Merminin yaklaşma ıslığı ve
+yerdeki patlama ayrı sesler. Kaynak bilgileri aşağıda.
+
+00:40   Ganimet
+Silah ve ekipmanı uzaktan simgesinden, rütbeyi yanındaki işaretlerden tanı.
+Silaha yaklaştığında mevcut silahınla karşılaştır. F ile al veya değiştir.
+
+00:50   Bildirimler
+Dalga, ikmal ve lider duyuruları dar bir satıra sığıyor. Peş peşe gelen puanlar
+tek sayaçta toplanıyor. Kasa üzerindeki eylem tuşu yakındayken beliriyor.
+
+01:00   Silah modelleri
+AK-47 eldeki kaplamayla yere düşüyor. Senaryodaki subayın sırt bağlantısı da
+yenilendi. Çekimde yedi mermiyle bırakılan AK-47 geri alındığında yedi mermiydi.
+
+TEST NOTLARI
+Yedi haritada ikmal konumları ve KOR'un üç rütbesi kontrol edildi. Yanma
+kontrolleri ilk tutuşmayı, tekrar teması, erken öldürmeyi, düşen silahın
+korunmasını, puanı ve sahneden silinen hedefleri kapsıyor.
+Şarapnel testinde araç arkasındaki yedi hedef hasar almadı. Aynı mesafede
+açıkta duran yedi hedeften üçü vuruldu. Aşırı yoğun patlamada çok sayıda
+ölümün aynı anda işlenmesi bir kareyi uzatabilir. Kayıtlar sabit 30 kare/sn
+ile oyun motorundan alındı. Canlı FPS ölçümü olarak kullanılmamalı.
+Özel yakın çekimde subay simgesinin köşesi dalga bildirimine değebiliyor.
+Otomatik başlangıç ve erken çıkış testlerinde Godot, FBX okunurken kısa
+okuma ve kapanışta iki nesne uyarısı verdi. Oynanış testleri tamamlandı.
+
+SES KAYNAĞI
+Markus Rauchenberger, U.S. Army, Grafenwoehr, 28 Ocak 2022.
+B Btry 4-319th AFAR 173rd Airborne Brigade LFX  /  220128-A-BS310-1000
+https://www.dvidshub.net/video/829474/b-btry-4-319th-afar-173rd-airborne-brigade-lfx
+Dört kesitte ses düzeyi ve frekans dengesi ayarlandı, geçişler yumuşatıldı.
+The appearance of U.S. Department of War (DoW) visual information does not
+imply or constitute DoW endorsement.
+https://www.dvidshub.net/about/copyright
+Bu sürüm kişisel test içindir. Önceki ses paketlerinin dağıtım izinleri ayrıca
+doğrulanmadı.

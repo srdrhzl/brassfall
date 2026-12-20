@@ -3,6 +3,7 @@ extends RefCounted
 ## independent of the outfit so it can be disarmed and used by the survivor.
 
 const RPG7 := preload("res://game/rpg7.gd")
+const Assets := preload("res://game/asset_io.gd")
 const Grenade := preload("res://game/grenade.gd")
 const HeavyWeapons := preload("res://game/heavy_weapons.gd")
 
@@ -26,6 +27,7 @@ const TAKE_NOTES := ["", "RPG-7 alındı", "El bombaları alındı", "M4A1 alın
 ## Full model inventory, used to warm the mesh cache only.
 const ORDER := [Kind.M4A1, Kind.ROCKET, Kind.UZI, Kind.GRENADE, Kind.HMG, Kind.FLAME, Kind.DRAGON, Kind.SCOUT, Kind.SWAT]
 const GRIPS := {Kind.M4A1: Vector3(0.0, -0.10, 0.60), Kind.HMG: Vector3(0.0, -0.105, 0.712), Kind.UZI: Vector3(0.0, -0.0596, 0.156),
+	Kind.AK: Vector3(0.0, -0.075, 0.68),
 	Kind.FLAME: Vector3(0.0, -0.105, 0.68), Kind.SCOUT: Vector3(0.0, -0.10, 0.78), Kind.SWAT: Vector3(0.0, -0.10, 0.5)}
 const RPG_GRIP := Vector3(0.0, -0.092, -0.092)
 ## The cast is drawn about 1.77 times life size; the weapons match the hero's at 1.9.
@@ -45,6 +47,67 @@ static var _fits := {}
 ## (the RPG-7 ~20 ms every time) and froze the game for a frame whenever a carrier arrived.
 ## Copies share meshes and materials with the template.
 static var _templates := {}
+static var _ak_mesh: ArrayMesh
+static var _ak_finish: StandardMaterial3D
+static var _pickup_ring: ArrayMesh
+
+
+## Open at the muzzle and stock. A single flat surface avoids painting bright
+## strips over the receiver when a gun rests less than a centimetre above it.
+static func pickup_ring() -> ArrayMesh:
+	if _pickup_ring != null:
+		return _pickup_ring
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
+	const STEPS := 18
+	for arc in 4:
+		for i in STEPS + 1:
+			var a := arc * PI * 0.5 + deg_to_rad(18.0 + 54.0 * i / STEPS)
+			var radial := Vector3(cos(a), 0, sin(a))
+			var index := vertices.size()
+			vertices.append(radial * 0.622)
+			vertices.append(radial * 0.666)
+			normals.append(Vector3.UP)
+			normals.append(Vector3.UP)
+			if i < STEPS:
+				indices.append_array(PackedInt32Array([index,index+1,index+2,index+2,index+1,index+3]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = indices
+	_pickup_ring = ArrayMesh.new()
+	_pickup_ring.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return _pickup_ring
+
+
+## One mesh and finish for the muzzle mount, back sling and floor.
+static func ak47() -> MeshInstance3D:
+	if _ak_mesh == null:
+		var file := FileAccess.open("res://game/art/pump_trial/ak.meshbin", FileAccess.READ)
+		if file == null or file.get_length() < 4:
+			return null
+		var count := file.get_32()
+		if count == 0 or file.get_length() < 4 + count * 32:
+			return null
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = file.get_buffer(count * 12).to_vector3_array()
+		arrays[Mesh.ARRAY_NORMAL] = file.get_buffer(count * 12).to_vector3_array()
+		arrays[Mesh.ARRAY_TEX_UV] = file.get_buffer(count * 8).to_vector2_array()
+		_ak_mesh = ArrayMesh.new()
+		_ak_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		_ak_finish = StandardMaterial3D.new()
+		_ak_finish.albedo_texture = Assets.texture("res://game/art/pump_trial/ak_albedo.jpg")
+		_ak_finish.albedo_color = Color.WHITE if _ak_finish.albedo_texture else Color("#444b51")
+		_ak_finish.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_ak_finish.roughness = 0.65
+	var model := MeshInstance3D.new()
+	model.name = "AK47"
+	model.mesh = _ak_mesh
+	model.material_override = _ak_finish
+	return model
 
 
 ## Dresses the zombie for its weapon and returns the weapon node, held in its right hand.
@@ -95,6 +158,18 @@ static func equip(rig: Node3D, kind: int) -> Node3D:
 		var anchor:=Vector3(middle.x-.060,.093,middle.z-front-gap)
 		_settle(chest,shield,Transform3D(UPRIGHT*plate,UPRIGHT*(anchor-plate*hinge)),BODY_SCALE)
 	return weapon
+
+
+## The officer shares the walker skeleton, which has no dedicated sling node.
+## Keep the rifle broadside against the back, centred between the shoulders.
+static func sling(rig: Node3D, gun: Node3D) -> void:
+	var chest := attach(rig.get("skeleton"), "Spine2")
+	var torso: Dictionary = fit(rig).chest
+	var center: Vector3 = torso.center
+	var back := Vector3(center.x, -0.12, center.z + float(torso.back) + 0.05)
+	var rotation := Basis(Vector3.FORWARD, -0.65) * Basis(Vector3.RIGHT, PI * .5) * Basis(Vector3.BACK, PI * .5)
+	var offset := back - rotation * Vector3(0, 0, -0.21)
+	_settle(chest, gun, Transform3D(UPRIGHT * rotation, UPRIGHT * offset), BODY_SCALE)
 
 
 static func _role(kind:int)->int:
@@ -182,6 +257,9 @@ static func build_weapon(kind: int) -> Node3D:
 
 ## Builds every carried weapon once, while the run loads, so no carrier pays for it in a fight.
 static func prewarm() -> void:
+	var ak := ak47()
+	if ak != null:
+		ak.free()
 	for kind in ORDER:
 		_copy("weapon %d" % kind, _make_weapon.bind(kind)).free()
 	for role:int in Role.values():
@@ -584,6 +662,7 @@ const GRAY := Color("#48555f")
 # GRIPS[kind], and the weapon stays intact on the way to the floor.
 static func player_weapon(kind: int) -> Node3D:
 	match kind:
+		Kind.AK: return ak47()
 		Kind.FLAME: return Flame36.build_weapon()
 		Kind.SCOUT, Kind.SWAT:
 			return _copy("carbine %d" % kind, _carbine.bind(kind == Kind.SCOUT))

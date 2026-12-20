@@ -1,0 +1,70 @@
+BRASSFALL     /     v39.0     •     20 Aralık 2026
+Windows için kişisel oyun testi
+
+Arşivi yeni bir klasöre çıkar ve Brassfall_v39.exe dosyasını aç.
+Eski sürümü saklayabilirsin. CSV ve bu rehber oynanış için gerekli değil.
+
+24. DALGA   /   KENT MEYDANI
+
+Aynı donanım, aynı kamera, yüksek kalite (2), hava efektleri açık.
+NVIDIA GeForce RTX 3070 Laptop GPU, Godot 4.7.2, 1920 × 1080.
+Gerçek menüden başlayan, ekranda görünmeyen pencereye çizilmiş sahne.
+Dikey senkronizasyon kapalı. Ses sürücüsü test için sessiz modda.
+Fizik adımı sabit 1/60 saniye. Her çizim sonunda gerçek geçen süre ölçüldü.
+FPS bu sürelerden hesaplandı. Ölçüm sırasında video kaydı alınmadı.
+
+72 canlı zombi, dört patlama, her patlamada aynı karede 16 ölüm.
+Toplam 64 ölüm ve 8 sağ kalan. Takviye, rastgele etkinlik ve ganimet
+doğuşu testte kapalıydı. Yapay zekâ ve animasyonlar çalışmaya devam etti.
+Her sürüm için 3 ayrı oturumda 240'ar kare ölçüldü. Haritanın bütün
+dalgalarını kapsayan bir performans garantisi vermez.
+
+GÖSTERGE                                 v38             v39
+Ortalama FPS                           61,65           65,84
+Medyan kare (ms)                       14,53         14,2775
+p95 kare (ms)                         20,026          20,061
+p99 kare (ms)                         78,128          38,081
+En uzun kare (ms)                    223,915           60,31
+33 ms üzeri kare sayısı                   12               9
+50 ms üzeri kare sayısı                   12               2
+Patlama karesi medyanı (ms)           81,466         39,5695
+İlk obüs medyanı (ms)                179,176          41,028
+İkinci obüs medyanı (ms)              85,586          47,307
+Varil medyanı (ms)                    78,128          25,672
+El bombası medyanı (ms)               77,623          45,672
+
+p99, karelerin %99'unun tamamlandığı süre sınırıdır. Süre küçüldükçe
+oyundaki takılmalar azalır. Patlama medyanı 12 patlama karesinden alındı.
+Her sürümde ilk kalibrasyon ayrıca saklandı. Önbellekler hazırlanırken
+en uzun kare v38'de 2538,905 ms, v39'da 52,291 ms sürdü.
+Kalibrasyon, menü ve yükleme süreleri üstteki tabloya dahil edilmedi.
+Haritanın görsel hazırlık aşaması ilk ölçümde 31,1 saniyeden 35,4 saniyeye
+çıktı. Sonraki üç açılışın medyanı 1,47 saniyeden 1,77 saniyeye çıktı.
+Bu süreler sadece hazırlık aşamasını kapsıyor ve donanıma göre değişebilir.
+Ham kareler ve iki kalibrasyon Dalga24.csv dosyasında bulunuyor.
+
+NELER DEĞİŞTİ
+
+• Patlama sesleri ve ışık çeşitleri yüklemede hazır ediliyor. Ölüm,
+  isabet, puan ve ganimet anında işleniyor. Eski bedenleri kalıcı
+  görüntüye dönüştürme işi birden fazla kareye dağıtılıyor.
+• Kanın havadaki hareketini ekran kartı hesaplıyor. Damlaların sayısı,
+  ömrü ve yerdeki izler korunuyor. Havada küçük piksel farkları olabilir.
+• Gönderilen obüs atışı.mp3 dosyasından dokuz ayrı ses kullanıldı.
+  Yaylım başladığında taret dönüyor ve sürgü kapanıyor. Ardından üç namlu
+  sesi, iki yaklaşma ıslığı ve iki yer patlaması dönüşümlü çalıyor.
+  İlk normal hız testinde taret 0,00, yükleme 0,30, atış 0,70,
+  ıslık 1,33 ve isabet 1,87 saniyede gerçekleşti.
+  Ana kayıt karışık olduğu için mekanik seslerde hafif ortam sesi var.
+  Kaydın yayımlama izinleri bu kişisel test kapsamında doğrulanmadı.
+• KOR dış alev akışı eski hızının %33'üne, iç kıvrımlar %54'üne, duman
+  %17'sine ayarlandı. Hızları oyun kamerasındaki görünüşe göre seçtim.
+  Menzil, hasar ve ilk tutuştuktan sonra iki saniyede erime korundu.
+• Eşlik eden video bir oynanış gösterimidir. El bombası sahnesinde ilk
+  patlama ağır çekim, ikincisi normal hızdadır. Bazı hedefler yaralı başlar.
+
+KONTROL
+Çalıştırılabilir dosyanın SHA-256 değeri
+67d2af27a0257bc7ac14957c6dc32852c1da96239e8e8e449eef0bb6f16527c2
+
+FBX dosyaları yüklenirken eski kısa okuma uyarısı günlüklerde görülebiliyor.

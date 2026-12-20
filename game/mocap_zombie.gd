@@ -80,6 +80,16 @@ var _reaction_applied := false
 var strike_index := 0
 var clip: StringName = &"idle"
 var dead := false
+const BURN_FALL: Array[StringName] = [&"burn_fall", &"burn_fall_lean", &"burn_fall_heavy"]
+const BUCKLE_TIME := 0.45
+# Local axis-angle offsets, in radians, fitted to the three outfit skins at
+# ground contact. Rotate the joints so neither forearm disappears into the floor.
+const FALL_CONTACT := {
+	"RightArm": [Vector3(0,-.344,-.035), Vector3(0,-.183,-.019), Vector3(0,-.469,-.048)],
+	"RightForeArm": [Vector3(0,.50,.099), Vector3(0,.11,.037), Vector3(0,.46,.037)],
+	"LeftArm": [Vector3.ZERO, Vector3.ZERO, Vector3(0,-.111,.223)],
+	"LeftForeArm": [Vector3(0,-.113,-.156), Vector3(0,-.157,-.217), Vector3(0,-.302,-.202)]
+}
 var collapse_left := 0.0
 var has_crawl_strike := false
 # Locomotion posed every rendered frame instead of every physics tick (near, visible infected).
@@ -159,6 +169,27 @@ static func _crowd_library(source: AnimationLibrary) -> AnimationLibrary:
 			if bone.contains("Hand") and (bone.contains("Thumb") or bone.contains("Index") or bone.contains("Pinky") or bone.contains("Ring")):
 				clip.remove_track(track)
 		output.add_animation(key, clip)
+	# Stop the take after knees, palms and chest touch down. At 2.1 s
+	# the source starts lifting its head to crawl. Never play that part.
+	for style in BURN_FALL.size():
+		var fold := output.get_animation(&"walk_to_crawl").duplicate() as Animation
+		fold.length = 1.90
+		fold.loop_mode = Animation.LOOP_NONE
+		for i in fold.get_track_count():
+			if fold.track_get_type(i) != Animation.TYPE_ROTATION_3D: continue
+			var path := fold.track_get_path(i)
+			if path.get_subname_count() != 1: continue
+			var bone := String(path.get_subname(0))
+			if not FALL_CONTACT.has(bone): continue
+			var turn: Vector3 = FALL_CONTACT[bone][style]
+			if turn.is_zero_approx(): continue
+			for j in fold.track_get_key_count(i):
+				var t := fold.track_get_key_time(i,j)
+				if t < 1.12 or t > 2.0: continue
+				var original: Quaternion = fold.track_get_key_value(i,j)
+				var correction := Quaternion(turn.normalized(),turn.length()*smoothstep(1.12,1.53,t))
+				fold.track_set_key_value(i,j,(original*correction).normalized())
+		output.add_animation(BURN_FALL[style], fold)
 	_crowd_libraries[source] = output
 	return output
 
@@ -633,11 +664,36 @@ func _sample_limb(part:StringName) -> PackedVector3Array:
 	])
 
 
-func play_death(direction: Vector3, crawling: bool) -> float:
+func buckle(delta: float) -> void:
+	if clip not in BURN_FALL:
+		_set_render_driven(false)
+		_restore_motion_layers()
+		_reaction_time = 0.0
+		collapse_left = 0.0
+		var low := clip in [&"crawl", &"crawl_melee"]
+		var start := 1.50 if low else .42
+		if clip == &"walk_to_crawl" and animation.is_playing():
+			start = clampf(animation.current_animation_position, start, 1.5)
+		clip = BURN_FALL[clampi(body_type,0,2)]
+		animation.speed_scale = .44 if start >= 1.5 else 1.22 + float(gait_style % 3) * .065
+		animation.play(clip, .20 if low else .145)
+		animation.seek(start, false)
+	if delta > 0.0:
+		_advance_pose(delta)
+
+
+func play_death(direction: Vector3, crawling: bool, burned := false) -> float:
 	_set_render_driven(false)
 	_restore_motion_layers()
 	_reaction_time = 0.0
 	dead = true
+	if burned:
+		buckle(0.0)
+		set_process(true)
+		# Finish the same unbroken take even when fire damage crossed
+		# the entire wind-down interval in a single update.
+		if not animation.is_playing(): return .01
+		return maxf(.01, (animation.current_animation_length-animation.current_animation_position)/animation.speed_scale)
 	var low_pose := clip in [&"crawl", &"crawl_melee"] or (clip == &"walk_to_crawl" and animation.current_animation_position >= 1.4)
 	if crawling and low_pose:
 		if not animation.has_animation(&"crawl_death"):
@@ -652,13 +708,15 @@ func play_death(direction: Vector3, crawling: bool) -> float:
 		clip = &"death_hit_back" if direction.dot(-global_basis.z) < -0.2 and animation.has_animation(&"death_hit_back") else &"death_back"
 	animation.speed_scale = 1.0
 	animation.play(clip, 0.10)
-	animation.advance(0.0)
+	# The manual player samples on this frame's _process. A zero-time
+	# evaluation first would skin the same skeleton twice during a blast.
 	set_process(true)
 	return animation.get_animation(clip).length
 
 
 func _process(delta: float) -> void:
-	delta *= time_scale
+	if clip not in BURN_FALL:
+		delta *= time_scale
 	if render_driven and not dead:
 		_advance_pose(delta)
 		_shape_gait(_render_state, _render_speed, delta)

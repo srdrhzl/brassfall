@@ -29,6 +29,7 @@ func stamp(key: String, mesh: Mesh, world: Transform3D, capacity: int, tile_size
 		# from the previous occupant to the new one.
 		batch.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		batch.multimesh = mm
+		if mesh.has_meta("ash"): batch.set_instance_shader_parameter(&"scorch38",1.0)
 		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(batch)
 		batch.position = Vector3(cell.x*tile_size,0,cell.y*tile_size)

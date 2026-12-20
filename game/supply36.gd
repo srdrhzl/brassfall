@@ -6,7 +6,6 @@ const Assets := preload("res://game/asset_io.gd")
 const TOUCHDOWN := 7.
 const LIFETIME := 52.
 const OPEN_RANGE := 2.1
-const RANK := ["", "R1", "R2", "R3"]
 const TINT := [Color.WHITE, Color("#c6d5de"), Color("#75e4ff"), Color("#ffbf58")]
 
 var _run
@@ -24,7 +23,7 @@ var _lid := Node3D.new()
 var _chute := Node3D.new()
 var _lines := Node3D.new()
 var _beacon := Node3D.new()
-var _tag := Label3D.new()
+var _marker := SupplyMarker.new()
 var _red := OmniLight3D.new()
 var _lamp := OmniLight3D.new()
 var _shadow: MeshInstance3D
@@ -43,7 +42,35 @@ var _green := StandardMaterial3D.new()
 var _wind := 1.
 var _axis: Vector3
 var _gather := false
-var _arrow: Label
+
+# A fixed-size glyph in HUD space stays readable at every zoom and on snow.
+# Reveal a key only when the crate is actually reachable.
+class SupplyMarker extends Node2D:
+	var tint := Color.WHITE
+	var remaining := 1.0
+	var rank := 1
+	var label := ""
+	var direction := Vector2.ZERO
+
+	func _draw() -> void:
+		var ink := Color(0.035, 0.05, 0.065, 0.9)
+		draw_circle(Vector2.ZERO, 13.0, ink, true, -1, true)
+		draw_arc(Vector2.ZERO, 11.5, -PI * 0.5, -PI * 0.5 + TAU * remaining, 30, tint, 1.5, true)
+		draw_rect(Rect2(-6, -4, 12, 9), tint, false, 1.5)
+		draw_line(Vector2(-6, -1), Vector2(6, -1), tint, 1.0)
+		draw_rect(Rect2(-1, -2, 2, 4), tint)
+		for i in rank:
+			draw_circle(Vector2((i - (rank - 1) * 0.5) * 3.5, -7.0), 1.0, tint)
+		if direction != Vector2.ZERO:
+			var tip := direction * 20.0
+			var edge := direction.orthogonal() * 4.0
+			var base := direction * 13.0
+			draw_colored_polygon(PackedVector2Array([tip, base - edge, base + edge]), tint)
+		if not label.is_empty():
+			draw_string_outline(ThemeDB.fallback_font, Vector2(-46, 26), label, HORIZONTAL_ALIGNMENT_CENTER, 92, 11, 4, ink)
+			draw_string(ThemeDB.fallback_font, Vector2(-46, 26), label, HORIZONTAL_ALIGNMENT_CENTER, 92, 11, tint)
+
+
 const FOG := """
 shader_type spatial;
 render_mode blend_mix, unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
@@ -132,23 +159,8 @@ func setup(run) -> void:
 		var puff:=_show_mesh(self,quad,mat)
 		puff.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_puffs.append(puff)
-	_tag.no_depth_test=true
-	_tag.billboard=BaseMaterial3D.BILLBOARD_ENABLED
-	_tag.font_size=40
-	_tag.pixel_size=.0074
-	_tag.outline_size=11
-	_tag.position.y=1.55
-	_tag.render_priority=12
-	add_child(_tag)
-	var layer:=CanvasLayer.new()
-	layer.layer=3
-	add_child(layer)
-	_arrow=Label.new()
-	_arrow.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	_arrow.add_theme_font_size_override("font_size",14)
-	_arrow.add_theme_constant_override("outline_size",5)
-	layer.add_child(_arrow)
-	_arrow.hide()
+	_run.hud_fx.add_child(_marker)
+	_marker.hide()
 	_audio(_radio,"flight",-7.8)
 	_audio(_impact,"land",-7.)
 	_audio(_click,"unlock",-8.)
@@ -188,8 +200,7 @@ func deploy(at:Vector3,air:bool,kind:int,rank:int) -> void:
 	_lid.rotation=Vector3.ZERO
 	_case.scale=Vector3.ONE
 	_chute.scale=Vector3.ONE
-	_tag.modulate=TINT[_rank]
-	_tag.show()
+	_marker.rank=_rank
 	_green.albedo_color=TINT[_rank]
 	for j in _bands.size():
 		_bands[j].visible=j<_rank*2
@@ -221,8 +232,7 @@ func open() -> void:
 	if not can_open(): return
 	_opened=0.
 	_click.play()
-	_tag.hide()
-	_arrow.hide()
+	_marker.hide()
 	_gather=false
 	_run._open_supply36(_at,_air,_kind,_rank)
 
@@ -249,7 +259,7 @@ func advance(delta:float) -> void:
 		_hot=false
 		_gather=false
 		hide()
-		_arrow.hide()
+		_marker.hide()
 		_radio.stop()
 		return
 	var remain:=TOUCHDOWN-_time if _air else -5.
@@ -296,21 +306,13 @@ func advance(delta:float) -> void:
 			_dots[i].scale=Vector3(.175,.35,.175)*(1.05-p)
 	_plume(age,reveal)
 	if _opened<0.:
-		_tag.position.y=1.72 if _down else .79
-		_tag.pixel_size=clampf(_run.camera.size*.00036,.0074,.011)
-		var label:="İKMAL" if _air else "SANDIK"
-		if not _down: label+="  ·  %d sn"%ceili(remain)
-		elif can_open(): label=("[ A ]" if _run.using_pad else "[ F ]")+"   SANDIĞI AÇ"
-		else: label+="  ·  "+RANK[_rank]+"  ·  %d sn"%ceili(_left)
-		if _tag.text!=label: _tag.text=label
-		_tag.modulate=TINT[_rank] if _left>7. else Color("#ff7b52")
-		_pointer()
+		_pointer(remain)
 
-func _pointer() -> void:
+func _pointer(remain: float) -> void:
 	var size:=get_viewport().get_visible_rect().size
-	var screen:Vector2=_run.camera.unproject_position(_at+Vector3.UP)
+	var screen:Vector2=_run.camera.unproject_position(_at+Vector3.UP*(1.74 if _down else .9))
 	var center:=size*.5
-	var limit:=center-Vector2(71.,74.)
+	var limit:=center-Vector2(45.,96.)
 	var offset:=screen-center
 	var here:Vector3=_run.player.global_position
 	var meters:=here.distance_to(_at)
@@ -320,15 +322,22 @@ func _pointer() -> void:
 		var origin:Vector2=_run.camera.unproject_position(here)
 		var next:Vector2=_run.camera.unproject_position(turn)
 		offset=origin.direction_to(next)*size.length()
-	_arrow.visible=(absf(offset.x)>center.x-20. or absf(offset.y)>center.y-26.) and is_visible_in_tree()
-	if not _arrow.visible: return
-	var pos:=center+offset/maxf(absf(offset.x)/maxf(1.,limit.x),absf(offset.y)/maxf(1.,limit.y))
-	var dir:int=posmod(roundi(offset.angle()*4./PI),8)
-	var mark:String=["→","↘","↓","↙","←","↖","↑","↗"][dir]
-	var title:="%s  %s  %d m"%[mark,"İKMAL" if _air else "SANDIK",roundi(meters)]
-	if _arrow.text!=title: _arrow.text=title
-	_arrow.modulate=TINT[_rank]
-	_arrow.position=pos-_arrow.size*.5
+	var outside := absf(offset.x) > center.x - 23.0 or absf(offset.y) > center.y - 36.0
+	_marker.visible = is_visible_in_tree()
+	_marker.tint = TINT[_rank] if _left > 7.0 else Color("#ff7b52")
+	_marker.remaining = clampf(_left / LIFETIME if _down else remain / TOUCHDOWN, 0.001, 1.0)
+	_marker.direction = offset.normalized() if outside else Vector2.ZERO
+	_marker.label = ""
+	if outside:
+		_marker.position = center + offset / maxf(absf(offset.x) / maxf(1., limit.x), absf(offset.y) / maxf(1., limit.y))
+		_marker.label = "%d m" % roundi(meters)
+	else:
+		_marker.position = screen.round()
+		if can_open():
+			_marker.label = "[A] Aç" if _run.using_pad else "[F] Aç"
+		elif not _down or _left <= 7.0:
+			_marker.label = "%d sn" % ceili(_left if _down else remain)
+	_marker.queue_redraw()
 
 func _plume(age:float,reveal:float) -> void:
 	for i in _puffs.size():

@@ -2,13 +2,14 @@ extends CanvasLayer
 ## Keep the permanent insignia in the existing ammo row. The comparison is
 ## a read-only overlay, so it never takes keyboard focus or eats a shot.
 const Ui := preload("res://game/ui_theme.gd")
-const RANKS := [Color("#c6d5de"), Color("#75e4ff"), Color("#ffbf58")]
+const Mark := preload("res://game/loot_mark38.gd")
+const Grades := preload("res://game/arsenal36.gd")
 const BOSS := Color("#ff8a60")
 const PAPER := Color("#fff6e7")
 const QUIET := Color("#b7c7ca")
 const INK := Color("#0b1419")
-const PANEL_WIDTH := 266
-const HEIGHT := 82
+const PANEL_WIDTH := 363
+const ROW := 26
 const FIELDS := ["name", "rank", "stat", "old_name", "old_rank", "old_stat", "source", "swap", "boss"]
 
 var _run
@@ -22,7 +23,7 @@ var _hand := ""
 var _data := {}
 var _pad := false
 var _seconds := -1
-var _width := 0
+var _marks: Array[Mark] = []
 
 
 func setup(run) -> void:
@@ -49,6 +50,43 @@ func setup(run) -> void:
 	visibility_changed.connect(_sync_badge)
 
 
+func mark(actor: Node3D, kind: int, rank: int, height: float, special := false) -> Control:
+	var icon := Mark.new()
+	icon.bind(actor, kind, rank, height, special)
+	add_child(icon)
+	move_child(icon, 0)
+	_marks.append(icon)
+	icon.tree_exiting.connect(_marks.erase.bind(icon))
+	return icon
+
+
+func _process(_delta: float) -> void:
+	if _marks.is_empty() or not visible or not is_instance_valid(_run.camera):
+		return
+	var camera: Camera3D = _run.camera
+	var area := get_viewport().get_visible_rect().grow(28)
+	var focus: Node3D = _run.nearby36.get("node") if _drawer.visible else null
+	for i in _marks.size():
+		var icon := _marks[i]
+		var actor := icon.target
+		if not is_instance_valid(actor) or not actor.is_visible_in_tree() or actor == focus:
+			icon.hide()
+			continue
+		var at := actor.get_global_transform_interpolated().origin + Vector3.UP * icon.height
+		var screen := camera.unproject_position(at)
+		if not area.has_point(screen) or camera.is_position_behind(at):
+			icon.hide()
+			continue
+		var pos := (screen - Vector2(Mark.BOX.x * .5, Mark.BOX.y)).round()
+		# Space nearby markers vertically without redrawing the silhouettes.
+		for n in i:
+			var earlier := _marks[n]
+			if earlier.visible and Rect2(pos, Mark.BOX).intersects(earlier.get_rect()):
+				pos.y = earlier.position.y - Mark.BOX.y - 2
+		icon.position = pos
+		icon.show()
+
+
 func _sync_badge() -> void:
 	if is_instance_valid(_badge):
 		_badge.visible = visible and _grade > 0
@@ -72,13 +110,6 @@ func refresh(active: String, rank: int, nearby: Dictionary) -> void:
 	var seconds := maxi(0, ceili(float(nearby.get("life", 0.0))))
 	var pad: bool = _run.using_pad
 	var swap: bool = nearby.get("swap", false)
-	var w := PANEL_WIDTH * (2 if swap else 1)
-	if _width != w:
-		_width = w
-		_drawer.offset_left = 24
-		_drawer.offset_right = 24 + w
-		_drawer.offset_top = -104 - HEIGHT
-		_drawer.offset_bottom = -104
 	# Ignore fractional countdown changes. Drawing and font shaping happen
 	# on a new prompt, an input change or a new second, never per shot.
 	var dirty := not _drawer.visible or _seconds != seconds or _pad != pad
@@ -88,6 +119,10 @@ func refresh(active: String, rank: int, nearby: Dictionary) -> void:
 				dirty = true
 				break
 	if dirty:
+		_drawer.offset_left = 24
+		_drawer.offset_right = 24 + PANEL_WIDTH
+		_drawer.offset_top = -108 - ROW * (2 if swap else 1)
+		_drawer.offset_bottom = -104
 		_data = nearby.duplicate()
 		_seconds = seconds
 		_pad = pad
@@ -96,7 +131,7 @@ func refresh(active: String, rank: int, nearby: Dictionary) -> void:
 
 
 func _tint(rank: int) -> Color:
-	return RANKS[clampi(rank, 1, 3) - 1]
+	return Grades.TINT[clampi(rank, 1, 3)]
 
 
 func _chevrons(canvas: Control, center: Vector2, rank: int, ink: Color, edge: bool) -> void:
@@ -128,43 +163,30 @@ func _caption(value: String, x: int, y: int, width: int, px: int, ink: Color, bo
 	_drawer.draw_string(font, Vector2(x, y), value, align, width, px, ink)
 
 
-func _draw_weapon(x: int, found: bool, ink: Color) -> void:
+func _draw_weapon(y: int, found: bool, ink: Color) -> void:
 	var prefix := "" if found else "old_"
 	var rank := int(_data.get(prefix + "rank", 1))
-	_chevrons(_drawer, Vector2(x + 19, 43), rank, ink, false)
-	_caption(str(rank), x + 30, 49, 14, 17, ink)
-	_caption(str(_data.get(prefix + "name", "")), x + 48, 49, PANEL_WIDTH - 58, 18, PAPER if found else Color("#d4e1e0"))
-	_caption(str(_data.get(prefix + "stat", "")), x + 13, 70, PANEL_WIDTH - 23, 14, Color("#dfe8ea") if found else QUIET, false)
+	_chevrons(_drawer, Vector2(55, y + 13), rank, ink, false)
+	_caption(str(_data.get(prefix + "name", "")), 69, y + 18, 101, 15, PAPER if found else QUIET)
+	_caption(str(_data.get(prefix + "stat", "")), 174, y + 18, PANEL_WIDTH - 182, 13, PAPER if found else QUIET, false, HORIZONTAL_ALIGNMENT_RIGHT)
 
 
 func _draw_drawer() -> void:
 	if _data.is_empty():
 		return
-	var source := str(_data.get("source", "")).replace("i", "İ").to_upper()
-	var boss := bool(_data.get("boss", false)) or "BOSS" in source or "PATRON" in source or "LİDER" in source
-	var rank := int(_data.get("rank", 1))
-	var ink := _tint(rank)
-	var accent := BOSS if boss else ink
-	var x := _width - PANEL_WIDTH
-	var frame := Rect2(0, 0, _width, HEIGHT)
+	var ink := _tint(int(_data.get("rank", 1)))
+	var accent := BOSS if _data.get("boss", false) else ink
+	var frame := Rect2(Vector2.ZERO, _drawer.size)
 	_drawer.draw_rect(frame.grow(2), Color(INK, 0.43))
 	_drawer.draw_rect(frame, Color(INK, 0.94))
 	_drawer.draw_rect(frame, Color(QUIET, 0.24), false, 1)
-	if x > 0:
-		_caption("MEVCUT SİLAH", 13, 21, 145, 12, QUIET)
-		_draw_weapon(0, false, _tint(int(_data.get("old_rank", 1))))
-		_drawer.draw_line(Vector2(x, 2), Vector2(x, HEIGHT - 2), Color(QUIET, 0.34), 1)
-		_drawer.draw_polyline(PackedVector2Array([Vector2(x-21,11), Vector2(x-16,16), Vector2(x-21,21)]), accent, 2, true)
-	_drawer.draw_rect(Rect2(x, 0, PANEL_WIDTH, HEIGHT), Color(accent, 0.062))
-	_drawer.draw_rect(Rect2(x, 0, PANEL_WIDTH, 2), accent)
-	var key_width := 38 if _pad else 21
-	_drawer.draw_rect(Rect2(x + 12, 7, key_width, 18), accent)
-	_caption("A / ×" if _pad else "F", x + 12, 21, key_width, 14, INK, true, HORIZONTAL_ALIGNMENT_CENTER)
-	var action_left := x + 19 + key_width
-	var action_width := 62 if x > 0 else 24
-	_caption("DEĞİŞTİR" if x > 0 else "AL", action_left, 21, action_width, 13, accent)
-	var source_left := action_left + action_width + 4
-	_caption(source, source_left, 21, x + PANEL_WIDTH - 54 - source_left, 12, accent if boss else QUIET)
-	_caption("%d sn" % _seconds, x + PANEL_WIDTH - 52, 21, 41, 13, Color("#ff896e") if _seconds <= 6 else PAPER, true, HORIZONTAL_ALIGNMENT_RIGHT)
-	_draw_weapon(x, true, ink)
+	_drawer.draw_rect(Rect2(0, 0, PANEL_WIDTH, ROW), Color(accent, 0.10))
+	_drawer.draw_rect(Rect2(6, 4, 33, 18), accent)
+	_caption("A / ×" if _pad else "F", 6, 18, 33, 14, INK, true, HORIZONTAL_ALIGNMENT_CENTER)
+	_draw_weapon(0, true, ink)
+	if _data.get("swap", false):
+		_caption("ELDE", 6, ROW + 17, 33, 12, QUIET, true, HORIZONTAL_ALIGNMENT_CENTER)
+		_draw_weapon(ROW, false, _tint(int(_data.get("old_rank", 1))))
+	var left := clampf(float(_seconds) / _run.DROP_LIFE, 0, 1)
+	_drawer.draw_rect(Rect2(0, frame.size.y - 3, PANEL_WIDTH * left, 2), BOSS if _seconds <= 6 else accent)
 

@@ -6,13 +6,14 @@ const WaistSplit := preload("res://game/waist_split.gd")
 
 
 # Captures the current pose and starts skinning a copy of the outfit off the main thread.
-static func start(outfit: MeshInstance3D, skeleton: Skeleton3D, source:ArrayMesh=null) -> Dictionary:
+static func start(outfit: MeshInstance3D, skeleton: Skeleton3D, source:ArrayMesh=null, ash:Material=null) -> Dictionary:
 	if source==null:source=outfit.mesh
 	var data := WaistSplit.prepare(source)
 	var matrices: Array[Transform3D] = []
 	for i in outfit.skin.get_bind_count():
 		matrices.append(skeleton.get_bone_global_pose(outfit.skin.get_bind_bone(i)) * outfit.skin.get_bind_pose(i))
 	var job := {"data": data, "source": source, "result": []}
+	if ash != null: job.ash = ash
 	job.task = WorkerThreadPool.add_task(_skin.bind(data, matrices, job.result), false, "Corpse pose")
 	return job
 
@@ -33,13 +34,14 @@ static func finish(job: Dictionary) -> ArrayMesh:
 	arrays[Mesh.ARRAY_TANGENT] = result[2]
 	arrays[Mesh.ARRAY_BONES] = null
 	arrays[Mesh.ARRAY_WEIGHTS] = null
-	arrays[Mesh.ARRAY_TEX_UV2] = null
+	if not job.has("ash"): arrays[Mesh.ARRAY_TEX_UV2] = null
 	var mesh := ArrayMesh.new()
 	var source: ArrayMesh = job.source
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], source.get_meta("lods", {}))
 	if mesh.get_surface_count() != 1:
 		return null
-	mesh.surface_set_material(0, source.surface_get_material(0))
+	mesh.surface_set_material(0, job.get("ash",source.surface_get_material(0)))
+	if job.has("ash"): mesh.set_meta("ash",true)
 	mesh.set_meta("archived",true)
 	return mesh
 

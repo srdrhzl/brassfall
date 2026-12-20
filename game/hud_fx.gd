@@ -1,19 +1,19 @@
 extends Control
-## Combat HUD effects drawn over the run: wave banners, score pop-ups, a kill combo meter,
-## hit markers at the aim point, damage direction wedges, a low-health pulse and a radar.
+## Single notification strip and burst totals keep the center clear for aiming.
+## Other overlays are combat cues (hit direction, radar, low health and cursor).
 ## The run feeds it events; everything here is presentation only.
 
 const GOLD := Color("#f2b04e")
 const CREAM := Color("#f6e8d1")
 const BLOOD := Color("#e0402c")
 const COMBO_WINDOW := 2.6
+const COMBO_PEAK := Color("#ff784f")
 const RADAR_RANGE := 34.0
 const RADAR_RADIUS := 58.0
-const STREAKS := {5: "SERİ!", 10: "KATLİAM!", 20: "DURDURULAMAZ!", 35: "KIYAMET!", 50: "EFSANE!"}
 const PerkIcons := preload("res://game/perk_icons.gd")
 const Perks := preload("res://game/perks.gd")
-const XP_WIDTH := 260.0
-const XP_Y := 72.0
+const XP_WIDTH := 112.0
+const XP_Y := 38.0
 
 var run: Node3D
 var relief: ShaderMaterial
@@ -21,26 +21,29 @@ var font: Font
 var title_font: Font
 var accent := GOLD
 
-var banner: VBoxContainer
+var banner: PanelContainer
 var banner_title: Label
 var banner_sub: Label
-var banner_tween: Tween
+var banner_style: StyleBoxFlat
+var notice_left := 0.0
+var notice_priority := 0
 
 var score_label: Label
 var score_caption: Label
 var shown_score := 0.0
 var target_score := 0
-var score_punch := 0.0
+var gain_left := 0.0
+var gain_total := 0
+var _gain_tint := GOLD
+var _gain_dirty := false
+var _display_score := -1
+var _display_combo := 0
 
 var combo := 0
 var combo_left := 0.0
 var best_combo := 0
 var combo_label: Label
-var combo_punch := 0.0
-var streak_label: Label
-
-var popups: Array[Dictionary] = []
-var popup_pool: Array[Label] = []
+var combo_tint := CREAM
 
 var marker := 0.0
 var marker_kill := false
@@ -56,9 +59,10 @@ static var blips: Dictionary = {}
 
 var xp_shown := 0.0
 var xp_flash := 0.0
-var level_label: Label
 var prompt: Label
 var prompt_clock := 0.0
+var _prompt_pending := -1
+var _prompt_pad := false
 var adrenaline := 0.0
 
 const VIGNETTE := """
@@ -107,7 +111,7 @@ func setup(owner_run: Node3D, map_accent: Color) -> void:
 	heavy.font_weight = 800
 	var spaced := FontVariation.new()
 	spaced.base_font = heavy
-	spaced.spacing_glyph = 3
+	spaced.spacing_glyph = 1
 	title_font = spaced
 
 	vignette = ColorRect.new()
@@ -120,74 +124,49 @@ func setup(owner_run: Node3D, map_accent: Color) -> void:
 	add_child(vignette)
 	vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	banner = VBoxContainer.new()
+	# The panel grows around its contents. It never scales over the play field.
+	banner = PanelContainer.new()
 	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	banner.alignment = BoxContainer.ALIGNMENT_CENTER
+	banner_style = StyleBoxFlat.new()
+	banner_style.bg_color = Color(0.035, 0.052, 0.075, 0.85)
+	banner_style.set_corner_radius_all(3)
+	banner_style.border_width_left = 3
+	banner_style.content_margin_left = 10.0
+	banner_style.content_margin_right = 10.0
+	banner_style.content_margin_top = 3.0
+	banner_style.content_margin_bottom = 3.0
+	banner.add_theme_stylebox_override("panel", banner_style)
 	add_child(banner)
-	banner.anchor_left = 0.0
-	banner.anchor_right = 1.0
-	banner.anchor_top = 0.31
-	banner.anchor_bottom = 0.31
-	banner.offset_top = -50
-	banner.offset_bottom = 70
-	banner_title = _label(banner, 54, CREAM, title_font)
-	banner_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	banner_sub = _label(banner, 20, accent, font)
-	banner_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	banner.modulate.a = 0.0
+	banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	banner.position.y = 51.0
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 9)
+	banner.add_child(row)
+	banner_title = _label(row, 13, CREAM, font)
+	banner_sub = _label(row, 12, Color("#d3e1e7"), font)
+	banner.hide()
 
-	score_caption = _label(self, 13, Color(accent, 0.85), font)
+	score_label = _center_label(23, GOLD, title_font, -70, 70, 7)
+	score_caption = _center_label(12, Color(accent, 0.94), font, -157, -78, 15)
+	score_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	score_caption.text = "PUAN"
-	score_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	score_caption.anchor_left = 0.5
-	score_caption.anchor_right = 0.5
-	score_caption.offset_left = -120
-	score_caption.offset_right = 120
-	score_caption.offset_top = 14
-	score_label = _label(self, 34, GOLD, title_font)
-	score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	score_label.anchor_left = 0.5
-	score_label.anchor_right = 0.5
-	score_label.offset_left = -160
-	score_label.offset_right = 160
-	score_label.offset_top = 28
-	score_label.pivot_offset = Vector2(160, 22)
-
-	combo_label = _label(self, 30, CREAM, title_font)
-	combo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	combo_label.anchor_left = 0.5
-	combo_label.anchor_right = 0.5
-	combo_label.offset_left = -160
-	combo_label.offset_right = 160
-	combo_label.offset_top = 104
-	combo_label.pivot_offset = Vector2(160, 20)
-	combo_label.modulate.a = 0.0
-	streak_label = _label(self, 18, accent, font)
-	streak_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	streak_label.anchor_left = 0.5
-	streak_label.anchor_right = 0.5
-	streak_label.offset_left = -200
-	streak_label.offset_right = 200
-	streak_label.offset_top = 152
-	streak_label.modulate.a = 0.0
-
-	level_label = _label(self, 22, GOLD, title_font)
-	level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	level_label.anchor_left = 0.5
-	level_label.anchor_right = 0.5
-	level_label.offset_left = -200
-	level_label.offset_right = 200
-	level_label.offset_top = 80
-	level_label.pivot_offset = Vector2(200, 14)
-	level_label.modulate.a = 0.0
-	prompt = _label(self, 14, CREAM, font)
-	prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	prompt.anchor_left = 0.5
-	prompt.anchor_right = 0.5
-	prompt.offset_left = -200
-	prompt.offset_right = 200
-	prompt.offset_top = 80
+	combo_label = _center_label(14, CREAM, font, 78, 168, 13)
+	combo_label.hide()
+	prompt = _center_label(12, CREAM, font, -113, 113, 46)
 	prompt.hide()
+
+
+func _center_label(px: int, tint: Color, face: Font, left: int, right: int, top: int) -> Label:
+	var label := _label(self, px, tint, face)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.anchor_left = 0.5
+	label.anchor_right = 0.5
+	label.offset_left = left
+	label.offset_right = right
+	label.offset_top = top
+	return label
 
 
 func _label(parent: Control, size: int, color: Color, face: Font) -> Label:
@@ -197,9 +176,9 @@ func _label(parent: Control, size: int, color: Color, face: Font) -> Label:
 	label.add_theme_font_size_override("font_size", size)
 	label.add_theme_color_override("font_color", color)
 	label.add_theme_color_override("font_outline_color", Color(0.03, 0.04, 0.04, 0.95))
-	label.add_theme_constant_override("outline_size", maxi(4, size / 6))
-	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
-	label.add_theme_constant_override("shadow_offset_y", 3)
+	label.add_theme_constant_override("outline_size", 3 if size <= 14 else 4)
+	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.38))
+	label.add_theme_constant_override("shadow_offset_y", 2)
 	parent.add_child(label)
 	return label
 
@@ -207,34 +186,44 @@ func _label(parent: Control, size: int, color: Color, face: Font) -> Label:
 # ---------------------------------------------------------------- events
 
 func wave_banner(title: String, subtitle: String, color := CREAM) -> void:
-	banner_title.text = title
-	banner_title.add_theme_color_override("font_color", color)
-	banner_sub.text = subtitle
-	if banner_tween != null and banner_tween.is_valid():
-		banner_tween.kill()
-	banner.pivot_offset = Vector2(size.x * 0.5, 60)
-	banner.scale = Vector2(1.35, 1.35)
-	banner.modulate.a = 0.0
-	banner_tween = create_tween()
-	banner_tween.set_parallel(true)
-	banner_tween.tween_property(banner, "modulate:a", 1.0, 0.22)
-	banner_tween.tween_property(banner, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	banner_tween.chain().tween_interval(1.6)
-	banner_tween.chain().tween_property(banner, "modulate:a", 0.0, 0.5)
+	_notice(title, subtitle, color, 2, 2.5 if not subtitle.is_empty() else 1.7)
 
 
-func popup(at: Vector3, text: String, color: Color, big := false) -> void:
-	var label: Label = popup_pool.pop_back() if not popup_pool.is_empty() else _label(self, 22, color, title_font)
-	label.text = text
-	label.add_theme_color_override("font_color", color)
-	label.add_theme_font_size_override("font_size", 30 if big else 21)
-	label.show()
-	# Kills landing together stack their numbers instead of printing over each other.
-	var lane := 0
-	for entry: Dictionary in popups:
-		if float(entry.age) < 0.45 and (entry.at as Vector3).distance_to(at) < 3.0:
-			lane = maxi(lane, int(entry.lane) + 1)
-	popups.append({"label": label, "at": at, "age": 0.0, "drift": randf_range(-18.0, 18.0), "big": big, "lane": mini(lane, 5)})
+# A wave, boss or rescue instruction outranks effect names and repeated hits.
+func _notice(title: String, subtitle: String, color: Color, priority: int, seconds: float) -> void:
+	if notice_left > 0.0 and priority < notice_priority:
+		return
+	if priority == 0 and notice_left > 0.35 and banner_title.text != title:
+		return
+	notice_priority = priority
+	notice_left = seconds
+	var resize := banner_title.text != title or banner_sub.text != subtitle
+	if banner_style.border_color != color or banner_title.text.is_empty():
+		banner_style.border_color = color
+		banner_title.add_theme_color_override("font_color", color.lerp(Color.WHITE, 0.15))
+	if resize:
+		banner_title.text = title
+		banner_sub.text = subtitle
+		banner_sub.visible = not subtitle.is_empty()
+	if not banner.visible:
+		banner.show()
+	if resize:
+		banner.reset_size()
+	if banner.modulate.a != 1.0:
+		banner.modulate.a = 1.0
+
+
+# Preserve the existing API. Score bursts share one counter instead of a label
+# and a world projection per enemy. +CAN and other nonnumeric cues use the strip.
+func popup(_at: Vector3, text: String, color: Color, big := false) -> void:
+	var amount := text.get_slice("+", 1)
+	if amount.is_valid_int():
+		gain_total += int(amount)
+		gain_left = 0.95
+		_gain_tint = color
+		_gain_dirty = true
+		return
+	_notice(text, "", color, 1 if big else 0, 1.45 if big else 0.86)
 
 
 func hit(kill: bool, head: bool) -> void:
@@ -249,19 +238,8 @@ func combo_kill(_head := false) -> void:
 	combo = combo + 1 if combo_left > 0.0 else 1
 	combo_left = COMBO_WINDOW
 	best_combo = maxi(best_combo, combo)
-	combo_punch = 1.0
-	if combo >= 2:
-		combo_label.text = "×%d KOMBO" % combo
-		combo_label.modulate.a = 1.0
-	if STREAKS.has(combo):
-		streak_label.text = STREAKS[combo]
-		streak_label.modulate.a = 1.0
-		streak_label.scale = Vector2(1.4, 1.4)
-		streak_label.pivot_offset = Vector2(200, 12)
-		var pop := create_tween()
-		pop.tween_property(streak_label, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		pop.tween_interval(1.0)
-		pop.tween_property(streak_label, "modulate:a", 0.0, 0.6)
+	if combo >= 2 and combo <= 20:
+		combo_tint = CREAM.lerp(COMBO_PEAK, combo / 20.0)
 
 
 func hurt_from(source: Vector3) -> void:
@@ -276,61 +254,62 @@ func hurt_from(source: Vector3) -> void:
 	wedges.append({"angle": angle, "age": 0.0})
 
 
-## The run gained a level: flash the bar and call it out under the score.
 func level_up(level: int) -> void:
 	xp_flash = 1.0
 	xp_shown = 0.0
-	level_label.text = "SEVİYE %d" % level
-	level_label.scale = Vector2(1.5, 1.5)
-	level_label.modulate.a = 1.0
-	var pop := create_tween()
-	pop.tween_property(level_label, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	pop.tween_interval(1.1)
-	pop.tween_property(level_label, "modulate:a", 0.0, 0.4)
+	_notice("SEVİYE %d" % level, "", GOLD, 1, 1.25)
 
 
 func set_score(value: int) -> void:
-	if value > target_score:
-		score_punch = 1.0
 	target_score = value
 
 
 # ---------------------------------------------------------------- per frame
 
-func _process(delta: float) -> void:
-	if run == null:
-		return
+## Physics can report a whole horde before the next draw. Totals, streaks and
+## timers are immediate, but only the final values need label shaping/layout.
+func _update_counters(delta: float) -> void:
 	shown_score = move_toward(shown_score, target_score, maxf(30.0, (target_score - shown_score) * 9.0) * delta)
-	score_label.text = _grouped(roundi(shown_score))
-	score_punch = move_toward(score_punch, 0.0, delta * 4.0)
-	score_label.scale = Vector2.ONE * (1.0 + score_punch * 0.16)
+	var rounded := roundi(shown_score)
+	if rounded != _display_score:
+		_display_score = rounded
+		score_label.text = _grouped(rounded)
+	if gain_left > 0.0:
+		gain_left -= delta
+		if gain_left <= 0.0:
+			gain_total = 0
+			_gain_tint = Color(accent, 0.94)
+			_gain_dirty = true
+	if _gain_dirty:
+		_gain_dirty = false
+		score_caption.text = "+" + _grouped(gain_total) if gain_left > 0.0 else "PUAN"
+		if score_caption.get_theme_color("font_color") != _gain_tint:
+			score_caption.add_theme_color_override("font_color", _gain_tint)
 	if combo_left > 0.0:
 		combo_left -= delta
 		if combo_left <= 0.0:
 			combo = 0
-			var fade := create_tween()
-			fade.tween_property(combo_label, "modulate:a", 0.0, 0.35)
-	combo_punch = move_toward(combo_punch, 0.0, delta * 5.0)
-	combo_label.scale = Vector2.ONE * (1.0 + combo_punch * 0.3)
-	combo_label.add_theme_color_override("font_color", CREAM.lerp(BLOOD, clampf(combo / 20.0, 0.0, 1.0)))
+	if _display_combo != combo:
+		_display_combo = combo
+		combo_label.visible = combo >= 2
+		if combo >= 2:
+			combo_label.text = "×%d KOMBO" % combo
+			if combo_label.get_theme_color("font_color") != combo_tint:
+				combo_label.add_theme_color_override("font_color", combo_tint)
+
+
+func _process(delta: float) -> void:
+	if run == null:
+		return
+	_update_counters(delta)
+	if notice_left > 0.0:
+		notice_left -= delta
+		if notice_left < 0.24:
+			banner.modulate.a = smoothstep(0.0, 0.24, notice_left)
+		if notice_left <= 0.0:
+			banner.hide()
 
 	var camera: Camera3D = run.camera
-	for i in range(popups.size() - 1, -1, -1):
-		var entry: Dictionary = popups[i]
-		entry.age += delta
-		var label: Label = entry.label
-		var life := 1.1 if entry.big else 0.85
-		if entry.age >= life:
-			label.hide()
-			popup_pool.append(label)
-			popups.remove_at(i)
-			continue
-		var t: float = entry.age / life
-		var pixel := camera.unproject_position(entry.at)
-		label.position = pixel + Vector2(float(entry.drift) * t - label.size.x * 0.5, -40.0 * t - 30.0 - 18.0 * sin(minf(t * 6.0, PI)) - 26.0 * float(entry.lane))
-		label.modulate.a = 1.0 - smoothstep(0.6, 1.0, t)
-		label.scale = Vector2.ONE * (1.0 + 0.35 * maxf(0.0, 1.0 - t * 6.0))
-
 	marker = move_toward(marker, 0.0, delta * 4.5)
 	if marker <= 0.0:
 		marker_kill = false
@@ -355,12 +334,19 @@ func _process(delta: float) -> void:
 		xp_shown = move_toward(xp_shown, perks.progress(), delta * 1.6)
 		xp_flash = move_toward(xp_flash, 0.0, delta * 1.8)
 		prompt_clock += delta
-		var waiting := perks.pending > 0 and level_label.modulate.a < 0.05
-		prompt.visible = waiting
-		if waiting:
-			var key := "SELECT" if run.using_pad else "Q"
-			prompt.text = "%s  ·  KART SEÇ%s" % [key, ("  ×%d" % perks.pending) if perks.pending > 1 else ""]
-			prompt.modulate.a = 0.65 + 0.35 * sin(prompt_clock * 5.0)
+		if perks.pending != _prompt_pending or run.using_pad != _prompt_pad:
+			_prompt_pending = perks.pending
+			_prompt_pad = run.using_pad
+			prompt.visible = perks.pending > 0
+			if prompt.visible:
+				var key := "SELECT" if _prompt_pad else "Q"
+				prompt.text = "%s  ·  KART SEÇ%s" % [key, ("  ×%d" % perks.pending) if perks.pending > 1 else ""]
+		if prompt.visible:
+			prompt.modulate.a = 0.88 + 0.12 * sin(prompt_clock * 5.0)
+	if banner.visible:
+		var position_wanted := Vector2(roundf((size.x - banner.size.x) * 0.5), 65.0 if prompt.visible else 51.0)
+		if banner.position != position_wanted:
+			banner.position = position_wanted
 	queue_redraw()
 
 
@@ -387,13 +373,13 @@ func _draw_experience() -> void:
 	var perks: Perks = run.get("perks")
 	if perks == null or run.mode != "survival":
 		return
-	var left := size.x * 0.5 - XP_WIDTH * 0.5
-	var bar := Rect2(left, XP_Y, XP_WIDTH, 5)
+	var left := size.x * 0.5 - XP_WIDTH * 0.5 + 14.0
+	var bar := Rect2(left, XP_Y, XP_WIDTH, 3)
 	draw_rect(bar.grow(1), Color(0, 0, 0, 0.55))
 	var fill := Rect2(bar.position, Vector2(XP_WIDTH * xp_shown, bar.size.y))
 	draw_rect(fill, GOLD.lerp(CREAM, xp_flash))
 	if xp_flash > 0.0:
-		draw_rect(bar.grow(2.0 + 6.0 * (1.0 - xp_flash)), Color(GOLD, 0.6 * xp_flash), false, 2.0)
+		draw_rect(bar.grow(2.0), Color(GOLD, 0.65 * xp_flash), false, 1.0)
 	var tag := "SV %d" % perks.level
 	draw_string_outline(font, Vector2(left - 46, XP_Y + 7), tag, HORIZONTAL_ALIGNMENT_RIGHT, 40, 13, 4, Color(0.03, 0.04, 0.04, 0.9))
 	draw_string(font, Vector2(left - 46, XP_Y + 7), tag, HORIZONTAL_ALIGNMENT_RIGHT, 40, 13, Color(GOLD, 0.95))
@@ -407,28 +393,31 @@ func _draw_experience() -> void:
 # Chosen perks as small emblems under the wave counter, with their rank.
 func _draw_perk_tray(perks: Perks) -> void:
 	var x := 24.0
-	var y := 78.0
+	var y := 70.0
 	for perk: Dictionary in Perks.PERKS:
 		var rank := perks.rank(perk.id)
 		if rank == 0:
 			continue
 		var tint := Perks.color(perk.id)
-		var box := Rect2(x, y, 26, 26)
+		if x + 22 > size.x * 0.5 - 218.0:
+			x = 24.0
+			y += 25.0
+		var box := Rect2(x, y, 22, 22)
 		draw_rect(box, Color(0.05, 0.07, 0.07, 0.6))
 		draw_rect(box, Color(tint, 0.45), false, 1.0)
-		PerkIcons.draw(self, perk.id, box.get_center(), 9.0, tint)
+		PerkIcons.draw(self, perk.id, box.get_center(), 8.0, tint)
 		if int(perk.max) > 1:
-			draw_string(font, Vector2(x + 18, y + 25), str(rank), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, CREAM)
-		x += 30.0
+			draw_string(font, Vector2(x + 15, y + 21), str(rank), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, CREAM)
+		x += 25.0
 
 
 func _draw_combo_bar() -> void:
 	if combo < 2 or combo_left <= 0.0:
 		return
-	var width := 150.0
-	var center := Vector2(size.x * 0.5, 146.0)
-	draw_rect(Rect2(center.x - width * 0.5, center.y, width, 4), Color(0, 0, 0, 0.5))
-	draw_rect(Rect2(center.x - width * 0.5, center.y, width * combo_left / COMBO_WINDOW, 4), CREAM.lerp(BLOOD, clampf(combo / 20.0, 0.0, 1.0)))
+	var bar := Rect2(size.x * 0.5 + 86.0, 33.0, 74.0, 2.0)
+	draw_rect(bar.grow(1), Color(0, 0, 0, 0.55))
+	bar.size.x *= combo_left / COMBO_WINDOW
+	draw_rect(bar, combo_tint)
 
 
 func _draw_marker() -> void:
@@ -456,7 +445,7 @@ func _draw_wedges() -> void:
 			points.append(center + Vector2(cos(a), sin(a)) * radius)
 		for i in range(8, -1, -1):
 			var a := angle - 0.22 + 0.44 * i / 8.0
-			points.append(center + Vector2(cos(a), sin(a)) * (radius - 20.0))
+			points.append(center + Vector2(cos(a), sin(a)) * (radius - 10.0))
 		draw_colored_polygon(points, Color(BLOOD, 0.75 * fade))
 
 

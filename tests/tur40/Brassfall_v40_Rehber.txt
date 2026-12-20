@@ -1,0 +1,36 @@
+BRASSFALL    /    v40.0    •    20 Aralık 2026
+Windows için kişisel oyun testi
+
+Arşivi yeni bir klasöre çıkarıp Brassfall_v40.exe dosyasını aç.
+Önceki sürüm ayrı kalabilir. WAV dosyası sadece dinleme örneğidir.
+
+YANARAK DÜŞÜŞ
+
+Yanma iki oyun saniyesi sürüyor. Son 0,45 saniyede zombi ilerlemeyi
+ve saldırıyı bırakıyor. Dizleri bükülüyor, ardından elleri ve gövdesi
+yere iniyor. İki saniye dolduğunda puan ve varsa ganimet veriliyor.
+Yere düşüş doğal akışında tamamlanıyor. Vücut ve kıyafetler biçimini
+koruyor. İs lekeleri kalıyor. Yanarak ölenler İkinci Nabız ile kalkmıyor.
+Ayrı bir silahla daha önce öldürülen hedeflerde silahın etkisi geçerli.
+
+OBÜS SESİ
+
+Gönderdiğin obüs atışı.mp3 kaydından dokuz parça yeniden işlendi.
+Taret sesi yüklemeyle örtüşüyor. İlk ıslık yükselerek yere çarpma
+anında kesiliyor. Sonraki mermilerde sesler arasındaki süre ve
+ses düzeyi değişiyor. Uzak namlu sesleri yakındaki isabetlere yer açıyor.
+Kayıt karışık olduğu için mekanik seslerde hafif arka plan sesi kalabilir.
+Bu kişisel test için kullanılan kaydın yayın hakları doğrulanmadı.
+
+KONTROL
+
+Kent Meydanı, 24. dalga, 60 eşzamanlı yanma. 60 düşüşün tamamı başladı.
+16 gövde animasyonlu listede kaldı, 44 gövde sabit görünüme aktarıldı.
+Üç vücut tipinde son pozun kol ve el yüksekliği kontrol edildi.
+Ayrı bir testte 20. dalgada yanarak ölen 60 zombi canlanma listesine girmedi.
+13 topçu isabeti için 13 kayıtlı patlama çaldı. Genel patlama sesi üstüne binmedi.
+Bu testler kare hızı ölçümü içermiyor.
+Günlüklerde eski FBX okuma uyarısı ve hızlı kapanışta nesne uyarısı görülebiliyor.
+
+Brassfall_v40.exe  SHA-256
+af963ca8ec5fe29c34f070ecb5533d05441ebac1307689de9e79b1269fe13f86

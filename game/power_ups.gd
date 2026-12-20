@@ -36,6 +36,9 @@ const SHELL_EVERY := 0.75
 const SHELL_DELAY := 1.6
 const SHELL_RADIUS := 3.0
 const SHELL_LOOK := 2.6
+# Let the off-screen breech close before the report. Markers, flight and
+# damage still use SHELL_DELAY, even if real-time playback is interrupted.
+const REPORT_AFTER_MARK39 := 0.64
 const MARKER_COLORS := [Color(1.0, 0.25, 0.2), Color(1.0, 0.55, 0.1), Color(0.75, 0.3, 1.0), Color(0.2, 0.9, 0.45)]
 
 var run: Node3D
@@ -64,7 +67,15 @@ var shells: Array[Dictionary] = []
 var shell_clock := 0.0
 var marker_index := 0
 var voice: AudioStreamPlayer
-var whistle: AudioStreamPlayer
+var traverse39: AudioStreamPlayer
+var breech39: AudioStreamPlayer
+var reports39: Array[AudioStreamPlayer] = []
+var incoming39: Array[AudioStreamPlayer] = []
+var incoming_takes40: Array[AudioStream] = []
+var impacts39: Array[AudioStreamPlayer] = []
+var impact_index39 := 0
+var first_round39 := false
+var volley_origin40 := 0
 ## Walkers held in ice: Fighter -> [shell node, seconds left or INF while the freeze lasts].
 var iced := {}
 var ice_mesh: CapsuleMesh
@@ -118,8 +129,8 @@ func setup(owner_run: Node3D, random: RandomNumberGenerator, hud_root: Control) 
 	tray.anchor_right = 1.0
 	tray.offset_left = -344.0
 	tray.offset_right = -24.0
-	tray.offset_top = 22.0
-	tray.offset_bottom = 92.0
+	tray.offset_top = 12.0
+	tray.offset_bottom = 60.0
 	if hud_root != null:
 		hud_root.add_child(tray)
 	voice = AudioStreamPlayer.new()
@@ -127,12 +138,36 @@ func setup(owner_run: Node3D, random: RandomNumberGenerator, hud_root: Control) 
 	voice.volume_db = -6.0
 	voice.max_polyphony = 3
 	add_child(voice)
-	whistle = AudioStreamPlayer.new()
-	whistle.bus = Mix32.CUES
-	whistle.stream = Synth.shell_whistle()
-	whistle.volume_db = -13.0
-	whistle.max_polyphony = 4
-	add_child(whistle)
+	# Preload the owner's separate cues once. See game/sfx/CREDITS.md.
+	traverse39 = _battery_voice39("traverse", Mix32.CUES, -4.6)
+	breech39 = _battery_voice39("load", Mix32.GUNS, -6.8)
+	for take in ["a", "b", "c"]:
+		reports39.append(_battery_voice39("report_" + take, Mix32.GUNS, -6.7))
+	for take in ["a", "b"]:
+		incoming39.append(_battery_voice39("incoming_" + take, Mix32.CUES, -8.0))
+		impacts39.append(_battery_voice39("impact_" + take, Mix32.BLAST, -2.5, 2))
+	# A second pickup can restart the volley before older shells have landed.
+	# Reserve voices by serial so an old hit never stops a newer whistle.
+	for i in 2:
+		incoming_takes40.append(incoming39[i].stream)
+		var spare := AudioStreamPlayer.new()
+		spare.bus = Mix32.CUES
+		spare.stream = incoming_takes40[i]
+		add_child(spare)
+		incoming39.append(spare)
+
+
+func _battery_voice39(cue: String, bus: StringName, level: float, voices := 1) -> AudioStreamPlayer:
+	var path := "res://game/gun_%s39.ogg" % cue
+	var audio := AudioStreamPlayer.new()
+	audio.stream = preload("res://game/asset_io.gd").sound(path)
+	if audio.stream == null:
+		push_warning("Missing artillery cue: " + path)
+	audio.bus = bus
+	audio.volume_db = level
+	audio.max_polyphony = voices
+	add_child(audio)
+	return audio
 
 
 ## Seconds left on an effect.
@@ -323,20 +358,14 @@ func spawn(kind: int, at: Vector3) -> void:
 	light.position.y = 1.2
 	light.shadow_enabled = false
 	token.add_child(light)
-	var label := Label3D.new()
-	label.text = NAMES[kind]
-	label.font_size = 40
-	label.pixel_size = 0.009
-	label.outline_size = 10
-	label.modulate = COLORS[kind]
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.no_depth_test = true
-	label.position.y = 2.25
-	token.add_child(label)
+	# The rotating face already identifies the pickup, even in a crowd.
 	token.scale = Vector3.ONE * 0.01
 	tokens.append({"node": token, "kind": kind, "age": 0.0, "spinner": spinner, "light": light, "halo": halo, "ring": ring})
 	run.rocket_fx.flash(token.global_position + Vector3.UP * 1.1, COLORS[kind])
-	_play(Synth.power_up_appear(), -10.5)
+	if kind == Kind.ARTILLERY:
+		_play(Synth.pick(), -15.0)
+	else:
+		_play(Synth.power_up_appear(), -10.5)
 
 
 func _tend_tokens(delta: float) -> void:
@@ -389,14 +418,16 @@ func _activate(kind: int) -> void:
 		elif kind == Kind.DOUBLE_SCORE:
 			detail = "ZOMBİ PUANI ×2"
 		run._show_feedback("%s · %d sn" % [detail, int(DURATIONS[kind])])
-	if run.hud_fx != null:
-		run.hud_fx.popup(run.player.global_position + Vector3.UP * 2.2, NAMES[kind], COLORS[kind], true)
-	_play(Synth.power_up_take(), -8.5)
+	# Details are printed once by _show_feedback above. The tray counts down.
+	if kind != Kind.ARTILLERY:
+		_play(Synth.power_up_take(), -8.5)
 	match kind:
 		Kind.SHIELD:
 			shield.visible = true
 		Kind.ARTILLERY:
 			shell_clock = 0.3
+			first_round39 = true
+			traverse39.play()
 		Kind.BULLET_TIME:
 			_play(Synth.slow_down(), -12.0)
 	run._power_up_started(kind)
@@ -513,6 +544,18 @@ func _tend_shield(delta: float) -> void:
 			enemy.attack_cooldown = maxf(enemy.attack_cooldown, 0.5)
 
 
+# This replaces the standard explosion audio only for artillery. Its tails
+# overlap on the blast bus without creating a second blast or new gameplay RNG.
+func artillery_impact39(center: Vector3) -> void:
+	# Break up the A/B rhythm. Both recordings retain their own debris tails.
+	var hit := impacts39[(impact_index39 + int(impact_index39 * 0.381966)) % impacts39.size()]
+	impact_index39 += 1
+	var distance := center.distance_to(run.player.global_position)
+	hit.volume_db = -1.1 - clampf(distance - 4.0, 0.0, 21.0) * 0.62
+	hit.pitch_scale = rng.randf_range(0.875, 1.085)
+	hit.play()
+
+
 # Colored smoke marks a spot; a shell whistles in and lands there.
 func _tend_artillery(delta: float) -> void:
 	if active(Kind.ARTILLERY):
@@ -523,10 +566,34 @@ func _tend_artillery(delta: float) -> void:
 			if run.tower and target.is_finite(): target=run.Tower.step(run.player.position,target)
 			if target.is_finite():
 				var color: Color = MARKER_COLORS[marker_index % MARKER_COLORS.size()]
+				# One clear loading stroke at the start of each battery call.
+				# Don't retrigger it every 750 ms over another shell's approach.
+				var opening := first_round39
+				if opening:
+					volley_origin40 = marker_index
+					breech39.play()
+					first_round39 = false
+				var serial := marker_index
 				marker_index += 1
-				shells.append({"at": target, "time": SHELL_DELAY, "color": color, "flight": null, "smoke": 0.0, "flare": _flare(target, color)})
+				# Audio perspective follows each landing, without advancing the
+				# gameplay RNG or moving the projectile, warning or damage events.
+				var accent := fposmod(serial * 0.618034 + target.x * 0.137 + target.z * 0.063, 1.0)
+				var lead := 0.83 if opening else lerpf(0.71, 0.985, accent)
+				var lag := REPORT_AFTER_MARK39 if opening else lerpf(0.21, 0.62, 1.0 - accent)
+				shells.append({"at": target, "time": SHELL_DELAY, "color": color, "flight": null, "smoke": 0.0,
+					"round": serial - volley_origin40, "lag": lag, "lead": lead, "accent": accent,
+					"flare": _flare(target, color), "serial": serial, "reported": false, "approach": null})
 	for shell in shells.duplicate():
 		shell.time -= delta
+		if not shell.reported and shell.time <= SHELL_DELAY - shell.lag:
+			shell.reported = true
+			if shell.time > 0.0:
+				# The first gun is foreground. Let the descending shells and
+				# ground hits take precedence over subsequent distant reports.
+				var report := reports39[shell.round % reports39.size()]
+				report.volume_db = -3.8 if shell.round == 0 else lerpf(-19.0, -11.0, shell.accent)
+				report.pitch_scale = 1.0 if shell.round == 0 else lerpf(0.89, 1.06, shell.accent)
+				report.play()
 		shell.smoke -= delta
 		if shell.smoke <= 0.0 and shell.time > 0.1:
 			shell.smoke = 0.03
@@ -534,17 +601,37 @@ func _tend_artillery(delta: float) -> void:
 		var flare: Node3D = shell.flare
 		if is_instance_valid(flare):
 			(flare.get_child(1) as OmniLight3D).light_energy = 2.0 + 1.2 * sin(run.age * 23.0 + shell.at.x)
+		if shell.time <= shell.lead and shell.approach == null:
+			var approach := incoming39[shell.serial % incoming39.size()]
+			approach.stream = incoming_takes40[shell.round % incoming_takes40.size()]
+			shell.approach = approach
+			var distance: float = run.player.global_position.distance_to(shell.at)
+			var perspective := clampf((distance - 5.0) * 0.6, 0.0, 9.0)
+			# The first whistle is clear over the gun. Let nearer strikes
+			# mask the following high whistle rather than looping a siren.
+			var shade := 7.0 if shell.round % 2 == 0 and shell.round % 5 != 0 else 0.0
+			approach.volume_db = -4.1 if shell.round == 0 else lerpf(-15.0, -4.0, shell.accent) - perspective - shade
+			if shell.time > 0.0 and approach.stream != null:
+				# Start the air rush before the visible descent. Let it reach
+				# the hit without pitching a short frame into a high chirp.
+				var stretch := approach.stream.get_length() / maxf(shell.time, 0.64)
+				approach.pitch_scale = stretch / AudioServer.playback_speed_scale
+				approach.play()
 		var fall := 0.55
 		if shell.time <= fall and shell.flight == null:
 			var from: Vector3 = shell.at + Vector3(-3.0, 24.0, 2.0)
 			shell.flight = run.rocket_fx.launch(from, from.direction_to(shell.at), 1.6, _shell_body())
-			whistle.pitch_scale = rng.randf_range(0.92, 1.08)
-			whistle.play()
+			# Keep this draw exactly at the original flight event.
+			var flutter := rng.randf_range(-0.5, 0.5)
+			if shell.approach != null:
+				shell.approach.volume_db += flutter
 		if shell.flight != null:
 			var progress := clampf(1.0 - shell.time / fall, 0.0, 1.0)
 			var from: Vector3 = shell.at + Vector3(-3.0, 24.0, 2.0)
 			run.rocket_fx.move(shell.flight, from.lerp(shell.at, progress), from.direction_to(shell.at))
 		if shell.time <= 0.0:
+			if shell.approach != null:
+				shell.approach.stop()
 			shells.erase(shell)
 			if is_instance_valid(shell.flare):
 				(shell.flare as Node3D).queue_free()
@@ -663,6 +750,11 @@ func _shell_target() -> Vector3:
 
 
 func clear() -> void:
+	first_round39 = false
+	traverse39.stop()
+	breech39.stop()
+	for channel in reports39 + incoming39 + impacts39:
+		channel.stop()
 	for entry in tokens:
 		(entry.node as Node3D).queue_free()
 	tokens.clear()
@@ -738,18 +830,20 @@ class Tray extends Control:
 		for kind in owner_ups.timers.size():
 			if owner_ups.timers[kind] > 0.0:
 				shown += 1
-		var x := size.x - shown * 58.0 + 8.0
+		var x := size.x - shown * 38.0
 		for kind in owner_ups.timers.size():
 			var left: float = owner_ups.timers[kind]
 			if left <= 0.0:
 				continue
 			var color: Color = COLORS[kind]
-			var center := Vector2(x + 25.0, 25.0)
-			draw_circle(center, 24.0, Color(0.05, 0.06, 0.08, 0.85))
-			draw_arc(center, 23.0, -PI * 0.5, -PI * 0.5 + TAU * left / DURATIONS[kind], 40, color, 3.5, true)
-			PerkIcons.draw(self, IDS[kind], center, 14.0, Color.WHITE.lerp(color, 0.35))
-			draw_string(ThemeDB.fallback_font, Vector2(x, 62.0), "%d" % ceili(left), HORIZONTAL_ALIGNMENT_CENTER, 50.0, 13, color)
-			x += 58.0
+			var center := Vector2(x + 19.0, 16.0)
+			draw_circle(center, 16.0, Color(0.05, 0.06, 0.08, 0.85))
+			draw_arc(center, 15.0, -PI * 0.5, -PI * 0.5 + TAU * left / DURATIONS[kind], 36, color, 2.0, true)
+			PerkIcons.draw(self, IDS[kind], center, 10.0, Color.WHITE.lerp(color, 0.35))
+			var label := "%d" % ceili(left)
+			draw_string_outline(ThemeDB.fallback_font, Vector2(x, 44.0), label, HORIZONTAL_ALIGNMENT_CENTER, 38.0, 11, 3, Color("#0b1117"))
+			draw_string(ThemeDB.fallback_font, Vector2(x, 44.0), label, HORIZONTAL_ALIGNMENT_CENTER, 38.0, 11, color)
+			x += 38.0
 
 
 func _coin_material(color: Color) -> StandardMaterial3D:

@@ -14,6 +14,42 @@ const FLOOR_Y := preload("res://game/ground_plane.gd").STAIN
 const GRAVITY := 16.8
 const SPLASH_COOLDOWN := 0.09
 const FALL_ACCELERATION := Vector3.DOWN * GRAVITY
+const DROP_LIFETIME := 2.3
+const DROP_RESERVE := MAX_DROPLETS * 4
+const CLOCK_PERIOD := 4.0 # Larger than the entire flight. Keeps shader time precise.
+# The original mesh, axis ratios, lighting and roughness are unchanged. The
+# mesh instance stores the birth position and uniform radius. INSTANCE_CUSTOM
+# stores the initial velocity and simulation time, independent of wall time.
+const DROP_MOTION := """
+shader_type spatial;
+uniform float clock_s = 0.0;
+uniform float gravity = 16.8;
+uniform float period_s = 4.0;
+
+void vertex() {
+	float age = clock_s - INSTANCE_CUSTOM.w;
+	if (age < -0.1) age += period_s;
+	age = max(0.0, age);
+	vec3 velocity = INSTANCE_CUSTOM.xyz;
+	vec3 offset = velocity * age - vec3(0.0, 0.5 * gravity * age * age, 0.0);
+	velocity.y -= gravity * age;
+	float speed = length(velocity);
+	vec3 back = speed > 0.00001 ? -velocity / speed : vec3(0., 0., 1.);
+	vec3 up = abs(back.y) >= 0.973 ? vec3(0., 0., -1.) : vec3(0., 1., 0.);
+	vec3 right = normalize(cross(up, back));
+	mat3 axes = mat3(right, cross(back, right), back);
+	vec3 shape = vec3(0.46, 0.42, 0.74 + min(0.52, speed * 0.065));
+	float scale = max(0.000001, length(MODEL_MATRIX[0].xyz));
+	VERTEX = axes * (VERTEX * shape) + offset / scale;
+	NORMAL = axes * normalize(NORMAL / shape);
+}
+
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	ROUGHNESS = 0.57;
+	SPECULAR = 0.5;
+}
+"""
 const TRACER_PRESET := "res://addons/pd_gun_vfx/effects/Tracer_Yellow_PSX.tscn"
 const TRACER_TINT := Color(1.0, 0.85, 0.4, 0.49)
 const STREAK_SHADER := preload("res://game/tracer.gdshader")
@@ -91,7 +127,9 @@ class Droplet:
 	var velocity: Vector3
 	var radius: float
 	var color: Color
-	var life := 2.3
+	var born: float
+	var landing: float
+	var gpu_slot: int
 	var leaves_stain: bool
 	var feeds_pool := false
 	var primary: bool
@@ -106,6 +144,12 @@ var ground_surface: StringName = &"earth"
 var surface_at: Callable
 var droplets: Array[Droplet] = []
 var droplet_batch: MultiMesh
+var drop_material := ShaderMaterial.new()
+var flight_clock := 0.0
+var changed_slots := PackedInt32Array()
+var spray_tint := Color("#932036").srgb_to_linear()
+var wound_tint := Color("#85182a").srgb_to_linear()
+var splash_tint := Color("#891c28").srgb_to_linear()
 var wet_cells := {}
 var water_clouds: Array[MeshInstance3D] = []
 var water_mesh: PlaneMesh
@@ -130,11 +174,18 @@ func _ready() -> void:
 	streak_quad.size = Vector2.ONE
 	streak_material = _create_streak_material()
 	pellet_material.shader = preload("res://game/pellet_trace.gdshader")
-	var liquid := StandardMaterial3D.new()
-	liquid.vertex_color_use_as_albedo = true
-	liquid.roughness = 0.57
-	liquid.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
-	droplet_batch = _create_batch(bead, liquid, MAX_DROPLETS, false, "Blood Droplets")
+	var motion := Shader.new()
+	motion.code = DROP_MOTION
+	drop_material.shader = motion
+	drop_material.set_shader_parameter("gravity", GRAVITY)
+	drop_material.set_shader_parameter("period_s", CLOCK_PERIOD)
+	# Simulation-clock motion replaces per-instance CPU interpolation. Recycled
+	# slots must never interpolate between two unrelated launch positions.
+	droplet_batch = _create_batch(bead, drop_material, MAX_DROPLETS, true, "Blood Droplets", true)
+	# Allocate the normal burst reserve once during level warm-up. This is
+	# not an emission limit; unusually large salvos still grow the reserve.
+	for i in MAX_DROPLETS:
+		free_drops.append(Droplet.new())
 	var ground := PlaneMesh.new()
 	ground.size = Vector2(2.0, 2.0)
 	var wet := ShaderMaterial.new()
@@ -224,7 +275,7 @@ func blood_spray(point: Vector3, direction: Vector3, count: int, force := 1.0, s
 		var jet := (axis+cone*(side*cos(angle)+up*sin(angle))).normalized()
 		var velocity := jet*random.randf_range(2.6,5.9)*force + Vector3.UP*0.55
 		var radius := random.randf_range(0.018,0.043)
-		_add_droplet(point,velocity,radius,Color("#932036"),true,i==0)
+		_add_droplet(point,velocity,radius,spray_tint,true,i==0)
 
 var wounds: Array[Dictionary] = []
 
@@ -262,9 +313,10 @@ func _bleed(delta: float) -> void:
 		if w.next>0: continue
 		w.next=0.055 if w.heavy else 0.10
 		var strength := minf(1.0,w.time)
+		var point := anchor.global_position
 		for j in (6 if w.heavy else 3):
 			var v := Vector3(random.randf_range(-0.6,0.6),-1.3,random.randf_range(-0.6,0.6))*strength
-			_add_droplet(anchor.global_position,v,0.03+0.017*strength,Color("#85182a"),true,false,true)
+			_add_droplet(point,v,0.03+0.017*strength,wound_tint,true,false,true)
 
 
 func _show_impact(point: Vector3, direction: Vector3, force: float) -> void:
@@ -304,11 +356,18 @@ func _add_droplet(point: Vector3, velocity: Vector3, radius: float, tint: Color,
 	if not point.is_finite() or not velocity.is_finite() or not is_finite(radius) or radius <= 0.0 or radius > 1.0:
 		return
 	var drop: Droplet = Droplet.new() if free_drops.is_empty() else free_drops.pop_back()
-	drop.life=2.3
+	drop.born = flight_clock
+	drop.gpu_slot = -1
+	# The descending root is when the floor contact simulation takes over.
+	var discriminant := velocity.y * velocity.y + 2.0 * GRAVITY * (point.y - FLOOR_Y)
+	drop.landing = (velocity.y + sqrt(maxf(0.0, discriminant))) / GRAVITY
+	if point.y < FLOOR_Y and (discriminant <= 0.0 or velocity.y <= 0.0):
+		drop.landing = 0.0
+	changed_slots.append(droplets.size())
 	drop.position = point
 	drop.velocity = velocity
 	drop.radius = radius
-	drop.color = tint.srgb_to_linear()
+	drop.color = tint
 	drop.feeds_pool = feeds_pool
 	drop.leaves_stain = leaves_stain
 	drop.primary = primary
@@ -349,38 +408,29 @@ func advance(delta: float) -> void:
 func _advance_droplets(delta: float) -> void:
 	if delta <= 0.0:
 		return
+	flight_clock += delta
 	for i in range(droplets.size() - 1, -1, -1):
 		var drop := droplets[i]
-		var step := minf(delta, drop.life)
-		drop.life -= delta
-		var finish := drop.position + drop.velocity * step + FALL_ACCELERATION * (0.5 * step * step)
-		# A stray particle from a broken pose must not stay active forever
-		# or feed a non-finite transform to a persistent floor tile.
-		if not finish.is_finite() or step <= 0.0 or (drop.life <= 0.0 and finish.y > FLOOR_Y):
-			droplets[i] = droplets.back()
-			droplets.pop_back()
-			if free_drops.size() < MAX_DROPLETS: free_drops.append(drop)
+		var elapsed := flight_clock - drop.born
+		if elapsed < drop.landing and elapsed < DROP_LIFETIME:
 			continue
-		if finish.y <= FLOOR_Y:
-			# Solve the floor crossing within the tick so elongated splashes begin at the real landing point.
-			var above := maxf(0.0, drop.position.y - FLOOR_Y)
-			var landing_time := (drop.velocity.y + sqrt(drop.velocity.y * drop.velocity.y + 2.0 * GRAVITY * above)) / GRAVITY
-			var at := drop.position + drop.velocity * clampf(landing_time, 0.0, step)
-			var velocity := drop.velocity + FALL_ACCELERATION * landing_time
-			droplets[i] = droplets.back()
-			droplets.pop_back()
-			if not at.is_finite() or not velocity.is_finite():
-				if free_drops.size() < MAX_DROPLETS: free_drops.append(drop)
-				continue
-			if drop.feeds_pool and (not surface_at.is_valid() or surface_at.call(at)!=&"water"):
-				_grow_pool(at,drop.radius)
-			if drop.leaves_stain:
-				_deposit(at, velocity, drop.radius, _floor_hardness(at, ground_surface), drop.primary)
-			if free_drops.size() < MAX_DROPLETS: free_drops.append(drop)
-		else:
-			drop.position = finish
-			drop.velocity += FALL_ACCELERATION * step
-
+		# Swap-remove back to front. Secondary splashes are born at the end
+		# of the tick and first move during the next advance, as before.
+		var last := droplets.pop_back() as Droplet
+		if last != drop:
+			droplets[i] = last
+			changed_slots.append(i)
+		if drop.landing <= DROP_LIFETIME:
+			var at := drop.position + drop.velocity * drop.landing
+			at.y = FLOOR_Y
+			var velocity := drop.velocity + FALL_ACCELERATION * drop.landing
+			if at.is_finite() and velocity.is_finite():
+				if drop.feeds_pool and (not surface_at.is_valid() or surface_at.call(at)!=&"water"):
+					_grow_pool(at,drop.radius)
+				if drop.leaves_stain:
+					_deposit(at, velocity, drop.radius, _floor_hardness(at, ground_surface), drop.primary)
+		if free_drops.size() < DROP_RESERVE:
+			free_drops.append(drop)
 
 
 func _deposit(at: Vector3, velocity: Vector3, radius: float, hardness: float, primary: bool) -> void:
@@ -424,7 +474,7 @@ func _deposit(at: Vector3, velocity: Vector3, radius: float, hardness: float, pr
 		var kick := spread * random.randf_range(0.75, 1.75) * (0.76 + hardness * 0.50 + momentum * 0.50)
 		kick.y = random.randf_range(0.63, 1.14)
 		var drop := minf(0.034, radius * random.randf_range(0.34, 0.49))
-		_add_droplet(at + spread * (width * 0.34) + Vector3.UP * 0.013, kick, drop, Color("#891c28"), true, false)
+		_add_droplet(at + spread * (width * 0.34) + Vector3.UP * 0.013, kick, drop, splash_tint, true, false)
 
 
 func _add_stain(at: Vector3, forward: Vector3, width: float, length: float, hardness: float, momentum: float, opacity: float) -> void:
@@ -470,6 +520,8 @@ func _grow_pool(at: Vector3, radius: float) -> void:
 		batch.set_instance_color(index,Color.WHITE)
 		batch.set_instance_custom_data(index,Color(0.02,random.randf(),0.5,0.0))
 	var pool: Dictionary=pools[cell]
+	if float(pool.area)>=1.4:
+		return
 	pool.area=minf(1.4,float(pool.area)+radius*radius*5.0)
 	var width := sqrt(float(pool.area))
 	var pose := Transform3D(Basis(Vector3.UP,pool.angle).scaled_local(Vector3(width,1,width*0.8)),pool.at)
@@ -485,22 +537,32 @@ func wet_at(at: Vector3) -> bool:
 
 
 func _draw_blood() -> void:
-	var to_local_fx := global_transform.affine_inverse()
-	if droplets.size()>droplet_batch.instance_count:
-		droplet_batch.instance_count=ceili(droplets.size()/512.0)*512
-	if droplet_batch.visible_instance_count!=droplets.size():
-		droplet_batch.visible_instance_count = droplets.size()
-	for i in droplets.size():
-		var drop := droplets[i]
-		var forward := drop.velocity.normalized()
-		if forward.is_zero_approx():
-			forward = Vector3.FORWARD
-		var up := Vector3.FORWARD if absf(forward.y) >= 0.973 else Vector3.UP
-		var elongation := minf(0.52, drop.velocity.length() * 0.065)
-		var shape := Vector3(0.46, 0.42, 0.74 + elongation) * drop.radius * 1.4
-		var basis := Basis.looking_at(forward, up).scaled_local(shape)
-		droplet_batch.set_instance_transform(i, to_local_fx * Transform3D(basis, drop.position))
-		droplet_batch.set_instance_color(i, drop.color)
+	var count := droplets.size()
+	var resized := count > droplet_batch.instance_count
+	if resized:
+		# Resizing invalidates the entire buffer. Grow geometrically and
+		# republish all live instances once, including previously stable ones.
+		droplet_batch.instance_count = maxi(droplet_batch.instance_count * 2, ceili(count / 512.0) * 512)
+	if droplet_batch.visible_instance_count != count:
+		droplet_batch.visible_instance_count = count
+	if count:
+		drop_material.set_shader_parameter("clock_s", fposmod(flight_clock, CLOCK_PERIOD))
+	if count and (resized or not changed_slots.is_empty()):
+		var to_local_fx := global_transform.affine_inverse()
+		for slot in (count if resized else changed_slots.size()):
+			var i := slot if resized else changed_slots[slot]
+			if i >= count:
+				continue
+			var drop := droplets[i]
+			if not resized and drop.gpu_slot == i:
+				continue
+			drop.gpu_slot = i
+			var pose := Transform3D(Basis.from_scale(Vector3.ONE * (drop.radius * 1.4)), drop.position)
+			var v := drop.velocity
+			droplet_batch.set_instance_transform(i, to_local_fx * pose)
+			droplet_batch.set_instance_color(i, drop.color)
+			droplet_batch.set_instance_custom_data(i, Color(v.x, v.y, v.z, fposmod(drop.born, CLOCK_PERIOD)))
+	changed_slots.clear()
 
 
 # Airborne droplets are culled with the area around the player, not the world origin.

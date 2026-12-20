@@ -194,7 +194,7 @@ class Fighter extends Node3D:
 	var bonus := 0
 	var bonus_model: Node3D
 	var cargo_rank:=1
-	var cargo_label:Label3D
+	var cargo_label:Control
 	var elite36:=false
 	var guard36:=false
 	var hunger := 0.0
@@ -220,6 +220,7 @@ class Fighter extends Node3D:
 
 class Projectile:
 	var squad_slot := 0
+	var fragment := false
 	var position: Vector3
 	# Dragon's breath: a burning round that sets walkers alight.
 	var dragon := false
@@ -359,6 +360,7 @@ var sphere_geometry := SphereMesh.new()
 var limb_geometry := CapsuleMesh.new()
 var enemies: Array[Fighter] = []
 var projectiles: Array[Projectile] = []
+var fragments38 := preload("res://game/fragment38.gd").new()
 var combat_glow := preload("res://game/combat_glow.gd").new()
 var fire_fx := FireFx.new()
 var rocket_fx := RocketFx.new()
@@ -388,7 +390,9 @@ var bounce_voice: AudioStreamPlayer
 var bonus_drops: Array[Dictionary] = []
 var thrown: Array[Dictionary] = []
 var carriers_spawned := 0
-## Zombies on fire: seconds of burning left and damage not yet applied.
+## One irreversible burn per living zombie, starting at its first contact.
+class Burn38:
+	var left := 2.0
 var burning := {}
 var fire_sting := 0.0
 var gun_vfx := preload("res://game/gun_vfx.gd").new()
@@ -454,6 +458,7 @@ var camera_placed := Vector3.INF
 var body_cells := {}
 var pending_bodies: Array = []
 var corpses: Array[Node3D] = []
+var retiring39: Array[Node3D] = []
 var second_pulse := preload("res://game/second_pulse.gd").new()
 var cinema := preload("res://game/cinema.gd").new()
 var field_events := preload("res://game/field_events.gd").new()
@@ -506,9 +511,7 @@ var stage_hud: Label
 var wave_hud: Label
 var weapon_hud: Label
 # The goal line shows for a few seconds after it changes; the key help only at the start.
-var goal_shown := ""
-var goal_since := 0.0
-var help_until := 14.0
+var help_until := 7.0
 var help_pad := false
 var counter_hud: Label
 var goal_hud: Label
@@ -591,6 +594,7 @@ func _ready() -> void:
 	projectile_fx = ProjectileFX.new()
 	projectile_fx.camera = camera
 	add_child(projectile_fx)
+	fragments38.setup(projectile_fx)
 	combat_glow.camera = camera
 	add_child(combat_glow)
 	add_child(fire_fx)
@@ -982,6 +986,8 @@ func _physics_process(delta: float) -> void:
 	combat_glow.advance(delta)
 	_process_effects(delta)
 	_process_projectiles(delta)
+	if not fragments38.bursts.is_empty():
+		fragments38.advance(self, delta)
 	_process_thrown(delta)
 	_process_t40(delta)
 	_advance36(delta)
@@ -1034,6 +1040,19 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+	# Gameplay has already resolved. Spread final-pose seeks, stain creation,
+	# uploads and scene destruction over renders instead of one physics tick.
+	if not retiring39.is_empty():
+		var until := Time.get_ticks_usec() + 1400
+		for i in mini(4,retiring39.size()):
+			var previous: Node3D = retiring39.pop_front()
+			if is_instance_valid(previous) and not previous.is_queued_for_deletion():
+				if previous is DeathVisual and previous.burned_out and not previous.landed:
+					# A large simultaneous burn must not skip its fall on the 17th body.
+					retiring39.append(previous)
+				else:
+					previous.call("retire")
+			if Time.get_ticks_usec() >= until: break
 	if not pending_bodies.is_empty():
 		_finish_corpse_bakes()
 	if is_physics_processing():
@@ -2155,9 +2174,7 @@ func _arm_carrier(enemy: Fighter, kind: int, rank:=1, elite:=false) -> void:
 		enemy.pace*=1.13
 	carrier36=enemy
 	carriers_spawned+=1
-	var prefix:="ELİT · " if elite else ""
-	enemy.cargo_label=_world_label(enemy,prefix+str(CarrierGear.NAMES[kind])+" · R%d"%rank,2.72,Grades36.TINT[rank])
-	_show_feedback(prefix+str(CarrierGear.ARRIVALS[kind]))
+	enemy.cargo_label=armory_ui36.mark(enemy,kind,rank,2.72,elite)
 
 func _drop_carried36(enemy:Fighter)->void:
 	if enemy.bonus==0:return
@@ -2256,6 +2273,9 @@ func _spawn_bonus(kind: int, location: Vector3, carried: Node3D,rank:=1,source:=
 	var start_rotation := model.quaternion
 	var long_gun := kind != CarrierGear.Kind.GRENADE
 	var length := -model.basis.z if long_gun else model.basis.y
+	if long_gun and not is_instance_valid(carried):
+		# Show the profile of stowed/swapped weapons. Actual falls keep the carrier's heading.
+		length = camera.global_basis.x - 0.3 * camera.global_basis.z
 	if Vector2(length.x, length.z).length_squared() < 0.001:
 		length = model.basis.x
 	var yaw := atan2(-length.x, -length.z)
@@ -2272,20 +2292,11 @@ func _spawn_bonus(kind: int, location: Vector3, carried: Node3D,rank:=1,source:=
 	fall.set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
 	fall.tween_method(settle, 0.0, 1.0, drop_time)
 	var color:Color=Grades36.TINT[rank]
-	var ring := TorusMesh.new()
-	ring.inner_radius = 0.62
-	ring.outer_radius = 0.69
-	var glow := _mesh(drop, ring, Vector3(0, 0.04, 0), Vector3.ONE, _material(color, true))
+	var glow := _mesh(drop, CarrierGear.pickup_ring(), Vector3(0, 0.014, 0), Vector3.ONE, _material(color, true))
+	glow.rotation.y = yaw
 	var special:=boss or source=="Lider"
-	var tag:=("★ " if special else "")+str(CarrierGear.DROP_TAGS[kind])+" · RÜTBE %d"%rank
-	if kind==K.ROCKET:tag+=" · +%d"%ROCKET_PICKUP
-	if kind==K.GRENADE:tag+=" · +%d"%(GRENADE_PICKUP+rank-1)
-	var tag_node:=_world_label(drop,tag,1.05,color)
-	tag_node.no_depth_test=true
-	tag_node.render_priority=8
-	tag_node.outline_size=11
+	armory_ui36.mark(drop,kind,rank,1.05,special)
 	bonus_drops.append({"node":drop,"kind":kind,"ring":glow,"age":0.,"rank":rank,"rounds":rounds,"source":source,"boss":special})
-	_show_feedback(CarrierGear.DROP_NOTES[kind])
 
 
 # How far below its origin a model reaches, in its parent's frame: what it rests on.
@@ -2327,9 +2338,7 @@ func _tend_bonus_drops(delta: float) -> void:
 			best=gap
 			nearby36=entry
 
-func _collect_bonus(kind:int,at:Vector3,rank:=1,rounds:=-1,boss:=false)->void:
-	var title:=str(CarrierGear.DROP_TAGS[kind])
-	var color:Color=Grades36.TINT[rank]
+func _collect_bonus(kind:int,_at:Vector3,rank:=1,rounds:=-1,boss:=false)->void:
 	if kind==K.ROCKET:
 		var already:=has_launcher
 		var current:=_gun_rank(Loadout.ROCKET) if already else 0
@@ -2349,7 +2358,6 @@ func _collect_bonus(kind:int,at:Vector3,rank:=1,rounds:=-1,boss:=false)->void:
 	elif kind==K.GRENADE:
 		var count:=GRENADE_PICKUP+rank-1
 		grenades+=count
-		title="BOMBA +%d"%count
 		_show_feedback("El bombası +%d · G ile fırlat"%count)
 	elif kind==K.DRAGON:
 		dragon_rounds36+=4+4*rank
@@ -2358,7 +2366,6 @@ func _collect_bonus(kind:int,at:Vector3,rank:=1,rounds:=-1,boss:=false)->void:
 	else:
 		_take_rifle(kind,rank,rounds,boss)
 		_show_feedback("%s · R%d"%[CarrierGear.TAKE_NOTES[kind],rank])
-	if hud_fx!=null:hud_fx.popup(at+Vector3.UP*1.6,title,color,true)
 	if is_instance_valid(reload_sound) and reload_delay<=0.:
 		reload_sound.stream=CombatAudio.reload_clip(kind not in [K.GRENADE,K.ROCKET,K.DRAGON])
 		reload_sound.pitch_scale=1.25
@@ -2436,15 +2443,9 @@ func _jet36(delta:float,firing:bool)->void:
 		var center:Vector3=enemy.global_position+Vector3.UP*(.55 if enemy.crawling else 1.1)
 		if not _in_jet36(muzzle,heading,limit,spread,center,enemy.bulk):continue
 		hit=true
-		enemy.hp-=maxi(1,roundi(_walker_health()*.22*factor))
-		if enemy.hp<=0:
-			_kill(enemy,heading)
-		elif not burning.has(enemy):
-			var duration:=1.25+.4*rank
-			burning[enemy]=[duration,0.,15.*factor]
-			fire_fx.burn_body(enemy,duration)
-		else:
-			burning[enemy][0]=maxf(burning[enemy][0],1.25)
+		# A sustained jet weakens the target but cannot skip or extend its burn.
+		enemy.hp=maxi(1,enemy.hp-maxi(1,roundi(_walker_health()*.22*factor)))
+		_ignite38(enemy)
 	for animal in creatures.living.duplicate():
 		if not is_instance_valid(animal):continue
 		var center:Vector3=animal.global_position+Vector3.UP*.73
@@ -2535,7 +2536,13 @@ func _process_thrown(delta: float) -> void:
 				var face:Vector3=block.normal
 				at=block.position+face*.045
 				if velocity.dot(face)<0.: velocity=velocity.bounce(face)*.59
-		elif (glacier and not Glacier.clear(node.global_position,at)) or (tower and not Tower.clear(node.global_position,at)):
+		elif glacier and not Glacier.clear(node.global_position, at):
+			# Slide to the local ice boundary. A mountain is not the tower's circular shaft.
+			var safe := Glacier.step(node.global_position, at)
+			var face := (safe - at).slide(Vector3.UP).normalized()
+			at = safe
+			if velocity.dot(face) < 0.: velocity = velocity.bounce(face) * .59
+		elif tower and not Tower.clear(node.global_position,at):
 			var n := at.slide(Vector3.UP).normalized()
 			at = n*10.08+Vector3.UP*at.y
 			if velocity.dot(n)<0.: velocity = velocity.bounce(n)*.59
@@ -2566,11 +2573,18 @@ func _process_thrown(delta: float) -> void:
 			_detonate_grenade(at, node)
 
 
-func _detonate_grenade(at: Vector3, node: Node3D,grade:=1) -> void:
+func _detonate_grenade(at: Vector3, node: Node3D, grade:=1, hand:=true) -> void:
 	node.queue_free()
 	var center := Vector3(at.x, ProjectileFX.FLOOR_Y, at.z)
-	_explode(center,GRENADE_RADIUS*_blast_scale36(grade),FireFx.Blast.FUEL,GRENADE_LOOK*float(Grades36.PLUME[grade]))
-	rocket_fx.honeycomb(center,GRENADE_RADIUS*_blast_scale36(grade))
+	var radius := GRENADE_RADIUS * _blast_scale36(grade)
+	_explode(center, radius, FireFx.Blast.FUEL, GRENADE_LOOK * float(Grades36.PLUME[grade]))
+	rocket_fx.honeycomb(center, radius)
+	if hand and not ended:
+		var payload := Projectile.new()
+		payload.fragment = true
+		payload.grade = grade
+		payload.pellet_count = 1
+		fragments38.burst(self, center, radius, payload)
 	camera_shake = maxf(camera_shake, 0.42)
 
 
@@ -2652,7 +2666,7 @@ func _process_t40(delta: float) -> void:
 					break
 		if struck:
 			t40_flying.erase(entry)
-			_detonate_grenade(Vector3(at.x, maxf(at.y, ProjectileFX.FLOOR_Y), at.z), node, int(entry.get("grade",1)))
+			_detonate_grenade(Vector3(at.x, maxf(at.y, ProjectileFX.FLOOR_Y), at.z), node, int(entry.get("grade",1)), false)
 
 
 ## Shows the gun that sits in the rifle slot: the AK-47, the M4A1 with its T40, the heavy machine
@@ -2718,7 +2732,7 @@ func _uzi_frame(mocap: MocapHero, left: bool) -> Node3D:
 ## Picking up a rifle-slot bonus weapon: it replaces the gun in that slot, comes loaded and goes
 ## straight into the hands. The M4A1 brings T40 rounds with it.
 # Rockets and barrels: kills walkers and animals in reach, hurts the player, throws props.
-func _explode(center: Vector3, radius: float, kind: int, look := -1.0) -> void:
+func _explode(center: Vector3, radius: float, kind: int, look := -1.0, artillery := false) -> void:
 	if tower and center.slide(Vector3.UP).length_squared()<100.21:
 		center=center.slide(Vector3.UP).normalized()*10.012+Vector3.UP*center.y
 	damaged_scene.blast(self, center, radius)
@@ -2737,7 +2751,10 @@ func _explode(center: Vector3, radius: float, kind: int, look := -1.0) -> void:
 		_damage_player(maxi(1, roundi(45.0 * (1.0 - distance / radius))))
 	combat_glow.impact(center, Vector3.UP, &"stone")
 	projectile_fx.surface_impact(center, Vector3.UP, &"stone", true, frost or tower or glacier or city or map_id=="citadel")
-	_play_blast(center, 0.0)
+	if artillery:
+		power_ups.artillery_impact39(center)
+	else:
+		_play_blast(center, 0.0)
 	for heading in 3:
 		_add_sparks(to_local(center) + Vector3.UP * 0.4, Vector3(1, 0, 0).rotated(Vector3.UP, heading * TAU / 3.0), 10)
 	fire_fx.explosion(center, radius if look < 0.0 else look, kind)
@@ -2964,6 +2981,7 @@ func _range_points(distance: float) -> float:
 	return 10.0 if distance <= 8.0 else (7.0 if distance <= 10.0 else 5.0)
 
 func _count_hit(projectile: Projectile) -> void:
+	if projectile.fragment: return # No trigger pull or marksmanship credit for a throw.
 	if squad.active: squad.credit(projectile)
 	if projectile.salvo != counted_salvo:
 		counted_salvo = projectile.salvo
@@ -2977,7 +2995,9 @@ func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, 
 	var offset := projectile.shot_position - enemy.global_position
 	var distance := Vector2(offset.x, offset.z).length()
 	var points := float(DAMAGE_POINTS[projectile.loadout])
-	if _is_shotgun(projectile.loadout):
+	if projectile.fragment:
+		points = 10.0 # Fragment falloff is already in power.
+	elif _is_shotgun(projectile.loadout):
 		points = 10.0 if distance <= SHOTGUN_FULL_RANGE else (7.0 if distance <= SHOTGUN_FULL_RANGE + 2.0 else 5.0)
 	elif _is_rifle(projectile.loadout):
 		points *= _range_points(distance) / 10.0
@@ -3040,10 +3060,8 @@ func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, 
 	if close_blast:
 		_side_blast(projectile, enemy)
 	if enemy.hp > 0:
-		if projectile.dragon and not burning.has(enemy):
-			var lasting := BURN_TIME * random.randf_range(0.9, 1.2)
-			burning[enemy] = [lasting, 0.0, BURN_DAMAGE * 1.3]
-			fire_fx.burn_body(enemy, lasting)
+		if projectile.dragon:
+			_ignite38(enemy)
 		if perks != null and perks.rank("poison") > 0 and not poisoned.has(enemy) and enemy != boss19.target:
 			poisoned[enemy] = [POISON_TIME, 0.0, 0.0]
 			power_ups.sicken(enemy, Color(0.35, 1.0, 0.15))
@@ -3575,7 +3593,9 @@ func _creature_shot(projectile: Projectile, hit: Dictionary) -> void:
 	var offset := projectile.shot_position - creature.global_position
 	var distance := Vector2(offset.x, offset.z).length()
 	var points := float(DAMAGE_POINTS[projectile.loadout])
-	if _is_shotgun(projectile.loadout):
+	if projectile.fragment:
+		points = 10.0
+	elif _is_shotgun(projectile.loadout):
 		points = 10.0 if distance <= SHOTGUN_FULL_RANGE else (7.0 if distance <= SHOTGUN_FULL_RANGE + 2.0 else 5.0)
 	elif _is_rifle(projectile.loadout):
 		points *= _range_points(distance) / 10.0
@@ -3700,6 +3720,8 @@ func _move_enemies(delta: float) -> void:
 		bucket.append(actor)
 	for enemy in enemies:
 		enemy.motion_velocity = Vector3.ZERO
+		if burning.has(enemy) and burning[enemy].left <= MocapZombie.BUCKLE_TIME:
+			continue
 		if paralysed.has(enemy):
 			paralysed[enemy] -= delta
 			if paralysed[enemy] > 0.0:
@@ -4028,6 +4050,11 @@ func _damage_player(damage: int, paced := true, attacker: Fighter = null) -> voi
 
 func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := false, severed := -1, split := false) -> void:
 	if enemies.has(enemy): combos.on_kill(self, enemy)
+	var burn: Burn38 = burning.get(enemy)
+	var burned_out := burn != null and burn.left <= .00001
+	if burn != null and is_instance_valid(enemy.zombie_rig):
+		if is_instance_valid(enemy.zombie_rig.outfit):
+			enemy.zombie_rig.outfit.set_instance_shader_parameter(&"scorch38", 1.0 if burned_out else 0.0)
 	burning.erase(enemy)
 	poisoned.erase(enemy)
 	plagued.erase(enemy)
@@ -4070,6 +4097,8 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 		hud_fx.popup(enemy.global_position + Vector3.UP * 1.9 * enemy.bulk, tag % gained, Color("#ff7a52") if head or enemy.giant else HudFx.GOLD, head or enemy.giant or split)
 	if enemy.officer and not has_rifle and not is_instance_valid(rifle_drop):
 		_spawn_rifle(enemy.position, enemy.carried_rifle)
+	if enemy.officer and is_instance_valid(enemy.cargo_label):
+		enemy.cargo_label.queue_free()
 	_drop_carried36(enemy)
 	var head_center := _head_target(enemy).origin if head else Vector3.INF
 	var corpse: Node3D
@@ -4081,22 +4110,34 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 			for i in range(maxi(0,patches.size()-3),patches.size()):
 				projectile_fx.start_bleeding(patches[i],false)
 			if head or patches.is_empty(): projectile_fx.attach_bleeding(enemy.zombie_rig.skeleton,point)
-		corpse = DeathVisual.spawn(self, enemy, camera, enemy.officer, direction, point, severed, random, enemy.missing_leg, enemy.zombie_rig, head_center)
-		if not head and not enemy.giant and not enemy.officer and second_pulse.expected(self):
+		var can_revive := not burned_out and not head and not enemy.giant and not enemy.officer and second_pulse.expected(self)
+		corpse = DeathVisual.spawn(self, enemy, camera, enemy.officer, direction, point, severed, random, enemy.missing_leg, enemy.zombie_rig, head_center, not can_revive, burned_out)
+		if can_revive:
 			second_pulse.remember(corpse)
 	corpse.connect("piece_landed", projectile_fx.ground_splash)
-	corpse.connect("body_settled", _body_settled)
+	if burned_out:
+		corpse.connect("body_settled", _burn_settled.bind(enemy.bulk))
+	else:
+		corpse.connect("body_settled", _body_settled)
 	corpses.append(corpse)
 	corpse.tree_exiting.connect(func(): corpses.erase(corpse),CONNECT_ONE_SHOT)
 	if corpses.size()>CORPSE_LIMIT:
 		var oldest: Node3D=corpses.pop_front()
-		oldest.call("retire")
+		# Revivable bodies must leave the candidate list immediately.
+		if second_pulse.expected(self) and not (oldest is DeathVisual and oldest.burned_out):
+			oldest.call("retire")
+		else:
+			retiring39.append(oldest)
 
 func archive_body(rig: Node3D) -> void:
 	if not is_instance_valid(rig) or DisplayServer.get_name()=="headless": return
 	var outfit: MeshInstance3D=rig.get("outfit")
 	if not is_instance_valid(outfit): return
 	var key := "%s/%s/%s/%s"%[rig.get("body_type"),rig.get("clip"),rig.get("collapsed_bones"),rig.get("leaping_form")]
+	var ash: Material
+	if rig.get("clip") in MocapZombie.BURN_FALL:
+		ash = outfit.get_active_material(0)
+		if ash != null: key += "/ash" + str(ash.get_instance_id())
 	if corpse_meshes.has(key):
 		remains.stamp(key,corpse_meshes[key],outfit.global_transform,16,4.0)
 		return
@@ -4106,7 +4147,7 @@ func archive_body(rig: Node3D) -> void:
 		# Archive from the same fixed bind mesh irrespective of the last live
 		# LOD. This avoids a pose cache whose detail depends on the first death.
 		var source:=MocapZombie.Wardrobe.crowd_mesh(int(rig.get("body_type")),true)
-		corpse_bakes[key] = CorpseBake.start(outfit, skeleton,source)
+		corpse_bakes[key] = CorpseBake.start(outfit, skeleton,source,ash)
 	rig.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	rig.reparent(remains)
 	rig.reset_physics_interpolation()
@@ -4241,6 +4282,7 @@ func _spawn_rifle(location: Vector3, carried: Node3D = null) -> void:
 		rifle_drop_model = carried
 	else:
 		rifle_drop_model = _weapon_model(rifle_drop, true)
+		rifle_drop_model.scale = Vector3.ONE * CarrierGear.WEAPON_SCALE
 		rifle_drop_model.position.y = 1.12
 
 	# Keep the ring and pickup directly under the weapon, including prone drops.
@@ -4256,30 +4298,17 @@ func _spawn_rifle(location: Vector3, carried: Node3D = null) -> void:
 	var roll := PI * 0.5 if model.basis.x.y >= 0.0 else -PI * 0.5
 	var rest_rotation := Quaternion(Vector3.UP, yaw) * Quaternion(Vector3.BACK, roll)
 	var start_y := model.position.y
-	var start_clearance := maxf(0.0, start_y - _rifle_rest_height(model))
+	var start_clearance := maxf(0.0, start_y - _lowest_point(model))
 	var duration := maxf(0.08, sqrt(2.0 * start_clearance / 9.8))
 	var drop := model.create_tween()
 	drop.set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
 	drop.tween_method(func(progress: float):
 		model.quaternion = start_rotation.slerp(rest_rotation, progress)
-		model.position.y = _rifle_rest_height(model) + start_clearance * (1.0 - progress * progress)
+		model.position.y = _lowest_point(model) + start_clearance * (1.0 - progress * progress)
 	, 0.0, 1.0, duration)
-	var ring := TorusMesh.new()
-	ring.inner_radius = 0.52
-	ring.outer_radius = 0.58
-	_mesh(rifle_drop, ring, Vector3(0, 0.04, 0), Vector3.ONE, _material(MINT, true))
-	_world_label(rifle_drop, "OTOMATİK TÜFEK", 1.04, MINT)
-	_show_feedback("Özel harekâtçı tüfeğini düşürdü")
-
-
-func _rifle_rest_height(model: Node3D) -> float:
-	var lowest := 0.0
-	var attitude := Transform3D(model.basis, Vector3.ZERO)
-	for child in model.get_children():
-		if child is MeshInstance3D:
-			var bounds: AABB = (attitude * child.transform) * child.get_aabb()
-			lowest = minf(lowest, bounds.position.y)
-	return -lowest
+	var glow := _mesh(rifle_drop, CarrierGear.pickup_ring(), Vector3(0, 0.014, 0), Vector3.ONE, _material(MINT, true))
+	glow.rotation.y = yaw
+	armory_ui36.mark(rifle_drop,K.AK,1,1.04)
 
 
 func _weapon_available(slot: int) -> bool:
@@ -4335,26 +4364,11 @@ func _attach_trial_mesh(holder: Node3D) -> void:
 func _attach_ak(holder: Node3D) -> void:
 	if muzzle_marker.has_node(^"AK47"):
 		return
-	var file := FileAccess.open("res://game/art/pump_trial/ak.meshbin", FileAccess.READ)
-	if file==null or file.get_length()<4: return
+	var model := CarrierGear.ak47()
+	if model == null:
+		return
 	for part in holder.find_children("*", "MeshInstance3D", true, false):
 		part.hide()
-	var count := file.get_32()
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = file.get_buffer(count * 12).to_vector3_array()
-	arrays[Mesh.ARRAY_NORMAL] = file.get_buffer(count * 12).to_vector3_array()
-	arrays[Mesh.ARRAY_TEX_UV] = file.get_buffer(count * 8).to_vector2_array()
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var material := StandardMaterial3D.new()
-	material.albedo_texture = Assets.texture("res://game/art/pump_trial/ak_albedo.jpg")
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	material.roughness = 0.65
-	var model := MeshInstance3D.new()
-	model.name = "AK47"
-	model.mesh = mesh
-	model.material_override = material
 	muzzle_marker.add_child(model)
 
 func _slot_loadout(index: int) -> int:
@@ -4453,6 +4467,14 @@ func _mounted_shotgun(mount: Node3D) -> Node3D:
 func _weapon_model(parent: Node3D, rifle: bool) -> Node3D:
 	var model := Node3D.new()
 	parent.add_child(model)
+	if rifle:
+		var ak := CarrierGear.ak47()
+		if ak != null:
+			_add_muzzle_marker(model)
+			var muzzle := model.get_node(^"Muzzle") as Node3D
+			muzzle.position = RIFLE_MUZZLES[Loadout.AR]
+			muzzle.add_child(ak)
+			return model
 	var steel := _material(Color("#657a78") if rifle else Color("#849390"))
 	var stock := _material(Color("#303b43") if rifle else Color("#9d6141"))
 	_mesh(model, box_geometry, Vector3(0, 0, 0.13), Vector3(0.15, 0.15, 0.42), stock)
@@ -4492,9 +4514,9 @@ func _create_fighter(officer: bool, is_player := false, skin_override := -1) -> 
 				fighter.zombie_rig.outfit.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			fighter.zombie_rig.foot_planted.connect(_foot_contact.bind(false, fighter.get_instance_id()))
 			fighter.body.hide()
-			if officer:
+			if officer and mode == "story" and not has_rifle:
 				_attach_slung_rifle(fighter)
-				_world_label(fighter, "ÖZEL HAREKÂT", 2.72, Color("#ddece6"))
+				fighter.cargo_label=armory_ui36.mark(fighter,K.AK,1,2.72)
 			return fighter
 	var torso_color := Color("#c57743") if is_player else Color("#77776c")
 	if officer:
@@ -4505,7 +4527,6 @@ func _create_fighter(officer: bool, is_player := false, skin_override := -1) -> 
 	var skin := _material(Color("#ceb191") if is_player else Color("#a7a387"))
 	var dark := _material(Color("#2a343a") if is_player or officer else Color("#41493e"))
 	var body := fighter.body
-	var officer_tag: Label3D
 	_mesh(body, box_geometry, Vector3(0, 0.93, 0), Vector3(0.47, 0.58, 0.28), torso)
 	for x in [-0.19, 0.19]:
 		_mesh(body, sphere_geometry, Vector3(x, 1.10, -0.025), Vector3(0.30, 0.34, 0.32), torso)
@@ -4524,7 +4545,8 @@ func _create_fighter(officer: bool, is_player := false, skin_override := -1) -> 
 			_mesh(body, sphere_geometry, Vector3(x, 1.43, -0.226), Vector3(0.042, 0.035, 0.026), eyes)
 	if officer:
 		_mesh(body, box_geometry, Vector3(0, 0.99, -0.16), Vector3(0.29, 0.08, 0.068), _material(Color("#859d9b")))
-		officer_tag = _world_label(fighter, "ÖZEL HAREKÂT", 1.84 * FIGHTER_MODEL_SCALE, Color("#ddece6"))
+		if mode == "story" and not has_rifle:
+			fighter.cargo_label=armory_ui36.mark(fighter,K.AK,1,1.84 * FIGHTER_MODEL_SCALE)
 	fighter.left_leg = _limb(body, Vector3(-0.145, 0.64, 0), 0.58, 0.16, dark)
 	fighter.right_leg = _limb(body, Vector3(0.145, 0.64, 0), 0.58, 0.16, dark)
 	for leg in [fighter.left_leg, fighter.right_leg]:
@@ -4552,16 +4574,41 @@ func _create_fighter(officer: bool, is_player := false, skin_override := -1) -> 
 
 
 func _attach_slung_rifle(officer: Fighter) -> void:
-	var carrier := officer.zombie_rig.model.find_child("Back carrier", true, false) as Node3D
-	if carrier == null:
-		return
-	var gun := _weapon_model(carrier, true)
-	# Mount in world units so the imported skeleton's centimeter scale is immaterial.
-	var basis_on_back := officer.global_basis.orthonormalized().rotated(officer.global_basis.x.normalized(), deg_to_rad(85))
-	basis_on_back = basis_on_back.rotated(officer.global_basis.z.normalized(), deg_to_rad(-29))
-	gun.global_transform = Transform3D(basis_on_back.scaled(Vector3.ONE * 0.90),
-			carrier.global_position + officer.global_basis.z.normalized() * 0.11)
+	var gun := _weapon_model(officer, true)
+	CarrierGear.sling(officer.zombie_rig, gun)
 	officer.carried_rifle = gun
+
+
+var _print_offsets39 := {}
+
+# Each footprint is the union of nine overlapping squares. Write only the
+# new strip at each step. Cache integer offsets, not world coordinates.
+func _stamp_body39(at: Vector3, axis: Vector3) -> void:
+	var previous := Vector2i.ZERO
+	for i in range(-4,5):
+		var c := at + axis * i * .16
+		var cell := Vector2i(floori(c.x*8.),floori(c.z*8.))
+		var step := cell-previous if i > -4 else Vector2i(8,8)
+		previous = cell
+		if step == Vector2i.ZERO: continue
+		if not _print_offsets39.has(step):
+			var wet: Array[Vector2i] = []
+			var body: Array[Vector2i] = []
+			for x in range(-2,3):
+				for z in range(-2,3):
+					var offset := Vector2i(x,z)
+					var before := (offset+step).abs()
+					if before.x>2 or before.y>2: wet.append(offset)
+					if absi(x)<=1 and absi(z)<=1 and (before.x>1 or before.y>1): body.append(offset)
+			_print_offsets39[step]=[wet,body]
+		var strips: Array = _print_offsets39[step]
+		for delta: Vector2i in strips[0]: projectile_fx.wet_cells[cell+delta]=true
+		for delta: Vector2i in strips[1]: body_cells[cell+delta]=true
+
+func _burn_settled(at: Vector3, axis: Vector3, bulk: float) -> void:
+	if projectile_surfaces.floor_at(at) == &"water": return
+	_stamp_body39(at, axis)
+	fire_fx.cooling_body(at, bulk)
 
 
 func _body_settled(at: Vector3, axis: Vector3) -> void:
@@ -4569,15 +4616,7 @@ func _body_settled(at: Vector3, axis: Vector3) -> void:
 	at.y = ProjectileFX.FLOOR_Y
 	projectile_fx._add_stain(at, axis if axis.length_squared() > 0.1 else Vector3.FORWARD, 0.72, 1.75, 0.3, 0.4, 0.93)
 	# The sound footprint covers the body even when the torso fell onto existing blood.
-	for i in range(-4, 5):
-		var center := at + axis * i * 0.16
-		for x in range(-2, 3):
-			for z in range(-2, 3):
-				projectile_fx.wet_cells[Vector2i(floori(center.x * 8.0) + x, floori(center.z * 8.0) + z)] = true
-		# The body itself is narrower than the blood around it.
-		for x in range(-1, 2):
-			for z in range(-1, 2):
-				body_cells[Vector2i(floori(center.x * 8.0) + x, floori(center.z * 8.0) + z)] = true
+	_stamp_body39(at,axis)
 
 # A foot on a settled corpse or on a fresh one lying close by.
 func _on_body(at: Vector3) -> bool:
@@ -4749,7 +4788,7 @@ func _create_hud() -> void:
 	counter_hud = HudWidgets.bare_label(top_left, 13, Color("#d7e2df"))
 
 	var bottom_left := HudWidgets.corner(root, Vector2(0, 1), Vector4(24, -90, 560, -16))
-	goal_hud = HudWidgets.bare_label(bottom_left, 16, WHITE)
+	goal_hud = HudWidgets.bare_label(bottom_left, 14, WHITE)
 	help_hud = HudWidgets.bare_label(bottom_left, 12, Color("#c3d2d2"))
 	var health_row := HBoxContainer.new()
 	health_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -4885,23 +4924,17 @@ func _update_hud() -> void:
 		goal_hud.text = str(chapter.objective)
 	elif hunt_arrow.visible:
 		goal_hud.text = "Son tehdide ilerle"
-	elif wave_delay > 0.0:
-		goal_hud.text = "Sıradaki dalgaya hazırlan"
 	else:
-		goal_hud.text = "Dalgayı durdur"
-	help_hud.text = "Sol çubuk yürü   ·   LB koş   ·   Sağ çubuk nişan   ·   RT ateş" if using_pad else ("Tab silah değiştir   ·   WASD yürü   ·   Shift koş   ·   Sol tık ateş   ·   R doldur   ·   Ctrl çömel" + ("   ·   G / sağ tık bomba" if grenades > 0 else ""))
+		goal_hud.text = ""
+	help_hud.text = "Sol çubuk yürü  ·  LB koş  ·  Sağ çubuk nişan  ·  RT ateş" if using_pad else ("WASD yürü  ·  Shift koş  ·  Sol tık ateş  ·  R doldur  ·  Tab silah  ·  Ctrl çömel" + ("  ·  G bomba" if grenades > 0 else ""))
 	# Key help at the start of a run and again when the player picks up a gamepad.
 	if using_pad != help_pad:
 		help_pad = using_pad
-		help_until = age + 8.0
-	help_hud.modulate.a = clampf((help_until - age) / 1.5, 0.0, 1.0)
-	# Story objectives and things to do (pick up, extract, relay) stay; survival chatter
-	# such as "stop the wave" shows for a few seconds when it changes, then fades.
-	if goal_hud.text != goal_shown:
-		goal_shown = goal_hud.text
-		goal_since = age
-	var lasting := mode == "story" or is_instance_valid(rifle_drop) and player.position.distance_to(rifle_drop.position) < 1.65 or extracting or waiting_relay
-	goal_hud.modulate.a = 1.0 if lasting else clampf(1.0 - (age - goal_since - 4.0) / 1.0, 0.0, 1.0)
+		help_until = age + 6.0
+	help_hud.modulate.a = clampf((help_until - age) / 0.7, 0.0, 1.0)
+	help_hud.visible = age < help_until
+	# Fade only temporary feedback. Keep objectives and interact keys legible.
+	goal_hud.modulate.a = smoothstep(0.0, 0.26, feedback_time) if feedback_time > 0.0 and goal_hud.text == feedback else 1.0
 	if evacuation: evac.update_hud(self)
 
 
@@ -4920,6 +4953,7 @@ func _create_audio() -> void:
 	for i in 3:
 		var voice := AudioStreamPlayer.new()
 		voice.bus = Mix32.BLAST
+		voice.stream = Synth.boom(i)
 		voice.volume_db = -5.0
 		add_child(voice)
 		blast_voices.append(voice)
@@ -5470,15 +5504,22 @@ func _artillery_blast(at: Vector3, radius: float, look: float) -> void:
 	if ended:
 		return
 	var center := Vector3(at.x, ProjectileFX.FLOOR_Y, at.z)
-	_explode(center, radius, FireFx.Blast.FUEL, look)
+	_explode(center, radius, FireFx.Blast.FUEL, look, true)
 	rocket_fx.honeycomb(center, radius)
 	camera_shake = maxf(camera_shake, 0.36)
 
 
 # ---------------------------------------------------------------- fire
 
-const BURN_TIME := 3.2
-const BURN_DAMAGE := 28.0
+const BURN_TIME := 2.0
+
+func _ignite38(enemy: Fighter) -> void:
+	if burning.has(enemy) or enemy.hp <= 0 or not enemies.has(enemy):
+		return
+	var burn := Burn38.new()
+	burn.left = BURN_TIME
+	burning[enemy] = burn
+	fire_fx.burn_body(enemy, BURN_TIME)
 
 # Burning fuel sets walkers alight; once lit they burn on even after leaving it.
 func _process_burning(delta: float) -> void:
@@ -5487,10 +5528,7 @@ func _process_burning(delta: float) -> void:
 	if not fire_fx.pools.is_empty():
 		for enemy in enemies:
 			if not burning.has(enemy) and fire_fx.burning_at(enemy.global_position):
-				# Bodies burn unevenly, so a group caught together does not drop on the same frame.
-				var lasting := BURN_TIME * random.randf_range(0.8, 1.25)
-				burning[enemy] = [lasting, 0.0, BURN_DAMAGE * random.randf_range(0.8, 1.2)]
-				fire_fx.burn_body(enemy, lasting)
+				_ignite38(enemy)
 		# Standing in the fire hurts on its own clock. It must not grant the hit immunity
 		# that paces melee, or a player in the flames would shrug off nearly every bite.
 		if fire_fx.burning_at(player.global_position):
@@ -5509,17 +5547,17 @@ func _process_burning(delta: float) -> void:
 			burning.erase(key)
 			continue
 		var enemy: Fighter = key
-		var state: Array = burning[enemy]
-		state[0] -= delta
-		state[1] += float(state[2]) * delta
-		var whole := int(state[1])
-		if whole > 0:
-			state[1] -= whole
-			enemy.hp -= whole
-			if enemy.hp <= 0:
-				burning.erase(enemy)
-				# No hit point: fire leaves no bullet wound to bleed from.
-				_kill(enemy, -enemy.global_transform.basis.z)
-				continue
-		if state[0] <= 0.0:
-			burning.erase(enemy)
+		var state: Burn38 = burning[enemy]
+		state.left -= delta
+		var rig := enemy.zombie_rig
+		if is_instance_valid(rig) and state.left <= MocapZombie.BUCKLE_TIME:
+			var dt := maxf(0., minf(delta + state.left, MocapZombie.BUCKLE_TIME) - maxf(0., state.left))
+			rig.buckle(dt)
+			if enemy.leaper:
+				rig.position.y *= maxf(0.,state.left)/maxf(.00001, maxf(0.,state.left)+dt)
+		if state.left <= .00001:
+			enemy.hp = 0
+			_kill(enemy, -enemy.global_transform.basis.z)
+			continue
+		if is_instance_valid(rig) and is_instance_valid(rig.outfit):
+			rig.outfit.set_instance_shader_parameter(&"scorch38", 1.0-state.left/BURN_TIME)
