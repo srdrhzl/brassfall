@@ -30,7 +30,7 @@ func advance(run) -> void:
 	lit = night and run.world.flash > 0.22 and not run.world.blackout_active
 	lure = run.encounters19.lure_point()
 	clarity = run.encounters19.visibility()
-	if run.shots_fired > previous_shots:
+	if run.shots_fired > previous_shots and run.loadout != run.Loadout.SCOUT:
 		report = run.player.position
 		report_until = run.age + 0.48
 	previous_shots = run.shots_fired

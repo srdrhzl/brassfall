@@ -78,7 +78,14 @@ void fragment() {
 	float shade = dot(rgb, vec3(0.3, 0.5, 0.2));
 	rgb = mix(rgb, smoke_color.rgb * (0.55 + shade * 1.6), smoke_mix * (1.0 - smoothstep(0.18, 0.5, shade)));
 	ALBEDO = min(rgb * (1.0 + hot * (heat - 1.0)), vec3(1.0));
-	ALPHA = clamp(color.a * tint.a * opacity, 0.0, 1.0);
+	// Feather upright flames where the bright bottom row meets a body or the floor.
+	float edge = 1.0;
+	if (mode == 1) {
+		vec2 foot = vec2((cell_uv.x - .5)*2.1, (cell_uv.y - .63)*2.4);
+		edge = (1.0 - smoothstep(.82, 1.03, cell_uv.y)) * (1.0 - smoothstep(.60,1.13, dot(foot,foot)*smoothstep(.4,.86,cell_uv.y)));
+		edge *= smoothstep(0.,.075,min(cell_uv.x,1.-cell_uv.x));
+	}
+	ALPHA = clamp(color.a * tint.a * opacity * edge, 0.0, 1.0);
 }
 """
 

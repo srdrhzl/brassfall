@@ -1,0 +1,86 @@
+BRASSFALL   /   v36.0   /   20 Aralık 2026
+KOR, silah rütbeleri ve yeni ikmal sistemi
+
+İLK OYUNDA
+
+• KOR, yeni ikmal sisteminin ilk üç fırsatından birinde sunulur.
+  Bir taşıyıcıyı kaçırırsan veya sandığı açmazsan fırsat geçmiş olur.
+• Taşıyıcının silah tuttuğu sağ kola isabet ettirerek silahı
+  düşürebilirsin. Aynı zombi ölünce ikinci bir silah bırakmaz.
+• Silaha yaklaş. Rütbe ve özellikleri karşılaştır. F ile değiştir.
+  Koşarken yanlışlıkla ağır makineliye geçmezsin. Eski tüfeğini,
+  yerdeki süre dolmadan aynı şarjör ve rütbeyle geri alabilirsin.
+• El bombası ve Dragon’s Breath fişekleri üzerinden geçince alınır.
+  İlk RPG-7’yi F ile al. Aynı veya daha düşük rütbeli standart RPG
+  mühimmatı, elindeki silahı değiştirmeden stoklarına eklenir.
+• Kırmızı duman hava ikmalini gösterir. Telsiz anonsundan sonra
+  sandık 7 saniyede iner. Yakındaki bazı düşmanlar sese yönelir.
+  Sandık indiğinde açmak için 52 saniyen var. İlk F sandığı açar,
+  ikinci F silahı alır. Yere düşen silah 45 saniye bekler.
+• KOR için sol tuşu basılı tut. R ile yakıt doldur. 1 pompalı,
+  2 tüfek veya KOR, 3 RPG-7. Tab ile silahlar arasında geç.
+  Kumandada A / Çarpı etkileşim, Y / Üçgen silah değiştirme.
+
+RÜTBELER
+
+Özellik                          Rütbe 1    Rütbe 2    Rütbe 3
+RPG-7 patlama yarıçapı             4,20 m     5,25 m     6,30 m
+RPG-7 alev boyutu                  ×1,00      ×1,32      ×1,65
+KOR erişim mesafesi                8,5 m      10,5 m     12,5 m
+KOR temel yakıt kapasitesi         60         69         78
+Tüfek temel hasar çarpanı          ×1,00      ×1,20      ×1,45
+Şarjör bonusu                      —          +%15       +%30
+
+Şarjör değerleri tam mermiye yuvarlanır. Kartlar ayrıca etki eder.
+3. rütbedeki tüfekler bir hedefi daha delebilir. Yıldızlı lider
+silahları özel etki taşır. Tüfeklerde aralıklı patlayıcı isabet,
+KOR’da daha geniş alev, RPG-7’de ilave yakıcı zemin etkisi vardır.
+
+ÖDÜL SIKLIĞI
+
+İlk normal fırsat 32–48 saniye sonra planlanır. Sonraki fırsatlar
+için 100–155 saniyelik aralık seçilir. Taşıyıcı geç öldürülürse,
+sandık geç açılırsa veya uygun zombi yoksa süre uzayabilir. Lider
+ödülü de beklemeye girebilir. Hikâyenin görev tüfeği ayrı kalır.
+
+Liderler açıkken 20 fırsatlık tam havuzun hedef dağılımı
+9 taşıyıcı, 4 askerî sandık, 3 hava ikmali, 2 elit, 2 lider.
+Gerçek bir oyun daha kısa sürebilir. Lider kapalıysa ona ayrılan
+iki ödül havuzdan çıkar. Her lider öldüğünde silah düşmesi gerekmez.
+
+DOĞRULAMA
+
+• 1.000 farklı başlangıçla toplam 20.000 ödül simüle edildi.
+  Kaynak sayıları sırasıyla 9.000, 4.000, 3.000, 2.000 ve 2.000.
+  Gecikmesiz 30 dakika için 13–16 fırsat hesaplandı. Ortanca 14.
+  Bu, tam maç süresince yapılmış bir FPS ölçümü değildir.
+• Altı haritada 35’er konumun tamamı erişim kontrolünden geçti.
+  Sandık, paraşüt, silah, rütbe ve hasar testlerinde 155 kontrol,
+  envanterde 100 kontrol geçti. Kule duvarı KOR’u durdurdu.
+• Shift+A ve Shift+D ile 20, 30 ve 60 FPS’te 280’er geri atış.
+  840 atışta ters yön, zeminin altına nişan ve yanlış kule isabeti
+  görülmedi. Ayrı kontrolde 40 gövde atışı isabet etti. Duvara
+  bilerek sıkılan 10 atışı da duvar durdurdu.
+• Oyun akışında 995, Buzul Geçidi’nde 253, önceki silah ve
+  efektlerde 617 otomatik kontrol geçti.
+• Video, özel kamera ve sabit düşman dizilimiyle oyun motorunda
+  kaydedildi. Önce KOR, ardından aynı noktada RPG-7 R1 ile R3 ve
+  son olarak havadan ikmal var. RPG karşılaştırmasında aynı 25
+  zombiden sırasıyla 10 ve 25’i etkisiz hâle geldi. Çekimden sonra
+  fare konumu ve rütbe renkleri için son düzeltmeler yapıldı.
+• Otomatik açılış ve kapanış sırasında motor, yaratık modelini
+  okurken kısa okuma ve kapanışta iki nesne uyarısı verdi.
+  Bunlar testlerin tamamlanmasını engellemedi.
+
+GÖRSEL KAYNAK VE PAKET
+
+KOR için özgün model, hareketli alev, ışık, kıvılcım ve ses geliştirildi.
+Unity Labs’ın projedeki CC0 Flame02, WispySmoke01 ve Explosion00
+dizileri kullanıldı. Kaynak ve lisans açıklaması
+https://unity.com/blog/engine-platform/free-vfx-image-sequences-flipbooks
+
+Windows EXE SHA-256
+5686b860d91d8c4fbb0eb7bf5dccbcc73d14c94e5b2c78378d6b028bb2770799
+ZIP SHA-256
+d8674fc0a2bd9ab423a73379a0a54d2b0ae41ad8abb6bf1a7827d5b82aea4a35
+

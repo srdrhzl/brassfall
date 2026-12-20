@@ -66,22 +66,22 @@ const FALLBACK_WALK_CYCLE := 0.42
 const FALLBACK_CHASE_CYCLE := 0.70
 const RELAY_LOCATIONS := [Vector3(-5.0, 0, -2.1), Vector3(0, 0, 1.3), Vector3(5.4, 0, -2.8), Vector3(-0.9, 0, -4.5)]
 const EXTRACTION := Vector3(8.4, 0, 4.7)
-enum Loadout { HEAVY_SHOTGUN, AR, MICRO_SMG, SMG, SCOPED_AR, MG, ROCKET, TURRET, G18, DESERT_EAGLE, DOUBLE_BARREL, PUMP, M4A1, DUAL_UZI, HEAVY_MG }
-const LOADOUT_NAMES := ["SPAS-12", "AK-47", "MAC-10", "PP-19-01 Vityaz", "Dürbünlü AR", "Hafif makineli", "RPG-7", "Sabit taret", "G18", "Desert Eagle", "Çift namlulu", "Av tüfeği", "M4A1 · T40", "Çift Uzi", "Ağır makineli"]
-const CAPACITY := [8, 24, 32, 30, 24, 60, 1, 60, 17, 7, 2, 5, 24, 64, 100]
+enum Loadout { HEAVY_SHOTGUN, AR, MICRO_SMG, SMG, SCOPED_AR, MG, ROCKET, TURRET, G18, DESERT_EAGLE, DOUBLE_BARREL, PUMP, M4A1, DUAL_UZI, HEAVY_MG, FLAME, SCOUT, SWAT }
+const LOADOUT_NAMES := ["SPAS-12", "AK-47", "MAC-10", "PP-19-01 Vityaz", "Dürbünlü AR", "Hafif makineli", "RPG-7", "Sabit taret", "G18", "Desert Eagle", "Çift namlulu", "Av tüfeği", "M4A1 · T40", "Çift Uzi", "Ağır makineli", "KOR", "Susturuculu AR", "SWAT · Kalkan"]
+const CAPACITY := [8, 24, 32, 30, 24, 60, 1, 60, 17, 7, 2, 5, 24, 64, 100, 60, 20, 32]
 ## Points per hit out of 10 for a full walker. The M4A1 matches the AK-47; each Uzi does half of
 ## it and the heavy machine gun half again more.
-const DAMAGE_POINTS := [10, 5, 2, 4, 6, 6, 10, 10, 5, 5, 10, 10, 5, 2.5, 8.65]
+const DAMAGE_POINTS := [10, 5, 2, 4, 6, 6, 10, 10, 5, 5, 10, 10, 5, 2.5, 8.65, 2.2, 8.4, 5.5]
 ## The AK-47 (AR) fires at the tempo of its recording, one round every 0.0936 s (about 640 a minute).
 ## The M4A1 and the heavy machine gun keep that tempo. Each Uzi fires at twice it and the two
 ## take turns, so the pair puts out four rounds for every AK-47 round.
 ## The heavy MG fires at its recording's pace (a round every 0.108 s); its rounds hit harder to
 ## keep 1.5x the AK-47's damage per second.
-const RATE_FACTOR := [1.0, 1.175, 3.0, 2.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.175, 4.7, 1.0185]
+const RATE_FACTOR := [1.0, 1.175, 3.0, 2.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.175, 4.7, 1.0185, 1.1, .82, 1.12]
 ## The guns that can sit in the rifle slot: the AK-47 and the three bonus weapons.
-const RIFLE_LOADOUTS := [Loadout.AR, Loadout.M4A1, Loadout.DUAL_UZI, Loadout.HEAVY_MG]
+const RIFLE_LOADOUTS := [Loadout.AR, Loadout.M4A1, Loadout.DUAL_UZI, Loadout.HEAVY_MG, Loadout.FLAME, Loadout.SCOUT, Loadout.SWAT]
 ## Where the bore leaves each rifle-slot gun, from the right hand's weapon mount.
-const RIFLE_MUZZLES := {Loadout.AR: Vector3(0, 0.075, -0.68), Loadout.M4A1: Vector3(0, 0.075, -0.60), Loadout.HEAVY_MG: Vector3(0, 0.075, -0.68), Loadout.DUAL_UZI: Vector3(0, 0.06, -0.156)}
+const RIFLE_MUZZLES := {Loadout.FLAME:Vector3(0,.075,-.68),Loadout.SCOUT:Vector3(0,.075,-.78),Loadout.SWAT:Vector3(0,.075,-.50),Loadout.AR: Vector3(0, 0.075, -0.68), Loadout.M4A1: Vector3(0, 0.075, -0.60), Loadout.HEAVY_MG: Vector3(0, 0.075, -0.68), Loadout.DUAL_UZI: Vector3(0, 0.06, -0.156)}
 ## The heavy machine gun slows its carrier, walking and running alike.
 const HEAVY_MG_PACE := 0.72
 const HEAVY_MG_RELOAD := 1.9
@@ -106,9 +106,7 @@ const ROCKET_TOP_SPEED := 46.0
 const ROCKET_BOOST := 95.0
 const ROCKET_INTERVAL := 0.6
 const ROCKET_RELOAD := 2.3
-## Bonus weapons come off turned soldiers (the RPG-7) and security guards (grenades): one
-## carrier in every few infected, and what they drop is picked up by walking over it.
-const CARRIER_EVERY := 9
+## Shared loot schedule, independent of wave population.
 const ROCKET_PICKUP := 3
 const GRENADE_PICKUP := 3
 const DROP_LIFE := 45.0
@@ -192,6 +190,10 @@ class Fighter extends Node3D:
 	## A carried bonus weapon (CarrierGear.Kind) and its model in the infected's hand.
 	var bonus := 0
 	var bonus_model: Node3D
+	var cargo_rank:=1
+	var cargo_label:Label3D
+	var elite36:=false
+	var guard36:=false
 	var hunger := 0.0
 	var chasing := false
 	var crawling := false
@@ -240,6 +242,8 @@ class Projectile:
 	var trail_clock := 0.0
 	# Share of full damage left after piercing bodies, and the bodies already pierced.
 	var power := 1.0
+	var grade:=1
+	var leader_gun:=false
 	var pierced: Array = []
 	# An RPG round's flight in rocket_fx.
 	var flight
@@ -332,6 +336,7 @@ var aiming_at_cursor := false
 var cursor_target := Vector3.ZERO
 ## The rendered frame cursor_target was last found in.
 var aim_frame := -1
+var aim_pixel := Vector2.INF
 ## Physics ticks per rendered frame, counted in _move_enemies (see there).
 var crowd_tick_frame := -1
 var crowd_ticks := 0
@@ -380,7 +385,6 @@ var bounce_voice: AudioStreamPlayer
 var bonus_drops: Array[Dictionary] = []
 var thrown: Array[Dictionary] = []
 var carriers_spawned := 0
-var carrier_wait := 3
 ## Zombies on fire: seconds of burning left and damage not yet applied.
 var burning := {}
 var fire_sting := 0.0
@@ -639,6 +643,7 @@ func _ready() -> void:
 	add_child(power_ups)
 	power_ups.setup(self, random, hit_vignette.get_parent())
 	_create_audio()
+	_setup36()
 	CarrierGear.prewarm()
 	cinema.setup(self)
 	field_events.setup(self, weather_enabled and cinema.quality > 0)
@@ -961,6 +966,7 @@ func _physics_process(delta: float) -> void:
 	_process_projectiles(delta)
 	_process_thrown(delta)
 	_process_t40(delta)
+	_advance36(delta)
 	_tend_bonus_drops(delta)
 	power_ups.advance(delta)
 	combos.advance(self, delta)
@@ -969,12 +975,16 @@ func _physics_process(delta: float) -> void:
 		return
 	if not squad.leader_down:
 		if Input.is_action_just_pressed("interact"):
-			if evacuation:
-				evac.interact(self)
-			elif not encounters19.interact(self):
-				_interact()
+			var used:bool=evac.interact(self) if evacuation else encounters19.interact(self)
+			if not used:
+				if _story_goal36():
+					_interact()
+				else:
+					_interact36()
 			if ended: return
 		_process_weapon(delta)
+	else:
+		_jet36(delta,false)
 	if senses.enabled:
 		senses.advance(self)
 	_tend_ak_sound(delta)
@@ -1129,13 +1139,15 @@ func _move_player(delta: float) -> void:
 		aim = _screen_direction(Vector2(aim_stick.x, aim_stick.y / pitch)).normalized()
 	elif not using_pad:
 		aiming_at_cursor = true
-		# The cursor and camera only change between rendered frames: when a slow frame runs two or
-		# three physics ticks, the aim (a ray against every infected) is found once.
+		# Input can be flushed between two physics steps of the same drawn frame.
+		# Never reuse a previous pixel on a quick turn or a new trigger press.
 		var drawn := Engine.get_process_frames()
-		if aim_frame != drawn:
+		var pixel:=get_viewport().get_mouse_position()
+		if aim_frame != drawn or pixel!=aim_pixel or Input.is_action_just_pressed("fire"):
 			aim_frame = drawn
+			aim_pixel = pixel
 			var target_height := player.global_position.y + BULLET_HEIGHT
-			cursor_target = _cursor_aim_point(get_viewport().get_mouse_position(), target_height, true)
+			cursor_target = _cursor_aim_point(pixel, target_height, true)
 		var offset := cursor_target - player.global_position
 		offset.y = 0.0
 		if offset.length_squared() > 0.09:
@@ -1216,6 +1228,9 @@ func _cursor_aim_point(point: Vector2, muzzle_height: float, aim_along_path := f
 func _path_intercept(muzzle: Vector3, point: Vector2, ray: Vector3) -> Vector3:
 	var pixel_start := camera.unproject_position(muzzle)
 	var screen_axis := pixel_start.direction_to(point)
+	# The orthographic cursor and the muzzle define a vertical plane in camera
+	# space. Keep the depth sample on that plane even at point blank range.
+	var sideways := camera.global_basis.x*screen_axis.y + camera.global_basis.y*screen_axis.x
 	var nearest_hit := INF
 	var intercept := Vector3.INF
 	var reach := ARENA.length() * 2.1
@@ -1265,6 +1280,8 @@ func _path_intercept(muzzle: Vector3, point: Vector2, ray: Vector3) -> Vector3:
 				if not is_finite(interval.x):
 					continue
 				var hit := sample_origin + sample_ray * (interval.x + interval.y) * 0.5
+				if tower:
+					hit -= sideways * sideways.dot(hit-muzzle)
 				if tower and (hit.y <= ProjectileFX.FLOOR_Y or not Tower.clear(muzzle, hit)):
 					continue
 				var entry := _shot_interval(muzzle, muzzle.direction_to(hit), enemy).x
@@ -1452,7 +1469,11 @@ func _process_weapon(delta: float) -> void:
 	# A click that picked a perk card does not also fire when the run resumes.
 	if fire_lock and not Input.is_action_pressed("fire"):
 		fire_lock = false
-	if Input.is_action_pressed("fire") and not fire_lock and reload_delay <= 0.0:
+	var held36:=Input.is_action_pressed("fire") and not fire_lock and reload_delay<=0.
+	_jet36(delta,held36 and loadout==Loadout.FLAME and ammo[loadout]>0 and fire_delay<=0.)
+	if loadout==Loadout.FLAME and held36 and ammo[loadout]==0:
+		_start_reload()
+	elif held36 and loadout!=Loadout.FLAME:
 		# A speed perk can put two actions in one 60 Hz tick. Consume their
 		# elapsed time while held, with a hard cap for very long ticks.
 		for _due in 4:
@@ -1477,7 +1498,7 @@ func _process_weapon(delta: float) -> void:
 	if grenade_aiming:
 		rocket_fx.show_preview(_grenade_aim_point(), GRENADE_RADIUS, true)
 	elif loadout == Loadout.ROCKET and not ended and ammo[loadout] > 0 and reload_delay <= 0.0:
-		rocket_fx.show_preview(_rocket_aim_point(), ROCKET_RADIUS, true)
+		rocket_fx.show_preview(_rocket_aim_point(), ROCKET_RADIUS*_blast_scale36(_gun_rank(Loadout.ROCKET)), true)
 	else:
 		# Computing the center would scan the entire crowd for a hidden preview.
 		rocket_fx.show_preview(Vector3.ZERO, ROCKET_RADIUS, false)
@@ -1528,6 +1549,8 @@ func _fire() -> void:
 		uzi_takes[1 if uzi_left else 0].fire(LEFT_UZI_START if uzi_left else 0.0)
 	elif rifle and loadout == Loadout.M4A1:
 		m4_audio.fire()
+	elif rifle and loadout==Loadout.SCOUT:
+		suppressed36.play()
 	else:
 		shot_voices[selected_weapon].play()
 	# Sample the firing hand after animation and the dual-Uzi hand swap.
@@ -1570,7 +1593,10 @@ func _fire() -> void:
 		_launch_projectile(muzzle, shot_direction, rifle, index, count)
 	if is_instance_valid(player.mocap):
 		player.mocap.play_shot(rifle)
-	_muzzle_flash(muzzle, shot_direction, rifle)
+	if loadout!=Loadout.SCOUT:
+		_muzzle_flash(muzzle, shot_direction, rifle)
+	if not rifle and dragon_rounds36>0 and not (power_ups!=null and power_ups.active(PowerUps.Kind.DRAGON)):
+		dragon_rounds36-=1
 	muzzle_marker = right_muzzle
 
 
@@ -1679,6 +1705,9 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 	var projectile := Projectile.new()
 	projectile.shot_position = player.global_position
 	projectile.loadout = loadout
+	projectile.grade=_gun_rank(loadout)
+	projectile.leader_gun=bool(legendary36.get(loadout,false))
+	projectile.power*=float(Grades36.POWER[projectile.grade])
 	projectile.position = muzzle
 	projectile.segment_origin = muzzle
 	# A rotating camera and a backpedalling gun must not pull a fired
@@ -1697,7 +1726,7 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 			var basis := Basis.looking_at(direction, Vector3.RIGHT if absf(direction.y) > 0.98 else Vector3.UP)
 			var sector := TAU / (count - 1)
 			var phase := pattern_rotation + sector * (index - 1 + random.randf_range(-0.46, 0.46))
-			var radius := TRIAL_SPREAD * sqrt(random.randf_range(0.04, 1.0))
+			var radius := TRIAL_SPREAD * (1.0-.09*(projectile.grade-1)) * sqrt(random.randf_range(0.04, 1.0))
 			var offset := (basis.x * cos(phase) + basis.y * sin(phase)) * radius
 			projectile.direction = (direction + offset).normalized()
 	if loadout == Loadout.ROCKET:
@@ -1707,7 +1736,7 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 	projectile.salvo = salvo
 	projectile.pellet = index
 	projectile.pellet_count = count
-	projectile.dragon = power_ups != null and power_ups.active(PowerUps.Kind.DRAGON)
+	projectile.dragon = (power_ups != null and power_ups.active(PowerUps.Kind.DRAGON)) or (not rifle and dragon_rounds36>0) or projectile.leader_gun
 	if projectile.dragon and index == 0:
 		projectile.burst_distance = 0.0
 	if projectile.dragon or not rifle or index == 0:
@@ -1833,14 +1862,17 @@ func _advance_projectile(projectile: Projectile, delta: float) -> bool:
 			return false
 		var through := _is_shotgun(projectile.loadout) and not projectile.ricocheted and Vector2(target.position.x-projectile.shot_position.x,target.position.z-projectile.shot_position.z).length() <= SHOTGUN_FULL_RANGE
 		_projectile_impact(projectile, target, projectile.position, hit_region,exit_point)
+		if projectile.leader_gun and leader_burst36<=0. and projectile.hits==0:
+			_leader_impact36(projectile.position,target)
 		# A pellet only carries on through a body it killed; a giant that survives stops it.
 		if through and not enemies.has(target):
 			projectile.hits += 1
 			return true
 		# Piercing rounds leave through the far side of the body and fly on, weaker.
-		if perks != null and projectile.hits < perks.pierce() and not projectile.ricocheted:
+		var piercing36:=int(perks.pierce() if perks!=null else 0)+int(projectile.grade==3 and _is_rifle(projectile.loadout))
+		if projectile.hits < piercing36 and not projectile.ricocheted:
 			projectile.hits += 1
-			projectile.power *= 1.0 if perks.rank("armor") > 0 else 0.7
+			projectile.power *= 1.0 if perks!=null and perks.rank("armor") > 0 else 0.7
 			projectile.pierced.append(target)
 			var leave := exit_point.distance_to(projectile.position) if exit_point.is_finite() else 0.6
 			projectile.position += direction * (leave + 0.05)
@@ -1886,6 +1918,8 @@ func _fire_rocket() -> void:
 		direction = Vector3(heading.x * across, landing.y - muzzle.y, heading.y * across).normalized()
 	var projectile := Projectile.new()
 	projectile.loadout = Loadout.ROCKET
+	projectile.grade=_gun_rank(Loadout.ROCKET)
+	projectile.leader_gun=bool(legendary36.get(Loadout.ROCKET,false))
 	projectile.shot_position = player.global_position
 	projectile.position = muzzle
 	projectile.segment_origin = muzzle
@@ -1923,9 +1957,10 @@ func _rocket_aim_point() -> Vector3:
 				target = origin + ray * ((interval.x + interval.y) * 0.5)
 	var from := player.global_position
 	var flat := Vector2(target.x - from.x, target.z - from.z)
-	if flat.length() < ROCKET_MIN_RANGE:
+	var minimum:=ROCKET_MIN_RANGE*_blast_scale36(_gun_rank(Loadout.ROCKET)) if loadout==Loadout.ROCKET else ROCKET_MIN_RANGE
+	if flat.length() < minimum:
 		var heading := flat.normalized() if flat.length() > 0.05 else Vector2(aim.x, aim.z).normalized()
-		target = Vector3(from.x + heading.x * ROCKET_MIN_RANGE, ProjectileFX.FLOOR_Y, from.z + heading.y * ROCKET_MIN_RANGE)
+		target = Vector3(from.x + heading.x * minimum, ProjectileFX.FLOOR_Y, from.z + heading.y * minimum)
 	return target
 
 
@@ -1968,12 +2003,15 @@ func _advance_rocket(projectile: Projectile, delta: float) -> bool:
 func _detonate_rocket(projectile: Projectile) -> void:
 	rocket_fx.detonate(projectile.flight)
 	var kills_before := kill_count
-	_explode(projectile.position, ROCKET_RADIUS, FireFx.Blast.FUEL, ROCKET_LOOK)
+	var radius:=ROCKET_RADIUS*_blast_scale36(projectile.grade)
+	_explode(projectile.position, radius, FireFx.Blast.FUEL, ROCKET_LOOK*float(Grades36.PLUME[projectile.grade]))
+	if projectile.leader_gun:
+		fire_fx._spill(projectile.position.slide(Vector3.UP),radius*.62,9.)
 	# Each flight detonates once. Walkers and creatures both credit kill_count
 	# synchronously, so a multi-target blast contributes exactly one hit.
 	if kill_count > kills_before:
 		hits_landed += 1
-	rocket_fx.honeycomb(projectile.position, ROCKET_RADIUS)
+	rocket_fx.honeycomb(projectile.position, radius)
 	camera_shake = maxf(camera_shake, 0.55)
 
 
@@ -1982,29 +2020,193 @@ func _show_loaded_round() -> void:
 		(launcher.get_node(^"Rocket") as Node3D).visible = ammo[Loadout.ROCKET] > 0
 
 
-## Turns a walker into a soldier with an RPG-7 or a guard with grenades.
-func _arm_carrier(enemy: Fighter, kind: int) -> void:
+## Rank, supply timing and inventory. Shared by story, survival and extraction.
+const Grades36 := preload("res://game/arsenal36.gd")
+const K := CarrierGear.Kind
+const S := Grades36.Source
+const GUNS36 := {K.AK:Loadout.AR, K.M4A1:Loadout.M4A1, K.UZI:Loadout.DUAL_UZI, K.HMG:Loadout.HEAVY_MG, K.FLAME:Loadout.FLAME, K.SCOUT:Loadout.SCOUT, K.SWAT:Loadout.SWAT, K.ROCKET:Loadout.ROCKET}
+var arsenal36 := Grades36.new()
+var supply36 := preload("res://game/supply36.gd").new()
+var armory_ui36 := preload("res://game/armory_ui36.gd").new()
+var flame36 := preload("res://game/flame36.gd").new()
+var ranks36 := {}
+var legendary36 := {}
+var supply_clock36 := 0.0
+var nearby36 := {}
+var carrier36: Node3D
+var dragon_rounds36 := 0
+var armor36 := 0
+var flame_time36 := 0.0
+var flame_reach36 := 0.0
+var suppressed36: AudioStreamPlayer
+var leader_burst36:=0.
+
+func _setup36()->void:
+	arsenal36.setup(hash(str(random.seed)+"armory"))
+	for layer in [supply36,flame36,armory_ui36]:
+		add_child(layer)
+		layer.setup(self)
+	suppressed36=AudioStreamPlayer.new()
+	suppressed36.bus=Mix32.GUNS
+	suppressed36.stream=shot_voices[1].stream
+	suppressed36.pitch_scale=.80
+	suppressed36.volume_db=shot_voices[1].volume_db-11.0
+	add_child(suppressed36)
+
+func _gun_rank(gun:int)->int:
+	return int(ranks36.get(gun,1))
+
+func _gun_stat36(gun:int, rank:int)->String:
+	if gun==Loadout.ROCKET:return ("Etki yarıçapı %.2f m"%[ROCKET_RADIUS*Grades36.BLAST[rank]]).replace(".",",")
+	if gun==Loadout.FLAME:return ("Menzil %.1f m · %d yakıt"%[Grades36.REACH[rank],_mag36(gun,rank)]).replace(".",",")
+	return ("Hasar %.1f · %d mermi%s"%[DAMAGE_POINTS[gun]*Grades36.POWER[rank],_mag36(gun,rank)," · −%d%% hız"%roundi((1.-HEAVY_MG_PACE)*100.) if gun==Loadout.HEAVY_MG else (" · Kalkan" if gun==Loadout.SWAT else "")]).replace(".",",")
+
+func _mag36(gun:int, rank:int)->int:
+	var size:=int(CAPACITY[gun])
+	if gun!=Loadout.ROCKET:
+		size=roundi(size*float(Grades36.MAG[rank]))
+		if perks!=null:size=perks.capacity(size)
+	return size
+
+func _supply_site36()->Vector3:
+	var rotation_start:=arsenal36.rng.randf_range(0.,TAU)
+	for radius in [7.8,6.2,4.3,3.0]:
+		for i in 18:
+			var point:=player.position+Vector3.RIGHT.rotated(Vector3.UP,rotation_start+i*TAU/18.)*float(radius)
+			point.y=0.
+			if not can_reach_pickup(point) or (tower and not Tower.clear(player.position,point)):continue
+			if encounters19.blocks(point) or not props.clear_at(point,1.1):continue
+			if not camera.is_position_in_frustum(point+Vector3.UP):continue
+			return point
+	return Vector3.INF
+
+func _offer36()->Dictionary:
+	if is_instance_valid(carrier36) or supply36.busy() or not bonus_drops.is_empty() or ended or squad.leader_down:return {}
+	return arsenal36.offer(supply_clock36,wave,boss19.enabled and mode=="survival")
+
+func _advance36(delta:float)->void:
+	supply36.advance(delta)
+	leader_burst36=maxf(0.,leader_burst36-delta)
+	if squad.leader_down or cinema.time>0. or waiting_relay or extracting:return
+	supply_clock36+=delta
+	if supply_clock36<arsenal36.due:return
+	var event:=_offer36()
+	if event.is_empty():return
+	var source:=int(event.source)
+	if source in [S.CACHE,S.AIR,S.BOSS]:
+		var site:=_supply_site36()
+		if not site.is_finite():
+			arsenal36.due=supply_clock36+1.
+			return
+		if source==S.BOSS:
+			_spawn_bonus(event.kind,site,null,3,"Lider")
+			_show_feedback("Lider ödülü · Rütbe 3")
+		else:
+			supply36.deploy(site,source==S.AIR,event.kind,event.rank)
+		arsenal36.confirm(supply_clock36)
+
+func _open_supply36(at:Vector3, air:bool, kind:int, rank:int)->void:
+	arsenal36.delivered(supply_clock36)
+	armor36=mini(60,armor36+(35 if air else 20))
+	grenades+=2 if air else 1
+	if has_launcher:rocket_stock+=1
+	if rifle_loadout==Loadout.M4A1:t40_rounds+=2
+	for gun in [Loadout.HEAVY_SHOTGUN,rifle_loadout]:
+		ammo[gun]=_capacity(gun)
+	_spawn_bonus(kind,at,null,rank,"Hava ikmali" if air else "Askerî sandık")
+	_show_feedback("Şarjörler doldu · Zırh %d · +%d bomba"%[armor36,2 if air else 1])
+
+func _arm_carrier(enemy: Fighter, kind: int, rank:=1, elite:=false) -> void:
 	var weapon := CarrierGear.equip(enemy.zombie_rig, kind)
-	if weapon == null:
-		return
+	if weapon == null:return
 	enemy.bonus = kind
 	enemy.bonus_model = weapon
-	carriers_spawned += 1
-	_world_label(enemy, CarrierGear.NAMES[kind], 2.72, CarrierGear.COLORS[kind])
-	_show_feedback(CarrierGear.ARRIVALS[kind])
+	enemy.cargo_rank=rank
+	enemy.elite36=elite
+	enemy.guard36=kind==K.SWAT
+	if kind==K.HMG:enemy.hp=ceili(enemy.hp*1.75)
+	if elite:
+		CarrierGear.mark_elite(enemy.zombie_rig)
+		enemy.hp=ceili(enemy.hp*2.5)
+		enemy.pace*=1.13
+	carrier36=enemy
+	carriers_spawned+=1
+	var prefix:="ELİT · " if elite else ""
+	enemy.cargo_label=_world_label(enemy,prefix+str(CarrierGear.NAMES[kind])+" · R%d"%rank,2.72,Grades36.TINT[rank])
+	_show_feedback(prefix+str(CarrierGear.ARRIVALS[kind]))
 
+func _drop_carried36(enemy:Fighter)->void:
+	if enemy.bonus==0:return
+	_spawn_bonus(enemy.bonus,enemy.position,enemy.bonus_model,enemy.cargo_rank,"Elit" if enemy.elite36 else "Taşıyıcı")
+	arsenal36.delivered(supply_clock36)
+	if enemy==carrier36:carrier36=null
+	enemy.guard36=false
+	if is_instance_valid(enemy.cargo_label):enemy.cargo_label.queue_free()
+	enemy.bonus=0
+	enemy.bonus_model=null
+
+func _get_nearby36()->Dictionary:
+	if nearby36.is_empty() or supply36.can_open() or squad.leader_down:return {}
+	var gun:=int(GUNS36[nearby36.kind])
+	var old:=Loadout.ROCKET if gun==Loadout.ROCKET else rifle_loadout
+	var rank:=int(nearby36.rank)
+	var prev:=_gun_rank(old)
+	return {"old_name":LOADOUT_NAMES[old],"old_rank":prev,"old_stat":_gun_stat36(old,prev),
+		"name":LOADOUT_NAMES[gun],"rank":rank,"stat":_gun_stat36(gun,rank),
+		"source":nearby36.source,"life":DROP_LIFE-float(nearby36.age),
+		"swap":has_rifle if gun!=Loadout.ROCKET else has_launcher,"boss":nearby36.boss}
+
+func _interact36()->bool:
+	if ended or squad.leader_down or player.hp<=0:return false
+	if supply36.can_open():
+		supply36.open()
+		return true
+	if nearby36.is_empty() or not bonus_drops.has(nearby36):return false
+	var entry:=nearby36
+	var at:Vector3=entry.node.global_position
+	if not _close36(at):return false
+	nearby36={}
+	bonus_drops.erase(entry)
+	entry.node.queue_free()
+	var incoming:=int(GUNS36[entry.kind])
+	if incoming!=Loadout.ROCKET and has_rifle:
+		var old_kind:=int(GUNS36.find_key(rifle_loadout))
+		var old_rank:=_gun_rank(rifle_loadout)
+		var old_boss:=bool(legendary36.get(rifle_loadout,false))
+		_spawn_bonus(old_kind,at,null,old_rank,"Bıraktığın silah",int(ammo[rifle_loadout]),old_boss)
+		# A swap must not refresh the timer or duplicate underbarrel rounds.
+		bonus_drops.back().age=entry.age
+	_collect_bonus(entry.kind,at,entry.rank,entry.rounds,entry.boss)
+	return true
+
+func _close36(point:Vector3)->bool:
+	if player.position.distance_squared_to(point)>=PICKUP_REACH*PICKUP_REACH:return false
+	if tower and not Tower.clear(player.position,point):return false
+	if glacier and not Glacier.clear(player.position,point):return false
+	return true
+
+
+func _story_goal36()->bool:
+	if mode!="story":return false
+	if is_instance_valid(rifle_drop) and player.position.distance_to(rifle_drop.position)<1.65:return true
+	if extracting and player.position.distance_to(EXTRACTION)<1.8:return true
+	return waiting_relay and not relays.is_empty() and player.position.distance_to(_relay_for_wave())<1.5
 
 ## The carrier's weapon falls where it died and waits on a ring to be walked over.
-func _spawn_bonus(kind: int, location: Vector3, carried: Node3D) -> void:
+func _spawn_bonus(kind: int, location: Vector3, carried: Node3D,rank:=1,source:="Taşıyıcı",rounds:=-1,boss:=false) -> void:
 	var drop := Node3D.new()
 	drop.position = Vector3(location.x, ProjectileFX.FLOOR_Y, location.z)
 	add_child(drop)
 	var model := carried
 	if is_instance_valid(model):
+		CarrierGear.release_shield(model)
 		model.reparent(drop, true)
 	else:
-		model = CarrierGear.build_weapon(kind)
-		drop.add_child(model)
+		if kind==K.AK:
+			model=_weapon_model(drop,true)
+		else:
+			model=CarrierGear.build_weapon(kind)
+			drop.add_child(model)
 		model.scale = Vector3.ONE * CarrierGear.WEAPON_SCALE
 		model.position.y = 1.4
 	var release := model.global_transform
@@ -2040,14 +2242,20 @@ func _spawn_bonus(kind: int, location: Vector3, carried: Node3D) -> void:
 	var fall := model.create_tween()
 	fall.set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
 	fall.tween_method(settle, 0.0, 1.0, drop_time)
-	var color: Color = CarrierGear.COLORS[kind]
+	var color:Color=Grades36.TINT[rank]
 	var ring := TorusMesh.new()
 	ring.inner_radius = 0.62
 	ring.outer_radius = 0.69
 	var glow := _mesh(drop, ring, Vector3(0, 0.04, 0), Vector3.ONE, _material(color, true))
-	var tag: String = "RPG-7  +%d ROKET" % ROCKET_PICKUP if kind == CarrierGear.Kind.ROCKET else ("EL BOMBASI  +%d" % GRENADE_PICKUP if kind == CarrierGear.Kind.GRENADE else CarrierGear.DROP_TAGS[kind])
-	_world_label(drop, tag, 1.2, color)
-	bonus_drops.append({"node": drop, "kind": kind, "ring": glow, "age": 0.0})
+	var special:=boss or source=="Lider"
+	var tag:=("★ " if special else "")+str(CarrierGear.DROP_TAGS[kind])+" · RÜTBE %d"%rank
+	if kind==K.ROCKET:tag+=" · +%d"%ROCKET_PICKUP
+	if kind==K.GRENADE:tag+=" · +%d"%(GRENADE_PICKUP+rank-1)
+	var tag_node:=_world_label(drop,tag,1.05,color)
+	tag_node.no_depth_test=true
+	tag_node.render_priority=8
+	tag_node.outline_size=11
+	bonus_drops.append({"node":drop,"kind":kind,"ring":glow,"age":0.,"rank":rank,"rounds":rounds,"source":source,"boss":special})
 	_show_feedback(CarrierGear.DROP_NOTES[kind])
 
 
@@ -2064,55 +2272,172 @@ func _lowest_point(model: Node3D) -> float:
 
 
 func _tend_bonus_drops(delta: float) -> void:
-	for entry in bonus_drops.duplicate():
-		var drop: Node3D = entry.node
-		entry.age += delta
-		var left: float = DROP_LIFE - entry.age
-		var ring: Node3D = entry.ring
-		ring.scale = Vector3.ONE * (1.0 + 0.08 * sin(entry.age * 5.0))
-		drop.visible = left > 6.0 or fposmod(entry.age * 4.0, 1.0) < 0.6
-		var at := drop.global_position
-		var reach := Vector2(at.x - player.global_position.x, at.z - player.global_position.z).length()
-		if reach < PICKUP_REACH and player.hp > 0:
-			bonus_drops.erase(entry)
-			_collect_bonus(int(entry.kind), at)
+	nearby36={}
+	var best:=PICKUP_REACH*PICKUP_REACH
+	for i in range(bonus_drops.size()-1,-1,-1):
+		var entry:=bonus_drops[i]
+		var drop:Node3D=entry.node
+		entry.age+=delta
+		var left:float=DROP_LIFE-entry.age
+		if left<=0. or not is_instance_valid(drop):
+			bonus_drops.remove_at(i)
+			if is_instance_valid(drop):drop.queue_free()
+			continue
+		entry.ring.scale=Vector3.ONE*(1.+.08*sin(entry.age*5.))
+		entry.ring.visible=left>6.0 or fposmod(entry.age*4.,1.)<.6
+		var at:=drop.global_position
+		if player.hp<=0 or squad.leader_down or not _close36(at):continue
+		var kind:=int(entry.kind)
+		if kind in [K.GRENADE,K.DRAGON] or (kind==K.ROCKET and has_launcher and _gun_rank(Loadout.ROCKET)>=int(entry.rank) and not entry.boss):
+			bonus_drops.remove_at(i)
+			_collect_bonus(kind,at,entry.rank,entry.rounds,entry.boss)
 			drop.queue_free()
-		elif left <= 0.0:
-			bonus_drops.erase(entry)
-			drop.queue_free()
+			continue
+		var gap:=player.position.distance_squared_to(at)
+		if gap<best:
+			best=gap
+			nearby36=entry
 
-
-func _collect_bonus(kind: int, at: Vector3) -> void:
-	var color: Color = CarrierGear.COLORS[kind]
-	if kind in [CarrierGear.Kind.M4A1, CarrierGear.Kind.UZI, CarrierGear.Kind.HMG]:
-		_take_rifle(kind)
-		_show_feedback(CarrierGear.TAKE_NOTES[kind])
-		if hud_fx != null:
-			hud_fx.popup(at + Vector3.UP * 1.6, LOADOUT_NAMES[rifle_loadout], color, true)
-		if is_instance_valid(reload_sound):
-			reload_sound.stream = CombatAudio.reload_clip(true)
-			reload_sound.pitch_scale = 1.15
-			reload_sound.play()
-		return
-	if kind == CarrierGear.Kind.ROCKET:
-		rocket_stock += ROCKET_PICKUP
-		if ammo[Loadout.ROCKET] == 0 and rocket_stock > 0:
-			ammo[Loadout.ROCKET] = 1
-			rocket_stock -= 1
-		has_launcher = true
-		if selected_weapon != 2:
+func _collect_bonus(kind:int,at:Vector3,rank:=1,rounds:=-1,boss:=false)->void:
+	var title:=str(CarrierGear.DROP_TAGS[kind])
+	var color:Color=Grades36.TINT[rank]
+	if kind==K.ROCKET:
+		var already:=has_launcher
+		var current:=_gun_rank(Loadout.ROCKET) if already else 0
+		if not already:ammo[Loadout.ROCKET]=0
+		rocket_stock+=ROCKET_PICKUP
+		if ammo[Loadout.ROCKET]==0 and rocket_stock>0:
+			ammo[Loadout.ROCKET]=1
+			rocket_stock-=1
+		has_launcher=true
+		ranks36[Loadout.ROCKET]=maxi(current,rank)
+		legendary36[Loadout.ROCKET]=boss or (already and legendary36.get(Loadout.ROCKET,false))
+		if not already or rank>current:
 			_set_weapon(2)
+			if Input.is_action_pressed("fire"):fire_lock=true
 		_show_loaded_round()
-		_show_feedback("RPG-7 alındı · %d roket" % (ammo[Loadout.ROCKET] + rocket_stock))
+		_show_feedback("RPG-7 · R%d · %d roket"%[_gun_rank(Loadout.ROCKET),ammo[Loadout.ROCKET]+rocket_stock])
+	elif kind==K.GRENADE:
+		var count:=GRENADE_PICKUP+rank-1
+		grenades+=count
+		title="BOMBA +%d"%count
+		_show_feedback("El bombası +%d · G ile fırlat"%count)
+	elif kind==K.DRAGON:
+		dragon_rounds36+=4+4*rank
+		ranks36[Loadout.HEAVY_SHOTGUN]=maxi(rank,_gun_rank(Loadout.HEAVY_SHOTGUN))
+		_show_feedback("SPAS-12 · R%d · %d Dragon’s Breath"%[_gun_rank(Loadout.HEAVY_SHOTGUN),dragon_rounds36])
 	else:
-		grenades += GRENADE_PICKUP
-		_show_feedback("El bombası +%d · G ya da sağ tık ile fırlat" % GRENADE_PICKUP)
-	if hud_fx != null:
-		hud_fx.popup(at + Vector3.UP * 1.6, "RPG-7" if kind == CarrierGear.Kind.ROCKET else "BOMBA ×%d" % grenades, color, true)
-	if is_instance_valid(reload_sound):
-		reload_sound.stream = CombatAudio.reload_clip(false)
-		reload_sound.pitch_scale = 1.25
+		_take_rifle(kind,rank,rounds,boss)
+		_show_feedback("%s · R%d"%[CarrierGear.TAKE_NOTES[kind],rank])
+	if hud_fx!=null:hud_fx.popup(at+Vector3.UP*1.6,title,color,true)
+	if is_instance_valid(reload_sound) and reload_delay<=0.:
+		reload_sound.stream=CombatAudio.reload_clip(kind not in [K.GRENADE,K.ROCKET,K.DRAGON])
+		reload_sound.pitch_scale=1.25
 		reload_sound.play()
+
+func _take_rifle(kind:int,rank:=1,rounds:=-1,boss:=false)->void:
+	var gun:=int(GUNS36[kind])
+	rifle_loadout=gun
+	has_rifle=true
+	holster_reload=0.
+	ranks36[gun]=clampi(rank,1,3)
+	legendary36[gun]=boss
+	ammo[gun]=_capacity(gun) if rounds<0 else mini(rounds,_capacity(gun))
+	if gun==Loadout.M4A1 and rounds<0:t40_rounds+=T40_PICKUP
+	_silence_bursts()
+	_set_weapon(1)
+	if Input.is_action_pressed("fire"):fire_lock=true
+
+func _leader_impact36(point:Vector3,direct:Fighter)->void:
+	leader_burst36=.29
+	var center:=point.slide(Vector3.UP)
+	if fire_fx.sprites.size()<fire_fx.MAX_SPRITES-6:
+		fire_fx.explosion(center,.98,FireFx.Blast.EMBER)
+	for other in enemies.duplicate():
+		if other==direct or other.position.distance_squared_to(center)>2.25:continue
+		if tower and not Tower.clear(center,other.position):continue
+		if glacier and not Glacier.clear(center,other.position):continue
+		var offset:Vector3=other.position+Vector3.UP-point
+		if not _surface_contact(point,offset.normalized(),offset.length()).is_empty():continue
+		other.hp-=roundi(_walker_health()*.42)
+		if other.hp<=0:_kill(other,offset.normalized())
+
+func _blast_scale36(rank:int)->float:
+	return float(Grades36.BLAST[rank])
+
+func _jet36(delta:float,firing:bool)->void:
+	var rank:=_gun_rank(Loadout.FLAME)
+	if not firing:
+		flame_reach36=0.
+		flame_time36=0.
+		flame36.advance(delta,false,Vector3.ZERO,Vector3.FORWARD,0.,rank)
+		return
+	var muzzle:=_shot_origin(_weapon_muzzle())
+	var heading:=aim
+	if aiming_at_cursor:
+		var target:=weapon_target
+		if aiming_at_empty_space:
+			var pixel:=camera.unproject_position(target)
+			var ray:=camera.project_ray_normal(pixel)
+			var org:=camera.project_ray_origin(pixel)
+			target=org+ray*((muzzle.y-org.y)/minf(ray.y,-.0001))
+		heading=muzzle.direction_to(target)
+		if heading.dot(aim)<.2:heading=aim
+	heading.y=clampf(heading.y,-.18,.08)
+	heading=heading.normalized()
+	var reach:=float(Grades36.REACH[rank])
+	flame_reach36=minf(reach,flame_reach36+delta*35.)
+	var contact:=_surface_contact(muzzle,heading,flame_reach36)
+	var limit:=flame_reach36 if contact.is_empty() else muzzle.distance_to(contact.position)
+	flame36.advance(delta,true,muzzle,heading,limit,rank)
+	flame_time36-=delta
+	if flame_time36>0.:return
+	flame_time36+=.1
+	ammo[loadout]-=1
+	shots_fired+=1
+	recoil=.18
+	var hit:=false
+	var factor:=float(Grades36.POWER[rank])*(perks.damage_scale() if perks!=null else 1.)
+	var boss_gun:=bool(legendary36.get(loadout,false))
+	var spread:=.102+.012*rank+(.036 if boss_gun else 0.)
+	if contact.has("collider") and props.owns(contact.collider):
+		props.shot(contact.collider,contact.position,heading,2.)
+	for enemy in enemies.duplicate():
+		if not is_instance_valid(enemy) or enemy.hp<=0:continue
+		var center:Vector3=enemy.global_position+Vector3.UP*(.55 if enemy.crawling else 1.1)
+		if not _in_jet36(muzzle,heading,limit,spread,center,enemy.bulk):continue
+		hit=true
+		enemy.hp-=maxi(1,roundi(_walker_health()*.22*factor))
+		if enemy.hp<=0:
+			_kill(enemy,heading)
+		elif not burning.has(enemy):
+			var duration:=1.25+.4*rank
+			burning[enemy]=[duration,0.,15.*factor]
+			fire_fx.burn_body(enemy,duration)
+		else:
+			burning[enemy][0]=maxf(burning[enemy][0],1.25)
+	for animal in creatures.living.duplicate():
+		if not is_instance_valid(animal):continue
+		var center:Vector3=animal.global_position+Vector3.UP*.73
+		if _in_jet36(muzzle,heading,limit,spread,center,1.):
+			hit=true
+			creatures.hurt(animal,.24*factor,heading,center)
+	if hit:
+		hits_landed+=1
+		if hud_fx!=null:hud_fx.hit(false,false)
+	if ammo[loadout]==0:_start_reload()
+
+func _in_jet36(from:Vector3,dir:Vector3,limit:float,spread:float,point:Vector3,bulk:float)->bool:
+	var gap:=point-from
+	var dist:=gap.dot(dir)
+	if dist<-.45 or dist>limit+.04:return false
+	var radius:=.50*bulk+maxf(0.,dist)*spread
+	var across:=gap-dir*dist
+	across.y*=.48
+	if across.length_squared()>radius*radius:return false
+	if glacier:return Glacier.clear(from,point)
+	if tower and not Tower.clear(from,point):return false
+	return _surface_contact(from,gap.normalized(),gap.length()).is_empty()
 
 
 ## Holding the grenade key shows where it will land; letting go throws it.
@@ -2206,11 +2531,11 @@ func _process_thrown(delta: float) -> void:
 			_detonate_grenade(at, node)
 
 
-func _detonate_grenade(at: Vector3, node: Node3D) -> void:
+func _detonate_grenade(at: Vector3, node: Node3D,grade:=1) -> void:
 	node.queue_free()
 	var center := Vector3(at.x, ProjectileFX.FLOOR_Y, at.z)
-	_explode(center, GRENADE_RADIUS, FireFx.Blast.FUEL, GRENADE_LOOK)
-	rocket_fx.honeycomb(center, GRENADE_RADIUS)
+	_explode(center,GRENADE_RADIUS*_blast_scale36(grade),FireFx.Blast.FUEL,GRENADE_LOOK*float(Grades36.PLUME[grade]))
+	rocket_fx.honeycomb(center,GRENADE_RADIUS*_blast_scale36(grade))
 	camera_shake = maxf(camera_shake, 0.42)
 
 
@@ -2250,7 +2575,7 @@ func _fire_t40() -> void:
 	add_child(round)
 	round.global_position = start
 	round.look_at(start + velocity, Vector3.UP)
-	t40_flying.append({"node": round, "velocity": velocity, "age": 0.0, "wisp": 0.0})
+	t40_flying.append({"node": round, "grade":_gun_rank(loadout), "velocity": velocity, "age": 0.0, "wisp": 0.0})
 	if is_instance_valid(t40_voice):
 		t40_voice.pitch_scale = random.randf_range(0.95, 1.05)
 		t40_voice.play()
@@ -2292,7 +2617,7 @@ func _process_t40(delta: float) -> void:
 					break
 		if struck:
 			t40_flying.erase(entry)
-			_detonate_grenade(Vector3(at.x, maxf(at.y, ProjectileFX.FLOOR_Y), at.z), node)
+			_detonate_grenade(Vector3(at.x, maxf(at.y, ProjectileFX.FLOOR_Y), at.z), node, int(entry.get("grade",1)))
 
 
 ## Shows the gun that sits in the rifle slot: the AK-47, the M4A1 with its T40, the heavy machine
@@ -2306,6 +2631,9 @@ func _show_rifle_model() -> void:
 	if wanted != Loadout.AR and not rifle_models.has(wanted):
 		var made: Node3D
 		match wanted:
+			Loadout.FLAME,Loadout.SWAT,Loadout.SCOUT:
+				made=CarrierGear.player_weapon(GUNS36.find_key(wanted))
+				holder.add_child(made)
 			Loadout.M4A1:
 				made = HeavyWeapons.m4a1()
 				holder.add_child(made)
@@ -2354,17 +2682,6 @@ func _uzi_frame(mocap: MocapHero, left: bool) -> Node3D:
 
 ## Picking up a rifle-slot bonus weapon: it replaces the gun in that slot, comes loaded and goes
 ## straight into the hands. The M4A1 brings T40 rounds with it.
-func _take_rifle(kind: int) -> void:
-	var gun: int = {CarrierGear.Kind.M4A1: Loadout.M4A1, CarrierGear.Kind.UZI: Loadout.DUAL_UZI, CarrierGear.Kind.HMG: Loadout.HEAVY_MG}[kind]
-	rifle_loadout = gun
-	has_rifle = true
-	ammo[gun] = _capacity(gun)
-	if gun == Loadout.M4A1:
-		t40_rounds += T40_PICKUP
-	_silence_bursts()
-	_set_weapon(1)
-
-
 # Rockets and barrels: kills walkers and animals in reach, hurts the player, throws props.
 func _explode(center: Vector3, radius: float, kind: int, look := -1.0) -> void:
 	if tower and center.slide(Vector3.UP).length_squared()<100.21:
@@ -2642,6 +2959,12 @@ func _projectile_impact(projectile: Projectile, enemy: Fighter, point: Vector3, 
 		share *= LEG_DAMAGE_SCALE
 	elif forearm or hit_region in [HitRegion.LEFT_UPPER_ARM, HitRegion.RIGHT_UPPER_ARM, HitRegion.LEFT_THIGH, HitRegion.RIGHT_THIGH]:
 		share *= ARM_DAMAGE_SCALE
+	if enemy.bonus!=0 and hit_region in [HitRegion.RIGHT_FOREARM,HitRegion.RIGHT_UPPER_ARM]:
+		_drop_carried36(enemy)
+		enemy.guard36=false
+	if enemy.guard36 and hit_region==HitRegion.TORSO and projectile.direction.dot(enemy.global_basis.z)>.25 and projectile.grade<3:
+		share*=.36
+		close_blast=false
 	var total := share + enemy.damage_remainder
 	var damage := floori(total + 0.000001)
 	enemy.damage_remainder = total - damage
@@ -3071,12 +3394,11 @@ func _spawn_enemy() -> void:
 	enemy.pose_phase = wave_spawned % 12
 	if enemy.zombie_rig != null:
 		enemy.zombie_rig.gait_style = random.randi_range(0,4)
-		# Carriers are picked among plain walkers, so the sprinter share of a wave is untouched.
-		if not officer and not enemy.sprinter:
-			carrier_wait -= 1
-		if not officer and not enemy.sprinter and carrier_wait <= 0:
-			carrier_wait = CARRIER_EVERY
-			_arm_carrier(enemy, CarrierGear.ORDER[carriers_spawned % CarrierGear.ORDER.size()])
+		if not officer and not enemy.sprinter and supply_clock36>=arsenal36.due and not is_instance_valid(carrier36):
+			var cargo:=_offer36()
+			if not cargo.is_empty() and cargo.source in [S.CARRIER,S.ELITE]:
+				_arm_carrier(enemy,cargo.kind,cargo.rank,cargo.source==S.ELITE)
+				if enemy.bonus!=0:arsenal36.confirm(supply_clock36)
 		enemy.leaper = wave >= 3 and enemy.sprinter and floori((wave_spawned+1)*Survival.composition(wave).y/float(maxi(1,wave_quota))) % 3 == 1
 		if enemy.leaper: enemy.zombie_rig.make_leaper()
 		if mode == "survival" and not officer and enemy.bonus == 0 and not enemy.leaper and not enemy.sprinter and random.randf() < Survival.giant_share(wave):
@@ -3377,10 +3699,12 @@ func _move_enemies(delta: float) -> void:
 				goal = senses.goal(self, enemy, here)
 			if echo_trail.active:
 				goal = echo_trail.goal(enemy.position, goal)
+			var lure:=supply36.lure(enemy) if supply36.busy() and enemy!=boss19.target else Vector3.INF
+			if lure.is_finite():goal=lure
 			if tactics and goal == here and wagon == null:
 				goal = _flank_goal(enemy, offset, distance, goal)
 			if glacier:
-				if distance>5. or not Glacier.inside(goal,.12) or not Glacier.clear(here,goal): goal=here
+				if (distance>5. and not lure.is_finite()) or not Glacier.inside(goal,.12) or not Glacier.clear(here,goal): goal=here
 				goal=Glacier.waypoint(enemy.position,goal)
 			elif tower:
 				goal = Tower.waypoint(enemy.position,Tower.step(here,goal))
@@ -3618,6 +3942,16 @@ func _damage_player(damage: int, paced := true, attacker: Fighter = null) -> voi
 			hud_fx.popup(player.global_position + Vector3.UP * 2.0, "BLOK", Color("#9fd8ff"), false)
 		immunity = 0.4
 		return
+	if loadout==Loadout.SWAT and is_instance_valid(attacker) and aim.dot(player.position.direction_to(attacker.position))>.25:
+		damage=maxi(1,roundi(damage*.45))
+	if armor36>0:
+		var absorbed:=mini(damage,armor36)
+		armor36-=absorbed
+		damage-=absorbed
+		if damage==0:
+			if paced:immunity=.5
+			if hud_fx!=null:hud_fx.popup(player.position+Vector3.UP*2.,"ZIRH −%d"%absorbed,Color("#b5dff4"),false)
+			return
 	if perks != null:
 		damage = maxi(1, roundi(damage * perks.damage_taken_scale()))
 		if perks.rank("adrenaline") > 0:
@@ -3654,7 +3988,14 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 		return
 	if not split and enemy.leaper and enemy.zombie_rig != null: enemy.zombie_rig.position.y = 0.0
 	enemies.erase(enemy)
+	var leader_down36:=enemy==boss19.target
 	boss19.defeated(self, enemy)
+	if leader_down36 and arsenal36.boss_down():
+		if _offer36().get("source",-1)==S.BOSS:
+			_spawn_bonus(arsenal36.pending.kind,enemy.position,null,3,"Lider")
+			arsenal36.confirm(supply_clock36)
+		else:
+			_show_feedback("Liderin R3 silahı ikmal sırasına alındı")
 	if enemies.is_empty():
 		cinema.try_closeup(self, enemy.position)
 	kill_count += 1
@@ -3678,10 +4019,7 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 		hud_fx.popup(enemy.global_position + Vector3.UP * 1.9 * enemy.bulk, tag % gained, Color("#ff7a52") if head or enemy.giant else HudFx.GOLD, head or enemy.giant or split)
 	if enemy.officer and not has_rifle and not is_instance_valid(rifle_drop):
 		_spawn_rifle(enemy.position, enemy.carried_rifle)
-	if enemy.bonus != 0:
-		_spawn_bonus(enemy.bonus, enemy.position, enemy.bonus_model)
-		enemy.bonus = 0
-		enemy.bonus_model = null
+	_drop_carried36(enemy)
 	var head_center := _head_target(enemy).origin if head else Vector3.INF
 	var corpse: Node3D
 	if split:
@@ -3771,6 +4109,7 @@ func _finish(victory: bool) -> void:
 	if ended:
 		return
 	ended = true
+	flame36.advance(1.0,false,Vector3.ZERO,Vector3.FORWARD,0.,1)
 	cinema.stop()
 	squad.close()
 	encounters19.clear()
@@ -3996,7 +4335,7 @@ func _set_weapon(index: int, profile := -1) -> void:
 		launcher.visible = index == 2
 		_show_loaded_round()
 		player.mocap.equip_rifle(index == 1)
-		_show_rifle_model()
+		if index!=1:_show_rifle_model()
 		if index == 2:
 			muzzle_marker = launcher.get_node(^"Muzzle")
 			return
@@ -4471,11 +4810,16 @@ func _update_hud() -> void:
 	if world != null:
 		world.set_vitality(player.hp / 100.0)
 	var weapon_name: String = LOADOUT_NAMES[loadout]
-	weapon_hud.text = weapon_name
+	if bool(legendary36.get(loadout,false)):weapon_name="★ "+weapon_name
+	armory_ui36.refresh(weapon_name,_gun_rank(loadout),_get_nearby36() if not _story_goal36() else {})
 	ammo_hud.text = "%02d / %02d" % [ammo[loadout], rocket_stock if loadout == Loadout.ROCKET else _capacity(loadout)]
+	if loadout==Loadout.FLAME:
+		ammo_hud.text="%d%% YAKIT"%roundi(100.*ammo[loadout]/_capacity(loadout))
 	if reload_delay > 0.0:
 		ammo_hud.text = "Doluyor"
 	grenade_hud.text = "  ·  ".join(PackedStringArray(([("BOMBA ×%d" % grenades)] if grenades > 0 else []) + ([("T40 ×%d" % t40_rounds)] if rifle_loadout == Loadout.M4A1 and has_rifle else [])))
+	if dragon_rounds36>0:grenade_hud.text+=(" · " if not grenade_hud.text.is_empty() else "")+"DB ×%d"%dragon_rounds36
+	if armor36>0:grenade_hud.text+=(" · " if not grenade_hud.text.is_empty() else "")+"ZIRH %d"%armor36
 	var interact_key := "A / Çarpı" if using_pad else "F"
 	if is_instance_valid(rifle_drop) and player.position.distance_to(rifle_drop.position) < 1.65:
 		goal_hud.text = "%s  ·  Otomatik tüfeği al" % interact_key
@@ -4672,7 +5016,7 @@ func _speed_scale() -> float:
 
 
 func _capacity(slot: int) -> int:
-	return perks.capacity(CAPACITY[slot]) if perks != null else int(CAPACITY[slot])
+	return _mag36(slot,_gun_rank(slot))
 
 
 # Experience, healing and burning corpses for one kill.

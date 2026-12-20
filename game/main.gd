@@ -899,7 +899,7 @@ func _brief(which: String, index: int) -> void:
 		_page("brief","BRASSFALL / HAYATTA KALMA", str(info.name))
 		_text(str(info.desc))
 		_text("En iyi 10 koşu bu cihazın skor tablosuna kaydedilir.", 17, GOLD)
-	_text("F / A silahı al veya hedefle etkileş · R / X doldur · Tab / Y silah değiştir · Esc / Menü duraklat", 15)
+	_text("F / A sandık aç veya silah değiştir · R / X doldur · Tab / Y silah seç · Esc / Menü duraklat", 15)
 	_text("Shift / LB ile koş. Fareyle nişan al. Tekerlek, + ve - tuşlarıyla adım adım yakınlaştır veya uzaklaştır. Kumandada sağ çubukla nişan alırken baş için RB, bacak için LT basılı tut.", 15)
 	_button("Başlat", _launch)
 	_button("Geri", _home)
