@@ -66,8 +66,8 @@ func setup(run: Node) -> void:
 	_hold_radius = 3.95 if run.map_id == "tower" else HOLD_RADIUS
 	if run.map_id == "glacier":
 		_hold_radius = 2.40
-		# Park beside the boarding marker with the tail along the right arm.
-		var axis: Vector3 = run.Glacier.sample(5.0).normalized()
+		# The northeast approach leaves room for the full rotor between the two ridges.
+		var axis := Vector3(0.6, 0.0, -0.8)
 		_landing_yaw = atan2(axis.x, axis.z)
 		_craft_offset = Vector3.UP.cross(axis) * 1.04 + Vector3.UP * CRAFT_OFFSET.y
 		_approach = axis * 19.0 + Vector3.UP * 11.0
@@ -106,7 +106,7 @@ func _landing_clear(run: Node, point: Vector3) -> bool:
 		tail = Vector3.BACK.rotated(Vector3.UP, _landing_yaw) * 4.8
 		if not point.is_zero_approx() or not run.Glacier.inside(point, _hold_radius):
 			return false
-		return run.Glacier.inside(fuselage, 1.1) and run.Glacier.clear(fuselage, fuselage + tail)
+		return run.Glacier.inside(fuselage, 4.5) and run.Glacier.inside(fuselage + tail, 1.15) and run.Glacier.clear(fuselage, fuselage + tail)
 	if run.map_id == "tower":
 		# The outer rotor tips can overhang the parapet. The inner tips must
 		# stay clear of the central wall, and both skids remain on the balcony.
@@ -144,23 +144,14 @@ func _site(run: Node, distance: float, avoid := Vector3.INF, for_landing := fals
 	if run.map_id == "glacier":
 		if for_landing:
 			if not _landing_clear(run, Vector3.ZERO):
-				# Leave extra clearance along the inner edge of a sharp bend.
 				_craft_offset = Vector3.UP * CRAFT_OFFSET.y
 			return Vector3.ZERO
-		# Keep tasks and the optional SOS on the ice. Work in road metres so
-		# rounding a bend never puts the next objective on a ridge.
-		var start: float = run.Glacier.station(origin)
-		var turn := 1.0 if angle < PI else -1.0
 		var reach := distance * _rng.randf_range(0.88, 1.12)
-		for scale in [1.0, 0.8, 0.65]:
-			for side in [turn, -turn]:
-				var s := start + reach * float(scale) * float(side)
-				if absf(s) > 19.0:
-					continue
-				var goal: Vector3 = run.Glacier.sample(s)
-				if goal.distance_squared_to(avoid) > 16.0 and run.can_reach_pickup(goal):
-					return goal
-		return Vector3.INF if avoid.is_finite() else origin
+		var goal: Vector3 = run.Glacier.open_spot(origin, reach, angle, 0.8, avoid)
+		if goal.is_finite() or avoid.is_finite():
+			return goal
+		# The central clearing is always reachable for a mandatory task.
+		return Vector3.ZERO
 	if run.map_id == "tower":
 		# Follow the arc in either direction. Avoid placing a marker across
 		# the solid center or on the outer lip, even when starting at a rail.
@@ -255,7 +246,7 @@ func _together() -> bool:
 
 
 func _near(run: Node, point: Vector3) -> bool:
-	return point.is_finite() and run.player.position.distance_squared_to(point) <= REACH * REACH
+	return point.is_finite() and run.player.position.distance_squared_to(point) <= REACH * REACH and (run.map_id != "glacier" or run.Glacier.clear(run.player.position, point))
 
 
 func interact(run: Node) -> bool:
@@ -353,9 +344,9 @@ func update_hud(run: Node) -> void:
 		bearing = run.player.position.signed_angle_to(target, Vector3.UP)
 		if absf(bearing) > 1.08:
 			distance = absf(bearing) * TOWER_LANE
-	elif run.map_id == "glacier" and distance > 3.5 and not run.Glacier.clear(run.player.position, target):
+	elif run.map_id == "glacier" and not run.Glacier.clear(run.player.position, target):
 		turn = run.Glacier.waypoint(run.player.position, target)
-		distance = maxf(distance, absf(run.Glacier.station(target) - run.Glacier.station(run.player.position)))
+		distance = run.Glacier.distance(run.player.position, target)
 	var key := "A / Çarpı" if run.using_pad else "F"
 	if not run.using_pad and InputMap.has_action(&"interact"):
 		for event in InputMap.action_get_events(&"interact"):
@@ -399,7 +390,7 @@ func update_hud(run: Node) -> void:
 	if absf(bearing) > 1.08:
 		offset = Vector2(signf(bearing) * size.x, 0.0)
 	elif turn.is_finite():
-		# Point along the road when the direct line to the objective hits rock.
+		# Lead around the mountain even when the marker itself is on screen.
 		var origin: Vector2 = run.camera.unproject_position(run.player.position)
 		var next: Vector2 = run.camera.unproject_position(turn)
 		offset = origin.direction_to(next) * size.length()

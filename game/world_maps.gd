@@ -44,10 +44,10 @@ const MAPS := [
 	},
 	{
 		"id": "glacier", "name": "Buzul Geçidi", "tag": "BUZUL VADİSİ  ·  ARENA",
-		"desc": "İki buzul vadisinin birleştiği geçidi savun. Sürüler yalnızca sağ ve soldaki karlı yollardan geliyor.",
+		"desc": "Üç dağın arasındaki buz düzlüğünde savaş. Sürüleri dar geçitlere çek veya açık arazide etraflarından dolaş.",
 		"endless": false, "accent": Color("#9be3ff"), "sky": Color("#678caa"),
 		"ground": [Color("#213959"), Color("#e0f2fc"), Color("#6ba8c5")],
-		"threat": "İki cephe", "light": "Kış güneşi", "area": "Geçit",
+		"threat": "İki cephe", "light": "Kış güneşi", "area": "Havza",
 		"preview": "res://game/art/glacier31.jpg",
 	},
 ]

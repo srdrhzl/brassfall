@@ -10,6 +10,7 @@ uniform sampler2D cracks : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D lake : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D sastrugi : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D horizon : repeat_disable, filter_linear_mipmap;
+uniform vec2 track_origin;
 uniform sampler2D impressions: hint_default_black, repeat_disable, filter_linear;
 uniform bool high = true;
 uniform vec2 lights[5];
@@ -40,8 +41,8 @@ void fragment(){
 	vec4 strata=texture(slate,rock_uv+rough.ar*.063,-.27);
 	float drift=texture(crust,u*.062+vec2(.47,.19)).a;
 	float cave=clamp(UV2.x,.21,1.);
-	// Same projection as the gameplay camera, 1.56 cm per texel.
-	vec2 screen_plane=vec2((pos.x+32.)/64.,(.8*pos.z-.6*pos.y+30.)/40.);
+	// Same projection as the gameplay camera, 2.08 cm per texel.
+	vec2 screen_plane=vec2(pos.x+48.,.8*pos.z-.6*pos.y+50.)*.01;
 	float ao=texture(horizon,screen_plane,-.1).r;
 	cave*=1.-.553*ao;
 	float variation=clamp(UV2.y,0.,1.);
@@ -70,7 +71,16 @@ void fragment(){
 	// Wind has swept loose snow out of the windward reach of the stream.
 	float granular=frost*.34+.13*ridges+.10*detail.a+.09*rime.a+.22*veil.a+.12*flutes.a;
 	float snowline=granular+(variation-.5)*.074+.218*wet-.136*(1.-smoothstep(.42,2.16,length(pos.xz*vec2(.68,1.05))));
-	float blown=smoothstep(.52,.624,snowline);
+	float leeward = texture(sastrugi,turn*u*.018+vec2(.12,.61)).a;
+	snowline+=.168*(leeward-.49)+.071*(ridges-.50);
+	// Long gusts scour the broad sheets and pile snow in sheltered streaks.
+	vec2 flow=turn*u;
+	float plume_field=texture(sastrugi,flow*vec2(.009,.027)+vec2(.33,.72)+.035*veil.aa).a;
+	float shelter=smoothstep(.316,.72,.61*plume_field+.39*leeward);
+	float stretch=sin(.34*flow.y+.054*flow.x+.63*sin(.24*flow.x)+1.27*leeward);
+	float fetch=(shelter-.46)*.228+stretch*.041;
+	snowline+=fetch;
+	float blown=smoothstep(.515,.621,snowline);
 	float clear_ice=piste*(1.-blown);
 	cover=mix(cover,1.-clear_ice,piste);
 	float mineral=clamp(1.+(rough.r-.33)*2.3+(strata.r-.33)*1.91+(strata.a-.49)*.58,.36,1.64);
@@ -96,11 +106,11 @@ void fragment(){
 	// A buried pressure plane, a layer of air bubbles, and a broken upper crust.
 	// The two sides of a fault have opposite values and a soft blue cast at depth.
 	vec2 waviness=.005*flutes.aa+.011*vec2(drift,veil.a)+.007*sin(u*.44);
-	vec2 sheet=pos.xz*.0625+waviness;
+	vec2 sheet=pos.xz*.0625+waviness+.049*sin(vec2(.19,.24)*flow)+.061*vec2(plume_field,leeward);
 	vec2 trap=texture(lake,sheet,-.21).rg;
 	vec2 low=texture(lake,turn*sheet*.824+vec2(.474,.632),.38).rg;
 	float edge=texture(lake,sheet+vec2(-.0017,.0024),.48).r;
-	float haze=smoothstep(.292,.589,granular+.074*(flutes.b-.48));
+	float haze=smoothstep(.292,.589,granular+.074*(flutes.b-.48)+.63*fetch);
 	vec3 polish=mix(vec3(.025,.109,.149),vec3(.35,.528,.582),haze);
 	polish+=vec3(.032,.071,.062)*(veil.a-.42);
 	polish*=.95+.23*(strata.a-.41)+.34*(rime.a-.44);
@@ -125,7 +135,7 @@ void fragment(){
 	vec2 slope=mix(stone,soft,cover);
 	slope=mix(slope,(frozen+ridge_n)*.56+(bedrock.rg-.5)*.47,glacier*(1.-cover));
 	slope=mix(slope,(frozen+ridge_n)*.137+(flutes.rg-.5)*.107+vec2(.085,-.13)*(edge-trap.r),clear_ice);
-	vec2 trackUV=pos.xz*(24./1024.)+.5;
+	vec2 trackUV=(pos.xz-track_origin)*(24./1024.)+.5;
 	float mark=texture(impressions,trackUV).r*piste;
 	if(high && piste>.05){
 		float left=texture(impressions,trackUV-vec2(.001,0.)).r*piste;

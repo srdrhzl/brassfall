@@ -2,13 +2,6 @@ extends RefCounted
 ## The ice bed sheds powder close to the surface. The second layer falls from
 ## above the cliffs. Both layers animate entirely on the GPU, including in menus.
 const AIR := preload("res://game/ice_air30.gdshader")
-const BANKS := [
-	Vector2(-17.,-33.),Vector2(-16.6,-25.),Vector2(-14.5,-20.),
-	Vector2(-10.8,-16.8),Vector2(-8.2,-12.9),Vector2(-6.7,-8.),
-	Vector2(-4.3,-3.3),Vector2(-.7,-.3),Vector2(2.6,-3.8),
-	Vector2(5.3,-8.7),Vector2(9.7,-11.5),Vector2(13.6,-14.4),
-	Vector2(19.,-18.6),Vector2(24.,-21.4),Vector2(30.,-24.2),
-	Vector2(36.3,-25.6),Vector2(41.,-28.)]
 static var _layers: Dictionary = {}
 
 static func _field(powder:bool, quality:int) -> MultiMesh:
@@ -26,18 +19,12 @@ static func _field(powder:bool, quality:int) -> MultiMesh:
 	field.transform_format = MultiMesh.TRANSFORM_3D
 	field.use_custom_data = true
 	field.mesh = card
-	field.instance_count = [0,17,34][quality] if powder else [880,1690,2740][quality]
+	field.instance_count = [0,43,91][quality] if powder else [1910,3510,5470][quality]
 	for i in field.instance_count:
-		var site:Vector3
-		if powder:
-			# Stagger two unrelated gusts on opposite shoulders of each bend.
-			var bed:Vector2 = BANKS[i % BANKS.size()]
-			site = Vector3(bed.x+rng.randf_range(-2.2,1.3),0.,bed.y+rng.randf_range(-1.8,1.8))
-		else:
-			site = Vector3(rng.randf_range(-44.,53.),0.,rng.randf_range(-50.,26.))
+		var site:=Vector3(rng.randf_range(-52.,55.),0.,rng.randf_range(-66.,64.))
 		field.set_instance_transform(i,Transform3D(Basis.IDENTITY,site))
 		field.set_instance_custom_data(i, Color(rng.randf(),rng.randf(),rng.randf(),rng.randf()))
-	field.custom_aabb = AABB(Vector3(-59.,-1.,-55.),Vector3(130.,17.,87.))
+	field.custom_aabb = AABB(Vector3(-68.,-1.,-72.),Vector3(144.,17.,148.))
 	_layers[key] = field
 	return field
 

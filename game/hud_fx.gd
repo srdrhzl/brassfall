@@ -16,6 +16,7 @@ const XP_WIDTH := 260.0
 const XP_Y := 72.0
 
 var run: Node3D
+var relief: ShaderMaterial
 var font: Font
 var title_font: Font
 var accent := GOLD
@@ -95,6 +96,8 @@ func setup(owner_run: Node3D, map_accent: Color) -> void:
 	accent = map_accent
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if owner_run.get("glacier")==true:
+		relief=owner_run.Glacier.terrain_radar(self,RADAR_RADIUS,RADAR_RANGE)
 	var system := SystemFont.new()
 	system.font_names = PackedStringArray(["Bahnschrift", "Segoe UI", "Arial", "Sans-Serif"])
 	system.font_weight = 600
@@ -473,6 +476,8 @@ func _draw_radar() -> void:
 	var right := camera.global_basis.x
 	var down := Vector3(camera.global_basis.z.x, 0, camera.global_basis.z.z).normalized()
 	var origin: Vector3 = run.player.global_position
+	if relief!=null:
+		relief.set_shader_parameter("origin",Vector2(origin.x,origin.z))
 	var unit := RADAR_RADIUS / RADAR_RANGE
 	var props: Array = run.props.props
 	for body: Node3D in props:

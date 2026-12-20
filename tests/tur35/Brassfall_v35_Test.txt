@@ -1,0 +1,52 @@
+BRASSFALL  /  v35.0  /  20 Aralık 2026
+Zirve Kulesi · Koşarken geriye ateş
+
+SONUÇ
+Aynı sekiz denemede zeminin altında hedef seçen atış sayısı
+234’ten sıfıra düştü. Yere çarpan mermi sayısı 207’den sıfıra indi.
+Düşmana isabet sayısı 73’ten 237’ye çıktı.
+
+NEDEN
+Önceki kontrol yalnızca ekranda görünen yönü ölçüyordu. Kamera ile
+imleç arasındaki ışın yürüyüş yolundan geçip kulenin zeminin altında
+kalan kısmını seçebiliyordu. Bu yüzden atış ekranda doğru yöne
+bakarken gerçekte aşağıya sapıyordu. v35 hedefin derinliğini ve
+ateş anındaki namlu konumunu hesaba katıyor.
+
+TEST
+Her iki Windows paketinde de aynı başlangıç konumları kullanıldı.
+Kule çevresinde dört yerleşim, her biri için iki koşu yönü denendi.
+Her denemede 11 hareketli düşman vardı. Test boyunca düşmanların
+sahnede kalması için canları yükseltildi. Shift ve A veya D basılıyken
+fare arkada sabit tutuldu. Sol tuşla her denemede 35 atış yapıldı.
+
+                        Zemin altı       Yere çarpma       İsabet
+Deneme     Koşu          v34   v35         v34   v35       v34   v35
+1          Shift+A        26     0          23     0        12    35
+1          Shift+D        27     0          24     0        11    35
+2          Shift+A        32     0          28     0         7    31
+2          Shift+D        34     0          31     0         4    19
+3          Shift+A        28     0          23     0        12    26
+3          Shift+D        28     0          24     0        11    24
+4          Shift+A        29     0          27     0         8    35
+4          Shift+D        30     0          27     0         8    32
+Toplam                   234     0         207     0        73   237
+
+Zemin altı, seçilen hedefin yol yüzeyinin bir santimetreden fazla
+altında kalmasıdır. İsabet sayısı düşmanlara kaydedilen vuruşları
+gösterir. İmleç yönünde ateş etmek her atışın düşmana isabet edeceği
+anlamına gelmez. Sonuçlar bu otomatik test koşullarına aittir.
+
+EK KONTROLLER
+• Doğrudan gövdeye nişan alınan 40 atışın tamamı isabet etti.
+• Bilerek kuleye yöneltilen 10 atışın tamamını duvar durdurdu.
+  Duvarın arkasındaki hedef hasar almadı.
+• Ayrı bir koşu testinde 238 atışın hiçbiri zeminin altını hedeflemedi.
+• Altı saniyelik video, karşılaştırma için ayrıca kaydedilen iki kısa
+  koşuyu gösterir. Yukarıdaki 280 atışlık testin tamamını içermez.
+
+PAKET
+Brassfall_v35.zip içindeki Brassfall_v35.exe
+387.422.808 bayt · SHA-256
+F6D491BF7FA333E32DF8594CC6A202982362CFF81FEC545A75EA6CFAFA2790CA
+

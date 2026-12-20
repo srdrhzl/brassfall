@@ -15,7 +15,7 @@ const INFO := {
 	"citadel": ["Avludaki ilk yardım çantasını al", "İLK YARDIM", MINT],
 	"oasis": ["Vahadaki ilk yardım çantasına ulaş", "İLK YARDIM", MINT],
 	"tower": ["Kule balkonundaki ilk yardım çantasına ulaş", "İLK YARDIM", MINT],
-	"glacier": ["Buzul yolundaki ilk yardım çantasına ulaş", "İLK YARDIM", MINT],
+	"glacier": ["Buzuldaki ilk yardım çantasına ulaş", "İLK YARDIM", MINT],
 }
 
 var active := false
@@ -86,16 +86,7 @@ func blocks(point: Vector3) -> bool:
 func _site(run) -> Vector3:
 	var here: Vector3 = run.player.position
 	if kind == "glacier":
-		# Follow the track instead of aiming across a bend in the valley.
-		var start: float = run.Glacier.station(here)
-		var direction := 1.0 if run.wave % 2 else -1.0
-		for offset in [6.5, -6.5, 4.2, -4.2]:
-			var s := start + direction * float(offset)
-			if absf(s) <= 19.0:
-				var point: Vector3 = run.Glacier.sample(s)
-				if run.can_reach_pickup(point):
-					return point
-		return Vector3.INF
+		return run.Glacier.open_spot(here, 6.5, run.random.randf_range(0.0, TAU))
 	if kind == "classic":
 		# The arena pickup check stops at -35.5, seven metres before the sea.
 		# Keep the signal on land and guide the player to it from across camp.
@@ -300,6 +291,10 @@ func _begin(run) -> void:
 func _guide(run) -> void:
 	var remaining := ceili(_limit - _age)
 	var dist: float = run.player.position.distance_to(site)
+	var turn := Vector3.INF
+	if kind == "glacier" and not run.Glacier.clear(run.player.position, site):
+		turn = run.Glacier.waypoint(run.player.position, site)
+		dist = run.Glacier.distance(run.player.position, site)
 	var action := ""
 	if dist <= REACH and _ready_to_use():
 		action = "[A] " if run.using_pad else "[F] "
@@ -319,6 +314,10 @@ func _guide(run) -> void:
 		if absf(angle) > 1.08:
 			offset = Vector2(signf(angle) * bounds.x, 0.0)
 			dist = absf(angle) * 14.7
+	elif turn.is_finite():
+		var origin: Vector2 = run.camera.unproject_position(run.player.position)
+		var next: Vector2 = run.camera.unproject_position(turn)
+		offset = origin.direction_to(next) * bounds.length()
 	var ratio := maxf(absf(offset.x) / maxf(1.0, safe.x), absf(offset.y) / maxf(1.0, safe.y))
 	_arrow.visible = ratio > 1.0
 	_tag.visible = not _arrow.visible

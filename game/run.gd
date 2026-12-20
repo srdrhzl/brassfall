@@ -1177,72 +1177,32 @@ func _cursor_aim_point(point: Vector2, muzzle_height: float, aim_along_path := f
 	if not beast.is_empty():
 		nearest = beast.t
 		midpoint = (float(beast.t) + float(beast.exit)) * 0.5
-	var pick := PhysicsRayQueryParameters3D.create(origin, origin + ray * camera.far, ProjectileSurfaces.LAYER)
+	# The deck is a mathematical plane. Picking past it would select the
+	# buried tower cylinder, even for an unobstructed shot along the walkway.
+	var limit_y := camera.far
+	if ray.y < -0.0001:
+		limit_y = clampf((ProjectileFX.FLOOR_Y - origin.y) / ray.y, 0.0, camera.far)
+	if tower and aim_along_path:
+		# The keep still stops bullets in _surface_contact. Its visible base
+		# can also be behind a clear, tangential shot at shoulder height.
+		# Resolve direct hits now and defer path assistance until the shot.
+		if nearest < limit_y:
+			var direct := origin + ray * minf(midpoint, limit_y)
+			if Tower.clear(player.global_position, direct):
+				return direct
+		aiming_at_empty_space = true
+		return origin + ray * ((muzzle_height - origin.y) / ray.y)
+	var pick := PhysicsRayQueryParameters3D.create(origin, origin + ray * limit_y, ProjectileSurfaces.LAYER)
 	var surface := get_world_3d().direct_space_state.intersect_ray(pick)
 	if not surface.is_empty() and origin.distance_to(surface.position) < nearest:
 		return Vector3(surface.position) - Vector3(surface.normal) * 0.06
-	if nearest < INF:
-		return origin + ray * midpoint
+	if nearest < limit_y:
+		return origin + ray * minf(midpoint, limit_y)
 	if aim_along_path:
 		var muzzle := _weapon_muzzle()
 		var level := origin + ray * ((muzzle.y-origin.y) / ray.y)
-		var pixel_start := camera.unproject_position(muzzle)
-		var screen_axis := pixel_start.direction_to(point)
-		var nearest_hit := INF
-		var intercept := Vector3.INF
-		var reach := ARENA.length() * 2.1
-		# Orthographic projection keeps these pixel lengths identical for every actor.
-		var pixel_unit := pixel_start.distance_to(camera.unproject_position(muzzle+camera.global_basis.x.normalized()))
-		var screen_margin := pixel_unit*2.5
-		var foot_margin := pixel_unit*0.52
-		var reach_squared := (reach + 2.0) * (reach + 2.0)
-		if not screen_axis.is_zero_approx():
-			for enemy in enemies:
-				if (glacier and not Glacier.clear(player.position,enemy.position)) or (tower and not Tower.clear(player.position,enemy.position)): continue
-				if muzzle.distance_squared_to(enemy.global_position) > reach_squared:
-					continue
-				if is_finite(nearest_hit):
-					var limit:=nearest_hit+3.5*enemy.bulk
-					if muzzle.distance_squared_to(enemy.global_position+Vector3.UP)>limit*limit:continue
-				var rough := camera.unproject_position(enemy.position+Vector3.UP)
-				var projected := rough-pixel_start
-				
-				if projected.dot(screen_axis)<-screen_margin or absf(projected.cross(screen_axis))>screen_margin: continue
-				var center := _hit_center(enemy)
-				
-				var feet_pixel := camera.unproject_position(enemy.global_position)
-				
-				# A dot immediately in front of the feet belongs to this silhouette.
-				# Aim inside its torso without snapping to distant off-axis actors.
-				if point.distance_to(feet_pixel) <= foot_margin and (feet_pixel-pixel_start).dot(screen_axis) > 0.0:
-					var toward_body := muzzle.direction_to(center)
-					var body_hit := _shot_interval(muzzle, toward_body, enemy)
-					if body_hit.x < minf(nearest_hit, reach):
-						nearest_hit = body_hit.x
-						intercept = center
-				var center_pixel := camera.unproject_position(center)
-				var relative := center_pixel - pixel_start
-				var radius := foot_margin + center_pixel.distance_to(feet_pixel)
-				if relative.dot(screen_axis) < -radius or absf(relative.cross(screen_axis)) > radius:
-					continue
-				if enemy.zombie_rig!=null:enemy.zombie_rig.begin_probe()
-				for anchor in [center, _head_target(enemy).origin, enemy.global_position + Vector3.UP * 0.24]:
-					var along := (camera.unproject_position(anchor)-pixel_start).dot(screen_axis)
-					if along <= 0.0:
-						continue
-					var pixel := pixel_start + screen_axis * along
-					var sample_origin := camera.project_ray_origin(pixel)
-					var sample_ray := ray if camera.projection == Camera3D.PROJECTION_ORTHOGONAL else camera.project_ray_normal(pixel)
-					var interval := _shot_interval(sample_origin, sample_ray, enemy)
-					if not is_finite(interval.x):
-						continue
-					var hit := sample_origin + sample_ray * (interval.x + interval.y) * 0.5
-					var entry := _shot_interval(muzzle, muzzle.direction_to(hit), enemy).x
-					if entry < minf(nearest_hit, reach):
-						nearest_hit = entry
-						intercept = hit
-				if enemy.zombie_rig!=null:enemy.zombie_rig.probing=false
-			if intercept.is_finite():
+		var intercept := _path_intercept(muzzle, point, ray)
+		if intercept.is_finite():
 				return intercept
 		aiming_at_empty_space = true
 		return level
@@ -1250,6 +1210,70 @@ func _cursor_aim_point(point: Vector2, muzzle_height: float, aim_along_path := f
 	if intersection is Vector3:
 		return intersection
 	return player.global_position + aim * 3.5 + Vector3.UP * BULLET_HEIGHT
+
+
+# Pick a depth on the screen line between the firing hand and the pointer.
+func _path_intercept(muzzle: Vector3, point: Vector2, ray: Vector3) -> Vector3:
+	var pixel_start := camera.unproject_position(muzzle)
+	var screen_axis := pixel_start.direction_to(point)
+	var nearest_hit := INF
+	var intercept := Vector3.INF
+	var reach := ARENA.length() * 2.1
+	# Orthographic projection keeps these pixel lengths identical for every actor.
+	var pixel_unit := pixel_start.distance_to(camera.unproject_position(muzzle+camera.global_basis.x.normalized()))
+	var screen_margin := pixel_unit*2.5
+	var foot_margin := pixel_unit*0.52
+	var reach_squared := (reach + 2.0) * (reach + 2.0)
+	if not screen_axis.is_zero_approx():
+		for enemy in enemies:
+			if (glacier and not Glacier.clear(player.position,enemy.position)) or (tower and not Tower.clear(player.position,enemy.position)): continue
+			if muzzle.distance_squared_to(enemy.global_position) > reach_squared:
+				continue
+			if is_finite(nearest_hit):
+				var limit:=nearest_hit+3.5*enemy.bulk
+				if muzzle.distance_squared_to(enemy.global_position+Vector3.UP)>limit*limit:continue
+			var rough := camera.unproject_position(enemy.position+Vector3.UP)
+			var projected := rough-pixel_start
+
+			if projected.dot(screen_axis)<-screen_margin or absf(projected.cross(screen_axis))>screen_margin: continue
+			var center := _hit_center(enemy)
+
+			var feet_pixel := camera.unproject_position(enemy.global_position)
+
+			# A dot immediately in front of the feet belongs to this silhouette.
+			# Aim inside its torso without snapping to distant off-axis actors.
+			if not tower and point.distance_to(feet_pixel) <= foot_margin and (feet_pixel-pixel_start).dot(screen_axis) > 0.0:
+				var toward_body := muzzle.direction_to(center)
+				var body_hit := _shot_interval(muzzle, toward_body, enemy)
+				if body_hit.x < minf(nearest_hit, reach):
+					nearest_hit = body_hit.x
+					intercept = center
+			var center_pixel := camera.unproject_position(center)
+			var relative := center_pixel - pixel_start
+			var radius := foot_margin + center_pixel.distance_to(feet_pixel)
+			if relative.dot(screen_axis) < -radius or absf(relative.cross(screen_axis)) > radius:
+				continue
+			if enemy.zombie_rig!=null:enemy.zombie_rig.begin_probe()
+			for anchor in [center, _head_target(enemy).origin, enemy.global_position + Vector3.UP * 0.24]:
+				var along := (camera.unproject_position(anchor)-pixel_start).dot(screen_axis)
+				if along <= 0.0:
+					continue
+				var pixel := pixel_start + screen_axis * along
+				var sample_origin := camera.project_ray_origin(pixel)
+				var sample_ray := ray if camera.projection == Camera3D.PROJECTION_ORTHOGONAL else camera.project_ray_normal(pixel)
+				var interval := _shot_interval(sample_origin, sample_ray, enemy)
+				if not is_finite(interval.x):
+					continue
+				var hit := sample_origin + sample_ray * (interval.x + interval.y) * 0.5
+				if tower and (hit.y <= ProjectileFX.FLOOR_Y or not Tower.clear(muzzle, hit)):
+					continue
+				var entry := _shot_interval(muzzle, muzzle.direction_to(hit), enemy).x
+				if entry < minf(nearest_hit, reach):
+					nearest_hit = entry
+					intercept = hit
+			if enemy.zombie_rig!=null:enemy.zombie_rig.probing=false
+
+	return intercept
 
 
 func _directional_aim_point(muzzle_height: float) -> Vector3:
@@ -1349,7 +1373,7 @@ func _slide_by_wagon(start: Vector3, goal: Vector3, clearance: float) -> Vector3
 ## A short straight walk must reach the pickup before it disappears. Test only
 ## when a token spawns, using the same clearance and obstacles as player movement.
 func can_reach_pickup(goal: Vector3) -> bool:
-	if glacier: return Glacier.inside(goal) and absf(Glacier.station(goal)) <= Glacier.LIMIT+.0001
+	if glacier: return Glacier.inside(goal) and Glacier.clear(player.position,goal)
 	if tower and not Tower.inside(goal): return false
 	if court != null and not court.inside(goal): return false
 	if grove and not Grove.inside(goal):
@@ -1513,7 +1537,7 @@ func _fire() -> void:
 		var target := weapon_target
 		if aiming_at_empty_space:
 			# The running pose changes muzzle height after the frame's cursor pick.
-			# Reproject the same pixel without a second crowd scan.
+			# Reproject the same pixel from the current hand.
 			var pixel := camera.unproject_position(target)
 			var origin := camera.project_ray_origin(pixel)
 			var ray := camera.project_ray_normal(pixel)
@@ -1521,6 +1545,13 @@ func _fire() -> void:
 		# A close target can be between the chest and the barrel tip.
 		if (target - muzzle).dot(aim) < 0.0 and (target - player.global_position).dot(aim) >= 0.0:
 			muzzle = Vector3(player.global_position.x, muzzle.y, player.global_position.z)
+		if tower and aiming_at_empty_space and not enemies.is_empty():
+			# A moving shoulder shifts the projected start, especially on a
+			# rotation or with two Uzis. Only adjust depth on the final line.
+			var cursor := camera.unproject_position(target)
+			var hit := _path_intercept(muzzle, cursor, camera.project_ray_normal(cursor))
+			if hit.is_finite():
+				target = hit
 		shot_direction = muzzle.direction_to(target)
 		if shot_direction.is_zero_approx():
 			shot_direction = aim
@@ -1608,9 +1639,9 @@ func _weapon_muzzle() -> Vector3:
 
 
 func _shot_origin(tip: Vector3) -> Vector3:
-	# An extended barrel can overlap the inner tower wall. Start on the player's
+	# An extended barrel can overlap a wall or mountain. Start on the player's
 	# side and let the normal sweep resolve any wall between us and the target.
-	if tower and not Tower.clear(player.global_position, tip):
+	if (tower and not Tower.clear(player.global_position, tip)) or (glacier and not Glacier.clear(player.global_position, tip)):
 		return Vector3(player.global_position.x, tip.y, player.global_position.z)
 	return tip
 
@@ -1650,8 +1681,12 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 	projectile.loadout = loadout
 	projectile.position = muzzle
 	projectile.segment_origin = muzzle
-	projectile.anchor = muzzle_marker
-	projectile.anchor_time = GunVfx.FLASH_FOLLOW
+	# A rotating camera and a backpedalling gun must not pull a fired
+	# tracer off its original line (especially after the round has stopped).
+	var follow_tip := not (tower and aiming_at_cursor)
+	if follow_tip:
+		projectile.anchor = muzzle_marker
+		projectile.anchor_time = GunVfx.FLASH_FOLLOW
 	projectile.direction = direction
 	projectile.reach = ARENA.length() * 2.1
 	projectile.speed = PELLET_GAME_SPEED if _is_shotgun(loadout) else projectile.reach / TRIAL_FLIGHT_SECONDS
@@ -1677,8 +1712,9 @@ func _launch_projectile(muzzle: Vector3, direction: Vector3, rifle: bool, index:
 		projectile.burst_distance = 0.0
 	if projectile.dragon or not rifle or index == 0:
 		projectile.tracer = projectile_fx.add_tracer(muzzle, false, index == 0, projectile.dragon, float(salvo+index*7))
-		projectile.tracer.anchor = muzzle_marker
-		projectile.tracer.anchor_left = GunVfx.FLASH_FOLLOW
+		if follow_tip:
+			projectile.tracer.anchor = muzzle_marker
+			projectile.tracer.anchor_left = GunVfx.FLASH_FOLLOW
 		if not projectile.dragon and (_is_shotgun(loadout) or _is_rifle(loadout)):
 			projectile.tracer.max_tail = PELLET_TRACE_LENGTH
 		if index == 0 and not (_is_shotgun(loadout) or _is_rifle(loadout)):
@@ -2139,7 +2175,7 @@ func _process_thrown(delta: float) -> void:
 		var velocity: Vector3 = entry.velocity
 		velocity.y -= GRENADE_GRAVITY * delta
 		var at := node.global_position + velocity * delta
-		if (glacier and not Glacier.inside(at,-.7)) or (tower and not Tower.clear(node.global_position,at)):
+		if (glacier and not Glacier.clear(node.global_position,at)) or (tower and not Tower.clear(node.global_position,at)):
 			var n := at.slide(Vector3.UP).normalized()
 			at = n*10.08+Vector3.UP*at.y
 			if velocity.dot(n)<0.: velocity = velocity.bounce(n)*.59
@@ -2247,7 +2283,7 @@ func _process_t40(delta: float) -> void:
 		if entry.wisp > 0.03:
 			entry.wisp = 0.0
 			rocket_fx.fuse_wisp(at, 0.9)
-		var struck: bool = (glacier and not Glacier.inside(at,-.7)) or (tower and not Tower.clear(from,at)) or at.y <= ProjectileFX.FLOOR_Y + 0.05 or float(entry.age) > 3.0
+		var struck: bool = (glacier and not Glacier.clear(from,at)) or (tower and not Tower.clear(from,at)) or at.y <= ProjectileFX.FLOOR_Y + 0.05 or float(entry.age) > 3.0
 		if not struck and float(entry.age) > 0.05:
 			for enemy: Fighter in enemies:
 				var body := enemy.global_position
@@ -2397,13 +2433,18 @@ func _surface_contact(start: Vector3, direction: Vector3, step: float) -> Dictio
 	if step <= 0.0:
 		return contact
 	if glacier:
-		# Resolve the rock wall with the same surveyed boundaries. A small
-		# shoulder leaves space for outstretched weapons and muzzle movement.
-		var count:=maxi(1,ceili(step/.65))
-		for i in count:
-			var at:=start+direction*(step*float(i+1)/count)
-			if not Glacier.inside(at,-.92):
-				return {"position":at,"normal":-direction,"surface":&"stone"}
+		# Use the same exact segment test as movement. Only the final segment
+		# against a mountain needs refinement for impact placement.
+		if not Glacier.clear(start,start+direction*step):
+			var lo := 0.0
+			var hi := step
+			for i in 11:
+				var mid := (lo+hi)*.5
+				if Glacier.clear(start,start+direction*mid):
+					lo=mid
+				else:
+					hi=mid
+			return {"position":start+direction*lo,"normal":-direction,"surface":&"stone"}
 		return contact
 	var ray := PhysicsRayQueryParameters3D.create(start, start + direction * step, ProjectileSurfaces.LAYER)
 	var hit := get_world_3d().direct_space_state.intersect_ray(ray)

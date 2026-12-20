@@ -23,6 +23,7 @@ class Gait:
 # Built once for all runs, never computed per pixel during movement.
 static var _sheet: Image
 static var _mask: Image
+var _origin := Vector2.ZERO
 var _front: Image
 var _back: Image
 var _surface: ImageTexture
@@ -101,14 +102,14 @@ func _setup(mat: ShaderMaterial) -> void:
 func _draw(target: Image, slot: int, level: int) -> void:
 	var shape := _profile[slot]
 	var src := Rect2i((shape%HEADINGS)*TILE,(floori(float(shape)/HEADINGS)*LEVELS+level)*TILE,TILE,TILE)
-	target.blit_rect_mask(_sheet,_mask,src,Vector2i(_cell[slot]))
+	target.blit_rect_mask(_sheet,_mask,src,Vector2i(_cell[slot] - _origin*PPM))
 
 func _stamp(where: Vector2, forward: Vector2, kind: int) -> void:
-	var pixel := (where*PPM+Vector2.ONE*(SIZE*.5)).floor()
+	var pixel := ((where-_origin)*PPM+Vector2.ONE*(SIZE*.5)).floor()
 	if pixel.x<HALF or pixel.x>=SIZE-HALF or pixel.y<HALF or pixel.y>=SIZE-HALF: return
 	var slot := _end%CAPACITY
 	var angle := posmod(roundi(forward.angle()*HEADINGS/TAU),HEADINGS)
-	_cell[slot]=pixel-Vector2.ONE*HALF
+	_cell[slot]=pixel-Vector2.ONE*HALF+_origin*PPM
 	_profile[slot]=kind*HEADINGS+angle
 	_born[slot]=_clock
 	_draw(_front,slot,0)
@@ -146,7 +147,7 @@ func _weather() -> void:
 func _observe(actor: Node3D, origin: Vector2, hero: bool, paw: bool) -> void:
 	if not is_instance_valid(actor) or not actor.visible or actor.is_queued_for_deletion(): return
 	var at := Vector2(actor.position.x,actor.position.z)
-	if not hero and (at.distance_squared_to(origin)>18.*18. or absf(at.x)>21.4 or absf(at.y)>21.4): return
+	if not hero and (at.distance_squared_to(origin)>18.*18.): return
 	var key := actor.get_instance_id()
 	var gait: Gait = _steps.get(key)
 	if gait == null:
@@ -200,6 +201,21 @@ func advance(player: Node3D, enemies: Array, animals: Array, delta: float, mat: 
 	if _front==null: _setup(mat)
 	_clock+=delta
 	var origin := Vector2(player.position.x,player.position.z)
+	# Reuse the two 1024px buffers. World-space stamps survive a move, and
+	# the upload size and texel density stay constant at the far map edges.
+	if absf(origin.x-_origin.x)>8. or absf(origin.y-_origin.y)>8.:
+		var next := origin.snapped(Vector2(8.,8.))
+		var shift := Vector2i((_origin-next)*PPM)
+		_back.fill(Color.BLACK)
+		_back.blit_rect(_front, Rect2i(0,0,SIZE,SIZE), shift)
+		var previous := _front
+		_front = _back
+		_back = previous
+		_origin = next
+		mat.set_shader_parameter("track_origin",_origin)
+		_repaint = -1
+		_dirty = true
+		_upload = 0.
 	var before := _end
 	_observe(player,origin,true,false)
 	var stepped := _end!=before

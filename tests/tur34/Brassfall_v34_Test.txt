@@ -1,0 +1,50 @@
+BRASSFALL  /  v34.0  /  20 Aralık 2026
+Buzul Geçidi ve Zirve Kulesi
+Windows paketi üzerinde otomatik oyun testleri • Godot 4.7.2
+
+BUZUL GEÇİDİ
+
+Çizimin yeşil alanını buz ve kar, üç siyah bölgeyi dağ olarak modelledim.
+Harita yaklaşık 76 × 102 metre. Oyun kamerası derinliği kısalttığı için
+üstten görünümün oranlarını çizime göre ayarladım.
+
+• Eski 20 metrelik sınırı kaldırdım. Shift ve WASD ile 604,8 metrelik
+  rotada 21 kontrol noktasına da ulaşıldı. Rota dört köşeyi, sol alttaki
+  dağın batı ve güneyindeki dar geçitleri kapsadı.
+• Çizimdeki oval sınırları matematiksel eğrilerle tanımladım. Bu modelde
+  zemine düşen 240.122 örnek noktanın hepsinden başlangıca yol bulundu.
+  133.126 noktada doğrudan görüşü dağ kestiği için dolambaçlı rota gerekti.
+• Ayrıca, sınır çizgisinin hemen üzerindeki örnekleri hariç tutarak
+  oyuncunun adım işleviyle taradım. 240.049 açık noktanın tamamına ulaşıldı.
+  111.058 dağ noktası kapalı kaldı. Sayılar oyun modeline aittir.
+• 35 nokta arasındaki 1.225 yönlü rota ve 25.000 rastgele itme denemesi
+  geçti. Beş takip senaryosunda 76 zombi ve 32 hayvan hedefe ulaştı.
+  42.134 hareket kontrolünde hiçbir düşman dağdan geçmedi veya alan dışına çıkmadı.
+• İlk yardım, bölüm sonu düşmanı ve helikopterle tahliye testleri geçti.
+
+ZİRVE KULESİ
+
+Shift+A ve Shift+D ile koşarken fareyi 5,50–7,23 metre uzaktaki iki sabit
+hedefin gövdeleri arasında değiştirdim. Bu senaryoda AK ile atılan 40 mermiyi
+hasar ve duvar çarpışmalarına kadar takip ettim.
+
+                                     v32       v34
+Hedefe hasar veren atışlar          14/40     40/40
+Yanlışlıkla kuleye giden atışlar    12/40      0/40
+Bilerek duvara atılıp duranlar       10/10     10/10
+
+Altı silahla 396 atış yönünü denetledim. Hiçbir merkez atışı imleçten
+0,05 dereceden fazla sapmadı. Pompalının 462 yan saçması da yayılım
+açısı içinde kaldı. Bu ölçüm atış anındaki yönü gösterir. Hareket eden
+hedeflerde isabet garantisi vermez. Namlu animasyonunda geri tepme sürer.
+
+DİĞER KONTROLLER
+
+Altı haritanın her biri üç grafik ayarında açıldı. 617 genel oyun kontrolü,
+324 ses kontrolü ve 995 görev akışı kontrolü geçti. Açılış ve kapanışta eski
+sürümde de görülen dosya okuma ve nesne temizliği uyarıları kayda geçti.
+Testler sırasında oyunu durduran bir hata görülmedi.
+
+ZIP içeriği ve çalıştırılabilir dosyanın SHA-256 değeri doğrulandı.
+Brassfall_v34.exe
+1c83a522a5f8c7d2887d1f7a99c896323bb5b4a6c20500a9a4d1b9e9bb2ca591
