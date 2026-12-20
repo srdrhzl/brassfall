@@ -89,6 +89,13 @@ var _native_death_time := 0.0
 var burned_out := false
 var _limb_only := false
 var _loose_initial_axis: Vector3
+var _ember42
+
+func follow_embers42(patch:RefCounted)->void:
+	_ember42=patch
+	if is_instance_valid(_native_motion):_update_native_shadow(1.)
+	if reported_contact and is_instance_valid(_shadow):
+		_ember42.settle(_shadow.global_position,_fall_axis)
 
 
 static func spawn(parent: Node3D, actor: Node3D, camera: Camera3D, officer: bool, direction: Vector3, hit_point: Vector3, severed: int, random: RandomNumberGenerator, missing_leg := 0, motion: Node3D = null, head_center := Vector3.INF, peer := false, burned := false) -> Node3D:
@@ -451,6 +458,7 @@ func _process(delta: float) -> void:
 
 func retire() -> void:
 	if is_queued_for_deletion(): return
+	if _ember42!=null:_ember42.archived=true
 	if not _limb_only and not reported_contact and is_instance_valid(_shadow):
 		reported_contact=true
 		body_settled.emit(_shadow.global_position,_fall_axis)
@@ -458,6 +466,9 @@ func retire() -> void:
 		var animator: AnimationPlayer=_native_motion.get("animation")
 		if animator.is_playing():
 			animator.seek(animator.current_animation_length,true)
+		# Early retirement under crowd pressure may fast-forward a fall.
+		# Pin the fire to the exact pose passed to the static mesh baker.
+		if _ember42!=null:_update_native_shadow(1.)
 		get_parent().call("archive_body",_native_motion)
 	if _peer_actor and is_instance_valid(_actor):
 		_actor.queue_free()
@@ -557,6 +568,7 @@ func _update_shadow(stage: int, progress: float, opacity: float) -> void:
 
 
 func _place_shadow(contact: Vector3, extension: float, opacity: float) -> void:
+	if _ember42!=null:_ember42.trace(contact,_fall_axis)
 	_shadow.global_position = Vector3(contact.x, _origin.y + 0.019, contact.z)
 	_shadow.rotation.y = atan2(_fall_axis.x, _fall_axis.z)
 	_shadow.scale = Vector3(lerpf(1.10, 1.43, extension), 1.0, lerpf(0.91, 2.92, extension)) * _scale

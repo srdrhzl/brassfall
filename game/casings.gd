@@ -23,6 +23,7 @@ class Casing:
 	var downward_speed := 0.0
 	var hurried := false
 	var rifle := true
+	var in_snow := false
 
 var settled := {}
 var active: Array[Casing] = []
@@ -37,6 +38,9 @@ var shadow_mesh: PlaneMesh
 var brass_physics: PhysicsMaterial
 var hull_physics: PhysicsMaterial
 var floor_clearance: Callable
+var _snow_plane: Callable
+const SNOW_EDGE := preload("res://game/frost_cliffs.gd").BANK_EDGE
+var _falling: Array[Dictionary] = []
 var _rails := PackedVector3Array()
 var _slabs: Array[CollisionShape3D] = []
 const DECK_DEPTH := .48
@@ -56,7 +60,8 @@ func _slab(shape: Shape3D, center: Vector3, yaw := 0.0) -> void:
 
 # Use only the walk and inner stone faces. Above the parapet a case
 # can clear the edge, and there is no horizontal plane under the drop.
-func rampart(width: float, span: float, tops: PackedFloat32Array) -> void:
+func rampart(width: float, span: float, tops: PackedFloat32Array, lower_ground := Callable()) -> void:
+	_snow_plane = lower_ground
 	var rows := tops.size() >> 1
 	assert(rows > 0)
 	# A solid slab catches short, low rebounds even at triangle seams.
@@ -151,6 +156,7 @@ func eject(port: Transform3D, rifle: bool, carrier_velocity: Vector3) -> void:
 	slot.age = 0.0
 	slot.contact_age = -1.0
 	slot.downward_speed = 0.0
+	slot.in_snow = false
 	_restore_motion(slot)
 	body.continuous_cd = true
 	_update_shadow(slot)
@@ -163,6 +169,13 @@ func _acquire(rifle: bool) -> Casing:
 	var pool := rifle_pool if rifle else shotgun_pool
 	var limit := RIFLE_LIMIT if rifle else SHOTGUN_LIMIT
 	if pool.size()>=limit:
+		# Keep an in-flight casing until impact whenever a resting one can be reused.
+		if _snow_plane.is_valid() and not pool[0].body.freeze:
+			for other in pool:
+				if other.body.freeze:
+					pool.erase(other)
+					pool.push_front(other)
+					break
 		var recycled: Casing = pool.pop_front()
 		pool.append(recycled)
 		var pose := recycled.body.global_transform
@@ -171,7 +184,13 @@ func _acquire(rifle: bool) -> Casing:
 		if resting:
 			settled[cell].erase(recycled)
 			if settled[cell].is_empty(): settled.erase(cell)
-		if not floor_clearance.is_valid() or (resting and recycled.body.visible and floor_clearance.call(pose.origin) >= 0.):
+		if resting and recycled.in_snow and recycled.body.visible:
+			_archive_snow(pose, recycled.shadow.global_transform, rifle)
+		elif _snow_plane.is_valid() and not resting and recycled.body.visible and absf(pose.origin.z) > SNOW_EDGE:
+			# A burst can exhaust the pool while the previous salvo is still
+			# falling. Finish the drop visually instead of stealing it midair.
+			_keep_falling(recycled)
+		elif not floor_clearance.is_valid() or (resting and recycled.body.visible and floor_clearance.call(pose.origin) >= 0.):
 			if not floor_clearance.is_valid():
 				pose.origin.y = FLOOR_HEIGHT+0.017
 			archive.stamp("rifle" if rifle else "shell",rifle_mesh if rifle else shotgun_mesh,pose,64,TILE_SIZE,true)
@@ -213,6 +232,8 @@ func _acquire(rifle: bool) -> Casing:
 
 
 func _physics_process(delta: float) -> void:
+	if not _falling.is_empty():
+		_advance_falling(delta)
 	var excess := active.size() - AWAKE_LIMIT
 	for slot in active:
 		if excess <= 0:
@@ -227,7 +248,11 @@ func _physics_process(delta: float) -> void:
 		var slot := active[i]
 		slot.age += delta
 		var body := slot.body
-		if floor_clearance.is_valid() and body.global_position.y < FLOOR_HEIGHT-5.0:
+		if _snow_plane.is_valid() and body.global_position.y < FLOOR_HEIGHT-.05:
+			if _fall_into_snow(slot):
+				_settle(i,slot)
+				continue
+		if floor_clearance.is_valid() and body.global_position.y < (-24. if _snow_plane.is_valid() else FLOOR_HEIGHT-5.0):
 			_discard(i,slot)
 			continue
 		_update_shadow(slot)
@@ -237,12 +262,133 @@ func _physics_process(delta: float) -> void:
 			if floor_clearance.is_valid() and not _supported(body.global_position):
 				_discard(i,slot)
 				continue
-			body.freeze = true
-			active.remove_at(i)
-			var cell := Vector2i(floori(body.global_position.x), floori(body.global_position.z))
-			if not settled.has(cell):
-				settled[cell] = []
-			settled[cell].append(slot)
+			_settle(i,slot)
+
+
+func _settle(index: int, slot: Casing) -> void:
+	slot.body.freeze = true
+	active.remove_at(index)
+	var at := slot.body.global_position
+	var cell := Vector2i(floori(at.x),floori(at.z))
+	if not settled.has(cell):
+		settled[cell] = []
+	settled[cell].append(slot)
+
+
+func _archive_snow(pose: Transform3D, shade: Transform3D, rifle: bool) -> void:
+	# The lower bank is a separate stratum. Its world transform and contact
+	# shadow stay together, outside the scuff grid of the playable deck.
+	var key := "drift_brass" if rifle else "drift_hull"
+	archive.stamp(key, rifle_mesh if rifle else shotgun_mesh, pose, 64, TILE_SIZE, true)
+	archive.stamp(key+"_shadow", shadow_mesh, shade, 64, TILE_SIZE)
+
+
+func _fall_into_snow(slot: Casing) -> bool:
+	# A low-speed roll can leave the rail almost vertically. The outer
+	# masonry flares out to the lip of the drift. Guide it clear of the
+	# wall while it falls, even when the player is running against ejection.
+	var body := slot.body
+	var at := body.global_position
+	var side := signf(at.z)
+	if absf(at.z) < SNOW_EDGE + .25:
+		if side * body.linear_velocity.z < 1.65:
+			body.linear_velocity.z = side * 1.65
+		if absf(at.z) < SNOW_EDGE:
+			return false
+	var plane: Plane = _snow_plane.call(at)
+	if plane.normal.y <= .0:
+		return false
+	if plane.distance_to(at) > (.023 if slot.rifle else .035):
+		return false
+	# A fast case can cross an entire diameter in one simulation tick.
+	# Resolve the crossing against the rendered triangle, never a global Y.
+	var pose := _snow_pose(body.global_transform,plane,slot.rifle)
+	var contact := pose.origin
+	contact.y -= plane.distance_to(contact)/plane.normal.y
+	body.freeze = true
+	body.global_transform = pose
+	slot.in_snow = true
+	slot.contact_age = slot.age
+	_shadow_on_snow(slot,contact,plane.normal,0.)
+	casing_contact.emit(contact,slot.rifle,clampf(slot.downward_speed/11.,.12,1.))
+	return true
+
+
+func _snow_pose(pose: Transform3D, plane: Plane, rifle: bool) -> Transform3D:
+	var at := pose.origin
+	var up := plane.normal
+	var radius := .023 if rifle else .035
+	at.y -= (plane.distance_to(at)-radius)/up.y
+	var axis := pose.basis.y.slide(up)
+	if axis.length_squared() < .0001:
+		axis = Vector3.RIGHT.slide(up)
+	axis = axis.normalized()
+	# At a crease prefer the nearest tangent that leaves both ends clear.
+	var half_length := .087 if rifle else .111
+	var best := axis
+	var clearance := -INF
+	for turn in [0.,.4,-.4,.79,-.79,1.18,-1.18,1.57]:
+		var tangent := axis.rotated(up,turn)
+		var a := at + tangent*half_length
+		var b := at - tangent*half_length
+		var left: Plane = _snow_plane.call(a)
+		var right: Plane = _snow_plane.call(b)
+		var room := minf(left.distance_to(a),right.distance_to(b))
+		if room > clearance:
+			best = tangent
+			clearance = room
+			if room >= radius-.006: break
+	return Transform3D(Basis(best.cross(up),best,up),at)
+
+
+func _keep_falling(slot: Casing) -> void:
+	if _falling.size() >= RIFLE_LIMIT + SHOTGUN_LIMIT: return
+	var model := MeshInstance3D.new()
+	model.mesh = rifle_mesh if slot.rifle else shotgun_mesh
+	model.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(model)
+	model.global_transform = slot.body.global_transform
+	model.reset_physics_interpolation()
+	_falling.append({"model":model,"vel":slot.body.linear_velocity,"spin":slot.body.angular_velocity,"rifle":slot.rifle})
+
+
+func _advance_falling(dt: float) -> void:
+	# Overflow drops are already outside the masonry, so they need no
+	# rigid body, collision monitor or further contact with the walkway.
+	for i in range(_falling.size()-1,-1,-1):
+		var drop := _falling[i]
+		var node: MeshInstance3D = drop.model
+		var v: Vector3 = drop.vel
+		var spin: Vector3 = drop.spin
+		v.y -= 9.8*dt
+		drop.vel = v*maxf(0.,1.-.3*dt)
+		drop.spin = spin*maxf(0.,1.-1.4*dt)
+		node.global_position += v*dt
+		if spin.length_squared() > .0001:
+			node.global_basis = node.global_basis.rotated(spin.normalized(),spin.length()*dt)
+		var plane: Plane = _snow_plane.call(node.global_position)
+		if plane.normal.y > 0. and plane.distance_to(node.global_position) <= (.023 if drop.rifle else .035):
+			var pose := _snow_pose(node.global_transform,plane,drop.rifle)
+			var contact := pose.origin
+			contact.y -= plane.distance_to(contact)/plane.normal.y
+			_archive_snow(pose,_shade_pose(contact,plane.normal,drop.rifle),drop.rifle)
+			casing_contact.emit(contact,drop.rifle,clampf(-v.y/11.,.12,1.))
+		elif node.global_position.y > -24.:
+			continue
+		node.queue_free()
+		_falling.remove_at(i)
+
+
+func _shade_pose(point: Vector3, up: Vector3, rifle: bool) -> Transform3D:
+	var x := Vector3.RIGHT.slide(up).normalized()
+	var scale := .83 if rifle else 1.
+	return Transform3D(Basis(x*scale,up,x.cross(up)*scale),point+up*.003)
+
+
+func _shadow_on_snow(slot: Casing, point: Vector3, up: Vector3, height: float) -> void:
+	slot.shadow.global_transform = _shade_pose(point,up,slot.rifle)
+	slot.shadow.set_instance_shader_parameter(&"opacity", lerpf(.49,.025,clampf(height*.74,0.,1.)))
+	slot.shadow.show()
 
 
 func _supported(at: Vector3) -> bool:
@@ -269,12 +415,15 @@ func step_on(at: Vector3, heading: Vector3) -> void:
 			var pile: Array = settled[key]
 			for i in range(pile.size()-1, -1, -1):
 				var slot: Casing = pile[i]
+				if slot.in_snow:
+					continue
 				var offset := (slot.body.global_position-at).slide(Vector3.UP)
 				if offset.length_squared() > 0.32 * 0.32:
 					continue
 				pile.remove_at(i)
 				slot.age = 0.0
 				slot.contact_age = -1.0
+				slot.downward_speed = 0.0
 				_restore_motion(slot)
 				slot.body.freeze = false
 				slot.body.sleeping = false
@@ -300,7 +449,9 @@ func _on_floor_contact(_floor: Node, slot: Casing, rifle: bool) -> void:
 	slot.body.continuous_cd = false
 	var downward_speed := slot.downward_speed
 	slot.downward_speed = 0.0
-	if slot.contact_age >= 0.0 and (slot.age - slot.contact_age < 0.12 or downward_speed < 1.25):
+	# The first ground contact starts a single material-specific sound.
+	# A genuine new toss or foot scuff resets contact_age.
+	if slot.contact_age >= 0.0:
 		return
 	slot.contact_age = slot.age
 	var strength := clampf(downward_speed / 6.5, 0.12, 1.0)
@@ -311,12 +462,21 @@ func _on_floor_contact(_floor: Node, slot: Casing, rifle: bool) -> void:
 
 func _update_shadow(slot: Casing) -> void:
 	var at := slot.body.global_position
+	if _snow_plane.is_valid() and at.y < FLOOR_HEIGHT-.05:
+		var ground: Plane = _snow_plane.call(at)
+		if ground.normal.y > 0. and ground.distance_to(at) < 1.35:
+			_shadow_on_snow(slot,ground.project(at),ground.normal,ground.distance_to(at))
+		else:
+			slot.shadow.hide()
+		return
 	var height := maxf(0.0, at.y - FLOOR_HEIGHT)
 	var projected := Vector3(at.x + height * 0.14, FLOOR_HEIGHT, at.z + height * 0.10)
 	if floor_clearance.is_valid() and (at.y < FLOOR_HEIGHT-.01 or floor_clearance.call(at) < 0. or floor_clearance.call(projected) < .15):
 		slot.shadow.hide()
 		return
 	if not slot.shadow.visible: slot.shadow.show()
+	if _snow_plane.is_valid() and slot.age == 0.:
+		slot.shadow.basis = Basis.IDENTITY.scaled(Vector3(.83,1.,.83) if slot.rifle else Vector3.ONE)
 	slot.shadow.global_position = projected
 	slot.shadow.set_instance_shader_parameter(&"opacity", lerpf(0.51, 0.06, clampf(height * 0.85, 0.0, 1.0)))
 

@@ -192,13 +192,22 @@ func open(using_pad: bool) -> void:
 
 
 func _deal() -> void:
+	opened_clock = 0.0
+	if perks.pending <= 0:
+		close()
+		return
 	for card in cards:
+		card.hide()
 		card.queue_free()
 	cards.clear()
 	offer = perks.offer(rng)
 	header.text = "SEVİYE %d" % perks.level if perks.pending <= 1 else "SEVİYE %d  ·  %d SEÇİM" % [perks.level, perks.pending]
-	subheader.text = "Bir yetenek seç"
-	footer.text = ("◀ ▶ gez   ·   A seç   ·   Select sonra seç" if pad else ("1 – %d ya da tıkla   ·   Q / Esc sonra seç" % offer.size()))
+	if offer.size() == 1:
+		subheader.text = "Tüm yetenekler tamamlandı"
+		footer.text = "A ile al   ·   Select sonra al" if pad else "1 ya da tıkla   ·   Q / Esc sonra al"
+	else:
+		subheader.text = "Bir yetenek seç"
+		footer.text = ("◀ ▶ gez   ·   A seç   ·   Select sonra seç" if pad else ("1 – %d ya da tıkla   ·   Q / Esc sonra seç" % offer.size()))
 	header.pivot_offset = Vector2(size.x * 0.5, 30)
 	header.scale = Vector2(1.25, 1.25)
 	header.modulate.a = 0.0
@@ -285,7 +294,8 @@ func _make_card(id: String, index: int) -> Card:
 		if not busy:
 			card.grab_focus())
 	card.focus_entered.connect(func():
-		subheader.text = Combos.HINTS.get(id, "Bir yetenek seç")
+		if offer.size() > 1:
+			subheader.text = Combos.HINTS.get(id, "Bir yetenek seç")
 		if opened_clock > 0.1:
 			tick_voice.play()
 		var lift := card.create_tween().set_parallel(true)
@@ -310,6 +320,8 @@ func _card_label(card: Card, font_size: int, color: Color, face: Font) -> Label:
 
 
 func _layout() -> void:
+	if cards.is_empty():
+		return
 	# Five cards (perk expert) shrink to fit the screen.
 	fit = minf(CARD_SCALE, (size.x - 60.0) / (cards.size() * CARD_SIZE.x + maxi(0, cards.size() - 1) * GAP))
 	var card_size := CARD_SIZE * fit
@@ -329,8 +341,13 @@ func _layout() -> void:
 
 
 func _process(delta: float) -> void:
-	if visible:
-		opened_clock += delta
+	if not visible or busy:
+		return
+	opened_clock += delta
+	for card in cards:
+		if perks.pending <= 0 or card.next_rank != perks.rank(card.id) + 1:
+			_deal()
+			return
 
 
 func _input(event: InputEvent) -> void:
@@ -355,7 +372,10 @@ func _input(event: InputEvent) -> void:
 
 func _choose(card: Card) -> void:
 	# Cards still flying in, or a choice already playing out.
-	if busy or opened_clock < 0.4 or not is_instance_valid(card):
+	if not visible or busy or opened_clock < 0.4 or not is_instance_valid(card) or not cards.has(card):
+		return
+	if card.next_rank != perks.rank(card.id) + 1 or not perks.can_take(card.id):
+		_deal()
 		return
 	busy = true
 	voice.stream = Synth.pick()
@@ -372,17 +392,20 @@ func _choose(card: Card) -> void:
 	take.tween_property(card, "modulate", Color(1, 1, 1, 0), 0.28)
 	take.parallel().tween_property(card, "position:y", card.position.y - 70.0, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	take.tween_callback(func():
-		chosen.emit(card.id)
+		# A pause, new hand or outside reward may invalidate the animated card.
+		if not visible or not cards.has(card):
+			return
+		if card.next_rank == perks.rank(card.id) + 1 and perks.can_take(card.id):
+			chosen.emit(card.id)
 		busy = false
 		if perks.pending > 0:
-			opened_clock = 0.0
 			_deal()
 		else:
 			close())
 
 
 func close() -> void:
-	if not visible:
+	if not visible or busy:
 		return
 	busy = true
 	var material := shade.material as ShaderMaterial

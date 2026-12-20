@@ -6,14 +6,33 @@ const Mix := preload("res://game/mix32.gd")
 const Grades := preload("res://game/arsenal36.gd")
 const JET := preload("res://game/plume38.gdshader")
 
-# 35 m/s matches _jet36. One bank for the live stream and one for detached
-# fuel. The circular buffer and every billboard share the original draw.
-const PACKETS := 64
+# A fixed-rate spray in world space. Perform one terrain query at launch.
+# The nozzle, smoke and all independent flame billows share one draw.
+# Separate lifetimes. Even at rank 3 there are < 80 active hit samples
+# and < 120 visible eddies, including the smoke after they come to rest.
+const PACKETS := 96
+const LOBES := 128
 const PERIOD := 1.0 / 74.0
-const SPEED := 35.0
-# Soot, rolling flame and thin tongues drift at different fractions of the
-# contact-front speed. The contact samples and aim stay at full game speed.
-const FLOW := Vector3(0.17,0.33,0.54)
+const SPEED := 14.0
+# Hit checks use the leading edge. Each visible eddy carries its own
+# immutable launch ray and texture through the slower, expanding wake.
+class Lobe:
+	var origin := Vector3.ZERO
+	var axis := Vector3.RIGHT
+	var born := -1.
+	var serial := 0
+	var reach := 0.
+	var stop := 0.
+	var speed := 0.
+	var dwell := 0.
+	var phase := 0.
+	var width := 0.
+	var cutoff := -1.
+
+var _lobes: Array[Lobe] = []
+var _latest := 0
+var _glow_id := -1
+
 const SERIAL_WRAP := 4096
 class Packet:
 	var origin := Vector3.ZERO
@@ -21,6 +40,8 @@ class Packet:
 	var born := -1.0
 	var serial := 0
 	var limit := 0.0
+	var reach := 0.0
+	var contact: Dictionary
 	var detached_at := -1.0
 	var phase := 0.0
 	var spread := 0.0
@@ -29,8 +50,13 @@ class Packet:
 	var life := 0.0
 	var coast := 0.0
 	var cooling_time := 0.0
+	var coast_from := 0.0
+	var cold := 0.0
+	var initial_cold := 0.0
 
 var _fuel: Array[Packet] = []
+var _hot: Array[Packet] = []
+var _impact: Packet
 var _centres := PackedVector4Array()
 var _headings := PackedVector4Array()
 var _trails := PackedVector4Array()
@@ -44,7 +70,6 @@ var _carry := 0.0
 var _live := false
 var _bore := Vector3.ZERO
 var _aim := Vector3.RIGHT
-var _range := 1.0
 var _max_range := 1.0
 var _front := 0.0
 var _legendary: Dictionary
@@ -70,13 +95,15 @@ func setup(run) -> void:
 	_fire = run.fire_fx
 	_legendary = run.legendary36
 	_flame_slot = run.Loadout.FLAME
-	_centres.resize(PACKETS)
-	_headings.resize(PACKETS)
-	_trails.resize(PACKETS)
+	_centres.resize(LOBES)
+	_headings.resize(LOBES)
+	_trails.resize(LOBES)
 	if run.has_method("_surface_contact"):
 		_wall = Callable(run,"_surface_contact")
 	for i in PACKETS:
 		_fuel.append(Packet.new())
+	for i in LOBES:
+		_lobes.append(Lobe.new())
 	# Isolated from hits, loot and the simulation RNG.
 	_random.randomize()
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
@@ -107,7 +134,7 @@ func setup(run) -> void:
 	_mat.set_shader_parameter("headings",_headings)
 	_mat.set_shader_parameter("trails",_trails)
 	_plume.mesh = _batch
-	_plume.custom_aabb = AABB(Vector3(-18,-6,-18),Vector3(36,15,36))
+	_plume.custom_aabb = AABB(Vector3(-25,-6,-25),Vector3(50,15,50))
 	_plume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_plume.material_override = _mat
 	add_child(_plume)
@@ -138,7 +165,7 @@ static func _make_batch() -> ArrayMesh:
 	var mesh := SurfaceTool.new()
 	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for kind in 5:
-		var count: int = [PACKETS,PACKETS,PACKETS,5,PACKETS*2][kind]
+		var count: int = [LOBES,LOBES*2,LOBES,5,LOBES*2][kind]
 		for i in count:
 			for corner in [Vector2(0,0),Vector2(0,1),Vector2(1,0),Vector2(1,0),Vector2(0,1),Vector2(1,1)]:
 				mesh.set_uv(corner)
@@ -150,16 +177,17 @@ static func _make_batch() -> ArrayMesh:
 func _emit(delta:float, muzzle:Vector3, axis:Vector3, limit:float) -> void:
 	# Clock the injector in game time, including all intermediate samples on
 	# slower frames. A new burst cannot reconnect to the previous one.
-	if not _live:
+	var jump := not _live or axis.dot(_aim) <= .70 or muzzle.distance_squared_to(_bore)>3.24
+	if jump:
+		# No fake bridge between a snap-turn and the old stream. The latter
+		# continues on its own ballistic path, at its original speed.
 		_bore = muzzle
 		_aim = axis
-		_carry = 0.0
-		_front = 0.0
-	# Break interpolation between bursts or across a sudden change of aim.
-	if not _live or axis.dot(_aim) <= 0.70:
+		_carry = PERIOD-.00001
 		_serial = (_serial+1) % SERIAL_WRAP
 		_phase = fposmod(_phase+_random.randf_range(1.54,4.78),TAU)
 		_mat.set_shader_parameter("burst",_phase)
+	if not _live: _front = 0.0
 	_front = minf(_max_range,_front+delta*SPEED)
 	_carry = minf(_carry + delta, PERIOD * PACKETS)
 	while _carry >= PERIOD:
@@ -168,88 +196,173 @@ func _emit(delta:float, muzzle:Vector3, axis:Vector3, limit:float) -> void:
 		_head = (_head+1) % PACKETS
 		var fuel := _fuel[_head]
 		fuel.origin = muzzle.lerp(_bore,weight)
-		fuel.axis = axis.slerp(_aim,weight) if axis.dot(_aim) > 0.70 else axis
+		fuel.axis = axis.slerp(_aim,weight).normalized()
 		fuel.born = _time-_carry
+		# One finite sweep at emission. Later aim, walls and muzzle motion
+		# cannot move, shorten or extend the path of a previous particle.
+		fuel.reach = _max_range
 		fuel.limit = _max_range
+		fuel.contact = _wall.call(fuel.origin,fuel.axis,_max_range) if _wall.is_valid() else {}
+		if not fuel.contact.is_empty():
+			fuel.limit = clampf((fuel.contact.position-fuel.origin).dot(fuel.axis),0.,_max_range)
+		elif limit+.01<_front and axis.dot(fuel.axis)>.99999 and muzzle.distance_squared_to(fuel.origin)<.001:
+			fuel.limit = limit
 		fuel.detached_at = -1.0
+		fuel.cold = 0.0
 		fuel.phase = _phase
 		fuel.spread = _spread
 		fuel.serial = _serial
+		# Every ray carries fire. Dropping rays leaves holes during a sweep.
+		_launch(fuel,0. if jump else fuel.axis.distance_to(_fuel[(_head+PACKETS-1)%PACKETS].axis))
+		jump=false
 		_serial = (_serial+1) % SERIAL_WRAP
 	_bore = muzzle
 	_aim = axis
-	_range = limit
+
+func _launch(f:Packet, separation:float) -> void:
+	_latest=(_latest+1)%LOBES
+	var l:=_lobes[_latest]
+	l.origin=f.origin
+	l.axis=f.axis
+	l.born=f.born
+	l.serial=f.serial
+	l.cutoff=-1.
+	l.reach=f.reach
+	# A shared transport velocity keeps consecutive slices in contact.
+	# Low-frequency changes in the injected fuel travel with those slices.
+	# Never connect two positions or interpolate towards a later heading.
+	var swell:=sin(f.born*6.2+f.phase)+.5*sin(f.born*10.3-f.phase)
+	l.phase=f.phase+.45*swell
+	# Cover the angular step in a fast sweep at emission, then freeze it.
+	# No screen-space joining across a snap or the previous trigger pull.
+	var breadth:=f.spread*(1.+.12*swell+.078*sin(f.born*18.+f.phase))
+	l.width=maxf(breadth,minf(f.spread*1.52,.044+1.04*separation))
+	l.speed=SPEED
+	l.stop=f.limit
+	l.dwell=.49+.04*swell+_random.randf_range(-.018,.018)
+	if l.stop<1.5: l.dwell*=.61
 
 func _detach() -> void:
-	# Release is local to each packet. A short tap may be released before
-	# the contact front has reached a wall. Test its remaining path once.
-	var cap := _range
-	if _wall.is_valid() and _range+.01 >= _front and _front < _max_range:
-		var contact: Dictionary = _wall.call(_bore,_aim,_max_range)
-		cap = _max_range if contact.is_empty() else _bore.distance_to(contact.position)
+	for l in _lobes:
+		if l.born>=0. and l.cutoff<0.: l.cutoff=_time
 	for fuel in _fuel:
 		if fuel.born < 0.0 or fuel.detached_at >= 0.0: continue
 		fuel.detached_at = _time
 		var roll := sin(fuel.phase+fuel.life*8.5)
-		var space := maxf(0.0,minf(cap,fuel.limit)-fuel.distance)
-		fuel.coast = space*(.51+.065*roll)
+		fuel.coast_from = fuel.distance
+		fuel.initial_cold = fuel.cold
+		var space := maxf(0.0,fuel.limit-fuel.distance)
+		fuel.coast = minf(space*(.51+.065*roll),SPEED/3.95)
 		fuel.cooling_time = .34 + .39*minf(1.,fuel.life) + .073*roll + .028*sin(fuel.serial*1.32)
 
 
-func _advect() -> void:
+func _advect(delta:float) -> void:
 	_parcels = 0
+	_hot.clear()
+	_impact = null
 	for i in PACKETS:
 		var fuel := _fuel[(_head+i+1)%PACKETS]
-		_centres[i] = Vector4.ZERO
 		if fuel.born < 0.0:
 			continue
+		var elapsed := 0.0
+		var lift := 0.0
 		if fuel.detached_at >= 0.0:
-			var elapsed := _time-fuel.detached_at
-			var cold := elapsed/fuel.cooling_time
-			if cold >= 1.0:
-				fuel.born = -1.0
-				continue
+			elapsed = _time-fuel.detached_at
+			fuel.cold = fuel.initial_cold + elapsed/fuel.cooling_time
 			var travel := fuel.coast*(1.0-exp(-elapsed*3.95))
-			var lifted := fuel.pos + fuel.axis*travel
-			lifted.y += elapsed*(.38+1.17*elapsed)*(.6+fuel.life*.7)
-			_centres[i] = Vector4(lifted.x,lifted.y,lifted.z,fuel.life+.72*travel/fuel.limit)
-			var distance := fuel.distance+travel
-			_headings[i] = Vector4(fuel.axis.x*distance,fuel.axis.y*distance,fuel.axis.z*distance,fuel.serial)
-			_trails[i] = Vector4(fuel.phase,elapsed,cold,fuel.spread)
-			_parcels += 1
-			continue
-		var age := _time-fuel.born
-		var d := age*SPEED
-		# The tip slows as the fuel disperses. Earlier fluid keeps its own
-		# direction at release. Clip against the same wall as the damage test.
-		if _range+0.01 < _front and fuel.axis.dot(_aim) > 0.88:
-			fuel.limit = minf(fuel.limit,_range)
-		var life := d/maxf(0.01,fuel.limit)
-		if life >= 1.15:
+			fuel.distance = fuel.coast_from+travel
+			lift = elapsed*(.38+1.17*elapsed)*(.6+fuel.life*.7)
+		else:
+			var d := (_time-fuel.born)*SPEED
+			fuel.distance = minf(fuel.limit,d)
+			fuel.life = d/fuel.reach
+			if fuel.limit < fuel.reach or not fuel.contact.is_empty():
+				# Cool locally at the obstruction instead of disappearing
+				# immediately, even if the wall is right by the nozzle.
+				fuel.cold = maxf(0.,d-fuel.limit)/(.12*SPEED)
+		if fuel.life >= 1.15 or fuel.cold >= 1.0 or fuel.limit <= .001:
 			fuel.born = -1.0
 			continue
-		if life > 0.76:
-			d -= (life-0.76)*(life-0.76)*fuel.limit
-		var centre := fuel.origin + fuel.axis*d
-		var aim_at := _bore + _aim*d
-		if fuel.axis.dot(_aim) > .70:
-			centre = aim_at + (centre-aim_at).limit_length(d*.175)*smoothstep(.04,.67,life)
-		fuel.pos = centre
-		fuel.life = life
-		fuel.distance = d
-		_centres[i] = Vector4(centre.x,centre.y,centre.z,life)
-		_headings[i] = Vector4(fuel.axis.x*d,fuel.axis.y*d,fuel.axis.z*d,fuel.serial)
-		_trails[i] = Vector4(fuel.phase,0.,0.,fuel.spread)
-		_parcels += 1
+		var displacement := fuel.axis*fuel.distance
+		fuel.pos = fuel.origin + displacement + Vector3.UP*lift
+		var life := fuel.life if elapsed<=0. else fuel.life+.72*(fuel.distance-fuel.coast_from)/fuel.reach
+		if fuel.cold <= .34 and life < 1.05:
+			_hot.append(fuel)
+			if fuel.distance >= fuel.limit and fuel.contact.has("collider") and is_instance_valid(fuel.contact.collider):
+				_impact = fuel
+
+	# Fronts decelerate over the last 8% of their range, then stay at
+	# their own endpoint and lift vertically, even with the trigger held.
+	var bright := -1
+	var previous := -1
+	for i in LOBES:
+		var l:=_lobes[(_latest+i+1)%LOBES]
+		_centres[i]=Vector4.ZERO
+		if l.born<0. or l.stop<=.001: continue
+		var age:=_time-l.born
+		var duration:=l.stop/l.speed
+		var brake:=maxf(0.,age-.92*duration)
+		var lift_time:=maxf(0.,age-1.08*duration)
+		var cold:=lift_time/l.dwell
+		if l.cutoff>=0.:
+			cold=maxf(cold,(_time-l.cutoff)/(.39+l.dwell*.64))
+		if cold>=1.:
+			l.born=-1.
+			continue
+		var dist:=l.stop if lift_time>0. else l.speed*(age-brake*brake/(.32*duration))
+		var ray:=l.axis*dist
+		var up:=lift_time*(.69+1.32*lift_time)*(.48+dist/l.reach)
+		var center:=l.origin+ray+Vector3.UP*up
+		_centres[i]=Vector4(center.x,center.y,center.z,dist/l.reach)
+		_headings[i]=Vector4(ray.x,ray.y,ray.z,l.serial)
+		_trails[i]=Vector4(l.phase,lift_time,cold,l.width)
+		if l.serial==_glow_id and cold<.66: previous=i
+		if bright<0 and l.stop>=.91*l.reach and cold<.12: bright=i
+		_parcels+=1
+	# Keep the far reflection with one lobe through impact, then hand it
+	# over at low intensity. Never slide a light across unlit terrain.
+	var glow:=_lights[1]
+	var slot:=previous if previous>=0 else bright
+	if slot>=0:
+		var p:=_centres[slot]
+		var shine:=smoothstep(.12,.68,p.w)*(1.-smoothstep(.12,.66,_trails[slot].z))
+		if previous<0: glow.light_energy=0.
+		_glow_id=int(_headings[slot].w)
+		glow.global_position=Vector3(p.x,p.y,p.z)
+		glow.omni_range=3.24+p.w*1.32
+		glow.light_energy=minf(glow.light_energy+delta*21.,shine*4.27)
+		glow.visible=glow.light_energy>.01
+	else:
+		_glow_id=-1
+		glow.visible=false
 	_mat.set_shader_parameter("centres",_centres)
 	_mat.set_shader_parameter("headings",_headings)
 	_mat.set_shader_parameter("trails",_trails)
+
+# Return the actual piece of the plume touching this target. A straight ray
+# to the current cursor would scorch empty space in the middle of a turn.
+func hot_packet(point:Vector3,bulk:float) -> Packet:
+	for fuel in _hot:
+		var gap := point - fuel.pos
+		var along := gap.dot(fuel.axis)
+		var dist := fuel.distance + along
+		if dist < -.45 or dist > fuel.limit+.04: continue
+		var radius := .50*bulk + maxf(0.,dist)*fuel.spread
+		if absf(along) > .26+.5*radius: continue
+		var across := gap - fuel.axis*along
+		across.y *= .48
+		if across.length_squared() <= radius*radius:
+			return fuel
+	return null
+
+func hit_contact() -> Packet:
+	return _impact
 
 func advance(delta:float, firing:bool, muzzle:Vector3, direction:Vector3, reach:float, rank:int) -> void:
 	var live := firing and reach > 0.03 and not direction.is_zero_approx()
 	if not live and _release <= 0.0 and _parcels == 0 and not _live:
 		return
-	if _live and (not live or direction.dot(_aim) <= .70):
+	if _live and not live:
 		_detach()
 	_time += delta
 	_pressure = move_toward(_pressure,1.0 if live else 0.0,delta*(26.0 if live else 6.0))
@@ -262,14 +375,7 @@ func advance(delta:float, firing:bool, muzzle:Vector3, direction:Vector3, reach:
 	elif _roar.playing:
 		_roar.stop()
 	_mat.set_shader_parameter("injecting",_pressure if live else pow(_pressure,3.))
-	_mat.set_shader_parameter("timer",_time)
-	# Shift each layer back along the sampled path by the unused fraction
-	# of its forward speed. Keep the fractional part precise in long runs.
-	var steps := _time / PERIOD
-	_mat.set_shader_parameter("scroll",Vector3(
-		fposmod(steps*(1.0-FLOW.x),SERIAL_WRAP),
-		fposmod(steps*(1.0-FLOW.y),SERIAL_WRAP),
-		fposmod(steps*(1.0-FLOW.z),SERIAL_WRAP)))
+	_mat.set_shader_parameter("timer",_time*.68)
 	if live:
 		_max_range = Grades.REACH[rank]
 		_spread = .102+.012*rank+(.036 if _legendary.get(_flame_slot,false) else 0.0)
@@ -277,31 +383,33 @@ func advance(delta:float, firing:bool, muzzle:Vector3, direction:Vector3, reach:
 		_plume.global_position = muzzle
 		_mat.set_shader_parameter("axis",direction)
 		_mat.set_shader_parameter("reach",reach)
-		_traces(delta,muzzle,direction,reach,rank)
-	_advect()
+	_advect(delta)
 	_plume.visible = _priming or live or _parcels > 0 or _pressure > 0.
 	_live = live
-	for i in _lights.size():
-		var source := _lights[i]
-		source.visible = _release > 0.0
-		source.global_position = _bore + _aim * minf(_range, (0.21 if i == 0 else 0.73)*_range+(1.0-_release)*_range)
-		source.omni_range = 2.65+0.72*i+0.31*rank+0.06*_range
-		var flicker := 1.0+0.054*sin(_time*18.15+i*3.5)+0.071*sin(_time*8.91)
-		source.light_energy = _release*flicker*(2.75+0.7*i+rank*0.38)
+	if live and not _hot.is_empty():
+		var trail := _hot[floori(float(_hot.size()-1)*.19)]
+		_traces(delta,trail,rank)
+	# Only the pilot light follows the bore. Hold the last pose on release.
+	var source:=_lights[0]
+	source.visible=_pressure>0.
+	if source.visible:
+		if live: source.global_position=muzzle+direction*minf(.64,reach)
+		source.omni_range=2.65+.31*rank
+		var flicker:=1.+.054*sin(_time*18.15)+.071*sin(_time*8.91)
+		source.light_energy=_pressure*flicker*(2.75+rank*.38)
 
-func _traces(delta:float, origin:Vector3, axis:Vector3, reach:float, rank:int) -> void:
+func _traces(delta:float, trail:Packet, rank:int) -> void:
 	_smoke_at -= delta
 	_scar_at -= delta
-	if reach < 0.3 or _smoke_at > 0.0 or not _fire.ready_to_draw():
+	if trail.distance < 0.3 or _smoke_at > 0.0 or not _fire.ready_to_draw():
 		return
 	_smoke_at = 0.14
 	# Residue rises independently in the world after the player sweeps away.
-	var end := origin+axis*reach
-	var width := clampf(0.17*reach,0.36,1.65)
-	var center := origin.lerp(end,_random.randf_range(0.68,0.96))
+	var width := clampf(0.17*trail.distance,0.36,1.65)
+	var center := trail.pos
 	if _fire.sprites.size() < _fire.MAX_SPRITES-12:
 		var soot = _fire._smoke_puff(center+Vector3.UP*0.32,Color(0.18,0.15,0.14),width*1.54,0.48,1.91)
-		soot.velocity = soot.velocity*0.64 + axis*0.76 + Vector3.UP*0.22
+		soot.velocity = soot.velocity*0.64 + trail.axis*0.76 + Vector3.UP*0.22
 		soot.fade_in = 0.38
 		soot.fps *= 0.63
 		soot.spin_rate *= 0.68

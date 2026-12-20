@@ -62,8 +62,6 @@ const WALK_SPEED := 2.35
 const JOG_SPEED := 5.2
 const PLAYER_ACCELERATION := 28.0
 const PLAYER_BRAKING := 35.0
-const JOG_ENTER_SPEED := 2.75
-const JOG_EXIT_SPEED := 2.47
 const FIGHTER_MODEL_SCALE := 1.43
 const FALLBACK_WALK_CYCLE := 0.42
 const FALLBACK_CHASE_CYCLE := 0.70
@@ -309,6 +307,13 @@ var spawn_delay := 0.1
 var waiting_relay := false
 var extracting := false
 var ended := false
+var fall_time42 := -1.
+var fall_axis42 := Vector3.ZERO
+var fall_view42 := Vector3.ZERO
+var fall_zoom42 := 0.
+var breath42 := AudioStreamPlayer.new()
+var knee42 := AudioStreamPlayer.new()
+var landing42 := AudioStreamPlayer.new()
 var immunity := 0.0
 var revival_left := 0.0
 var fire_delay := 0.0
@@ -602,7 +607,7 @@ func _ready() -> void:
 	projectile_fx.camera = camera
 	if frost:
 		projectile_fx.floor_clearance = Frost.floor_clearance
-		casings.rampart(Frost.WALK_EDGE, Frost.HALF_SPAN, Frost.parapet_tops)
+		casings.rampart(Frost.WALK_EDGE, Frost.HALF_SPAN, Frost.parapet_tops, Frost.snow_plane)
 	elif tower:
 		projectile_fx.floor_clearance = Tower.floor_clearance
 		casings.ring(Tower.PAVING_MIN, Tower.PAVING_MAX)
@@ -904,6 +909,7 @@ func _exit_tree() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if ended: return
 	if squad.active and (event is InputEventJoypadMotion or event is InputEventJoypadButton):
 		return
 	if squad.leader_down:
@@ -971,6 +977,7 @@ func _advance_terrain26(delta: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	if ended:
+		if fall_time42 >= 0.: _advance_fall42(delta)
 		return
 	age += delta
 	immunity = maxf(0.0, immunity - delta)
@@ -1047,6 +1054,7 @@ func _physics_process(delta: float) -> void:
 		if ended:
 			return
 		creatures.advance(delta * enemy_time, player.global_position)
+		if ended: return
 	_process_burning(delta)
 	_bump_props()
 	music.advance(delta, wave, player.position, enemies)
@@ -1072,7 +1080,7 @@ func _process(delta: float) -> void:
 			if Time.get_ticks_usec() >= until: break
 	if not pending_bodies.is_empty():
 		_finish_corpse_bakes()
-	if is_physics_processing():
+	if is_physics_processing() and not ended:
 		cinema.advance(self, delta)
 		_follow_camera(delta)
 		if flashlight != null:
@@ -1160,9 +1168,10 @@ func _screen_direction(direction: Vector2) -> Vector3:
 
 
 func _move_player(delta: float) -> void:
-	var movement := Input.get_vector("move_left", "move_right", "move_up", "move_down")
+	# Input.get_vector filters stick drift before we choose the run direction.
+	var movement := Input.get_vector("move_left", "move_right", "move_up", "move_down").normalized()
 	var aim_stick := Input.get_vector("aim_left", "aim_right", "aim_up", "aim_down", 0.23)
-	var max_speed := JOG_SPEED if Input.is_action_pressed("sprint") else WALK_SPEED
+	var max_speed := JOG_SPEED
 	if loadout == Loadout.TURRET:
 		movement = Vector2.ZERO
 		player_velocity = Vector3.ZERO
@@ -1183,7 +1192,7 @@ func _move_player(delta: float) -> void:
 	var step := player.position - previous_position
 	player_velocity = step / delta
 	var speed := player_velocity.length()
-	player_jogging = speed > (JOG_EXIT_SPEED if player_jogging else JOG_ENTER_SPEED)
+	player_jogging = step.length_squared() > 0.00000001 and not Input.is_action_pressed("crouch")
 	aiming_at_cursor = false
 	# While the trigger is held with the mouse, stick drift must not take over.
 	var mouse_fire := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
@@ -2539,7 +2548,7 @@ func _jet36(delta:float,firing:bool)->void:
 	heading.y=clampf(heading.y,-.18,.08)
 	heading=heading.normalized()
 	var reach:=float(Grades36.REACH[rank])
-	flame_reach36=minf(reach,flame_reach36+delta*35.)
+	flame_reach36=minf(reach,flame_reach36+delta*flame36.SPEED)
 	var contact:=_surface_contact(muzzle,heading,flame_reach36)
 	var limit:=flame_reach36 if contact.is_empty() else muzzle.distance_to(contact.position)
 	flame36.advance(delta,true,muzzle,heading,limit,rank)
@@ -2551,14 +2560,16 @@ func _jet36(delta:float,firing:bool)->void:
 	recoil=.18
 	var hit:=false
 	var factor:=float(Grades36.POWER[rank])*(perks.damage_scale() if perks!=null else 1.)
-	var boss_gun:=bool(legendary36.get(loadout,false))
-	var spread:=.102+.012*rank+(.036 if boss_gun else 0.)
-	if contact.has("collider") and props.owns(contact.collider):
-		props.shot(contact.collider,contact.position,heading,2.)
+	# Test the hot pieces actually in flight, not an instantaneous ray
+	# along the new muzzle angle. Fuel use and damage cadence stay unchanged.
+	var impact:=flame36.hit_contact()
+	if impact!=null and props.owns(impact.contact.collider):
+		props.shot(impact.contact.collider,impact.contact.position,impact.axis,2.)
 	for enemy in enemies.duplicate():
 		if not is_instance_valid(enemy) or enemy.hp<=0:continue
 		var center:Vector3=enemy.global_position+Vector3.UP*(.55 if enemy.crawling else 1.1)
-		if not _in_jet36(muzzle,heading,limit,spread,center,enemy.bulk):continue
+		var packet:=flame36.hot_packet(center,enemy.bulk)
+		if packet==null or not _in_jet36(packet.origin,packet.axis,packet.limit,packet.spread,center,enemy.bulk):continue
 		hit=true
 		# A sustained jet weakens the target but cannot skip or extend its burn.
 		enemy.hp=maxi(1,enemy.hp-maxi(1,roundi(_walker_health()*.22*factor)))
@@ -2566,9 +2577,10 @@ func _jet36(delta:float,firing:bool)->void:
 	for animal in creatures.living.duplicate():
 		if not is_instance_valid(animal):continue
 		var center:Vector3=animal.global_position+Vector3.UP*.73
-		if _in_jet36(muzzle,heading,limit,spread,center,1.):
+		var packet:=flame36.hot_packet(center,1.)
+		if packet!=null and _in_jet36(packet.origin,packet.axis,packet.limit,packet.spread,center,1.):
 			hit=true
-			creatures.hurt(animal,.24*factor,heading,center)
+			creatures.hurt(animal,.24*factor,packet.axis,center)
 	if hit:
 		hits_landed+=1
 		if hud_fx!=null:hud_fx.hit(false,false)
@@ -4170,6 +4182,8 @@ func _damage_player(damage: int, paced := true, attacker: Fighter = null) -> voi
 			return
 		if nemesis_enabled and mode == "survival" and is_instance_valid(attacker):
 			nemesis.remember(self, attacker)
+		if is_instance_valid(attacker):
+			fall_axis42 = (player.position-attacker.position).slide(Vector3.UP).normalized()
 		_finish(false)
 
 
@@ -4239,6 +4253,8 @@ func _kill(enemy: Fighter, direction: Vector3, point := Vector3.INF, head := fal
 		corpse = DeathVisual.spawn(self, enemy, camera, enemy.officer, direction, point, severed, random, enemy.missing_leg, enemy.zombie_rig, head_center, not can_revive, burned_out)
 		if can_revive:
 			second_pulse.remember(corpse)
+	if burn != null:
+		fire_fx.burn_remains(corpse, enemy, enemy.bulk, projectile_surfaces.floor_at)
 	corpse.connect("piece_landed", projectile_fx.ground_splash)
 	if burned_out:
 		corpse.connect("body_settled", _burn_settled.bind(enemy.bulk))
@@ -4327,12 +4343,69 @@ func _finish(victory: bool) -> void:
 		return
 	_stop_knife41()
 	ended = true
-	flame36.advance(1.0,false,Vector3.ZERO,Vector3.FORWARD,0.,1)
 	cinema.stop()
 	squad.close()
 	encounters19.clear()
 	field_events.clear()
+	if not victory and is_instance_valid(player) and player.hp <= 0 and is_instance_valid(player.mocap):
+		_begin_fall42()
+		return
+	flame36.advance(1.0,false,Vector3.ZERO,Vector3.FORWARD,0.,1)
 	finished.emit(victory, score, wave)
+
+
+func _begin_fall42() -> void:
+	# End combat now. Only a terminal hit gets this shot, never a revive,
+	# extraction, victory or manual exit. Score and play time stay frozen.
+	if fall_axis42.is_zero_approx():
+		var source := _nearest_threat()
+		if source.is_finite(): fall_axis42 = (player.position-source).slide(Vector3.UP).normalized()
+	if fall_axis42.is_zero_approx(): fall_axis42 = -aim.normalized()
+	if fall_axis42.is_zero_approx(): fall_axis42 = player.global_basis.z
+	fall_time42 = 0.
+	fall_zoom42 = camera.size
+	fall_view42 = camera.global_position
+	player_velocity = Vector3.ZERO
+	fire_lock = true
+	_silence_bursts()
+	reload_sound.stop()
+	grenade_aiming = false
+	rocket_fx.show_preview(Vector3.ZERO,ROCKET_RADIUS,false)
+	for layer in get_children():
+		if layer is CanvasLayer: layer.hide()
+	if is_instance_valid(hud_fx): hud_fx.hide()
+	if breath42.stream != null: breath42.play()
+	player.mocap.play_death42(0.,fall_axis42)
+
+
+func _advance_fall42(delta: float) -> void:
+	var previous := fall_time42
+	fall_time42 += delta
+	player.mocap.play_death42(fall_time42,fall_axis42)
+	# Let nearby attackers finish their swing without another contact check.
+	for enemy in enemies:
+		if enemy.attack > 0. and is_instance_valid(enemy.zombie_rig):
+			enemy.zombie_rig.advance_attack(minf(delta,enemy.attack))
+			enemy.attack = maxf(0.,enemy.attack-delta)
+	if previous < .60 and fall_time42 >= .60 and knee42.stream != null:
+		knee42.play()
+	var impact := MocapHero.Fall42.IMPACT
+	if previous < impact and fall_time42 >= impact and landing42.stream != null:
+		landing42.play()
+	_jet36(delta,false)
+	_process_effects(delta)
+	projectile_fx.advance(delta)
+	combat_glow.advance(delta)
+	# Push towards the body without changing the view angle or looking
+	# outside the original frame at an arena boundary.
+	var ease := smoothstep(0.,1.38,fall_time42)
+	var focus := player.global_position + Vector3.UP*.54 + fall_axis42*.28
+	var push := (focus-fall_view42).slide(camera.global_basis.z.normalized())
+	camera.size = lerpf(fall_zoom42,minf(fall_zoom42,6.4),ease)
+	camera.global_position = fall_view42 + push*(1.-camera.size/maxf(.01,fall_zoom42))
+	if fall_time42 >= MocapHero.DEATH_DURATION42 + .28:
+		fall_time42 = -1.
+		finished.emit(false,score,wave)
 
 
 func _relay_for_wave() -> Vector3:
@@ -5059,7 +5132,7 @@ func _update_hud() -> void:
 		goal_hud.text = "Son tehdide ilerle"
 	else:
 		goal_hud.text = ""
-	help_hud.text = "Sol çubuk yürü  ·  LB koş  ·  Sağ çubuk nişan  ·  RT ateş" if using_pad else ("WASD yürü  ·  Shift koş  ·  Sol tık ateş  ·  R doldur  ·  Tab silah  ·  Ctrl çömel" + ("  ·  G bomba" if grenades > 0 else ""))
+	help_hud.text = "Sol çubuk koş  ·  Sağ çubuk nişan  ·  RT ateş  ·  R3 bıçak" if using_pad else ("WASD koş  ·  Sol tık ateş  ·  Sağ tık bıçak  ·  R doldur  ·  Tab silah  ·  Ctrl çömel" + ("  ·  G bomba" if grenades > 0 else ""))
 	# Key help at the start of a run and again when the player picks up a gamepad.
 	if using_pad != help_pad:
 		help_pad = using_pad
@@ -5078,6 +5151,16 @@ func _show_feedback(message: String) -> void:
 
 
 func _create_audio() -> void:
+	breath42.stream = Assets.sound("res://game/last_breath42.wav")
+	landing42.stream = Assets.sound("res://game/impact42.wav")
+	knee42.stream = landing42.stream
+	knee42.pitch_scale = 1.14
+	knee42.volume_db = -9.
+	for voice42 in [breath42,knee42,landing42]:
+		voice42.bus = Mix32.FOLEY
+		add_child(voice42)
+	breath42.volume_db = -1.
+	landing42.volume_db = -3.
 	sweep_voice41.stream = Assets.sound("res://game/sweep41.wav")
 	strike_voice41.stream = Assets.sound("res://game/strike41.wav")
 	for blade_voice in [sweep_voice41,strike_voice41]:
@@ -5189,10 +5272,43 @@ func _play_impact(at: Vector3, pellet_count: int, head: bool) -> void:
 	impact_voice.play()
 
 
+func _casing_surface42(at: Vector3) -> StringName:
+	# Always use the landing point. No texture readback or camera-space lookup
+	# is needed on the seven arenas, including their mixed-material borders.
+	if grove:
+		# The main trail and fork use the same centre lines as grove_floor.
+		var z := at.z + 5.5
+		var trail := absf(at.x - (11. - .78*z + .48*sin(z*.62)))
+		if at.z < 15. and trail < .57: return &"stone"
+		if trail < 1.08 or absf(at.z - (6. + 2.*sin(at.x*.31) + .82*sin(at.x*.59))) < .32: return &"earth"
+		return &"grass"
+	if frost: return &"snow" if absf(at.z) > 1.6 else &"stone"
+	if glacier: return &"ice" if Glacier.inside(at,1.1) else &"snow"
+	if tower: return &"stone"
+	if city: return &"concrete"
+	if map_id=="citadel":
+		return &"snow" if absf(at.x)>13.5 or at.z>14. else &"stone"
+	if map_id=="oasis":
+		# Approximate the irregular apron and the submerged edges in plate UVs.
+		var u := .5 + at.x/Court.WIDTH
+		var v := .5 + at.z/Court.DEPTH
+		var side := absf(u-.5)
+		if v>.888-.103*minf(1.,side*2.) or (side>.24 and v<.393-.12*(side-.24)): return &"water"
+		if v<.327 and side<.067: return &"stone"
+		if (v>.732 and v<.824 and side>.075) or (v>.48 and v<.64 and u>.263 and u<.36): return &"stone"
+		return &"sand"
+	var floor_kind := projectile_surfaces.floor_at(at)
+	return projectile_surfaces.step_at(at) if floor_kind==&"earth" else floor_kind
+
+
 func _on_casing_contact(at: Vector3, rifle: bool, strength: float) -> void:
 	var distance := at.distance_to(player.global_position)
-	var hard := tower or city or glacier or projectile_surfaces.step_at(at) != &"earth"
-	casing_audio.play_contact(camera.unproject_position(at), distance, rifle, hard, strength)
+	if frost and at.y < -1.:
+		# The deep snow muffles impacts below the parapet.
+		distance *= .55
+		strength *= .55
+	if distance > 9. or strength < .1: return
+	casing_audio.play_contact(camera.unproject_position(at),distance,rifle,_casing_surface42(at),strength)
 
 
 func _on_floor_splash(at: Vector3) -> void:
@@ -5434,8 +5550,8 @@ func close_perks_now() -> void:
 
 
 func _perk_chosen(id: String) -> void:
-	perks.take(id)
-	_apply_perk_effect(id)
+	if perks != null and perks.take(id):
+		_apply_perk_effect(id)
 
 
 func _apply_perk_effect(id: String) -> void:

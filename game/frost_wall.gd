@@ -21,6 +21,12 @@ static func floor_clearance(at: Vector3) -> float:
 	return minf(HALF_SPAN - absf(at.x), WALK_EDGE - absf(at.z))
 
 
+static func snow_plane(at: Vector3) -> Plane:
+	if absf(at.x) >= HALF_SPAN:
+		return Plane(Vector3.ZERO,0.)
+	return Cliffs.snow_plane(at)
+
+
 static func build(parent: Node3D) -> void:
 	var root := Node3D.new()
 	root.name = "FrostRampart"

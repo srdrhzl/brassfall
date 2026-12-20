@@ -2,79 +2,74 @@ shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled, world_vertex_coords;
 
 // Four resident sheets/fields. Packet centres are in world space, not locked
-// to the player or camera. centres.w is age / travel time, headings.xyz is
+// to the player or camera. centres.w is fraction of range, headings.xyz is
 // travel, headings.w is emission order. The radius follows real travel.
 uniform sampler2D atlas : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D vapor : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D billow : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D eddies : filter_linear_mipmap, repeat_enable;
-uniform vec4 centres[64];
-uniform vec4 headings[64];
-// Burst phase, elapsed time after cutoff, local cooling and spread.
-uniform vec4 trails[64];
+uniform vec4 centres[128];
+uniform vec4 headings[128];
+// Independent phase, time at rest, local cooling and spread.
+uniform vec4 trails[128];
 uniform vec3 axis = vec3(1.,0.,0.);
 uniform float reach = 0.1;
 uniform float burst = 0.;
 uniform float timer = 0.;
-uniform vec3 scroll = vec3(0.);
 uniform float injecting = 0.;
 
 varying flat vec4 layer;
-varying flat vec3 packet;
+varying flat vec4 packet;
 
 void vertex() {
 	float kind = UV2.x;
 	float id = UV2.y;
-	int slot = int(kind > 3.5 ? floor(id*0.5) : id);
+	// A second, slower layer shares only the immutable launch ray. Alternate
+	// these two speeds at each sample so older fuel stays behind the front.
+	bool inner = kind > .5 && kind < 1.5 && mod(id,2.) > .5;
+	int slot = int(kind > 3.5 || (kind > .5 && kind < 1.5) ? floor(id*.5) : id);
 	vec4 parcel = centres[slot];
 	vec4 dir = headings[slot];
 	vec4 trail = trails[slot];
 	float phase = trail.x;
 	float off = trail.y;
 	float cold = trail.z;
-	// Fluid on the outside rolls more slowly than the jet's leading edge.
-	// Interpolate neighbouring samples of this burst. A lobe keeps its
-	// texture and phase when it crosses from one sample to the next.
-	float shift = kind < 0.5 ? scroll.x : (kind < 1.5 ? scroll.y : scroll.z);
+	// The same texture travels with one world-space eddy until burnout.
+	// Only the short nozzle spray below consults the current weapon pose.
 	float serial = dir.w;
-	if (kind < 2.5) {
-		// When released, carry the original texture with the parcel instead
-		// of continually injecting new atlas frames into the detached head.
-		shift = mod(shift-off*74.*(kind < 0.5 ? .83 : (kind < 1.5 ? .67 : .46)),4096.);
-		int neighbour = min(63,slot+1);
-		vec4 next_dir = headings[neighbour];
-		vec4 next_pos = centres[neighbour];
-		if (parcel.w > 0. && next_pos.w > 0. && mod(next_dir.w-serial,4096.) == 1.) {
-			float t=fract(shift);
-			parcel=mix(parcel,next_pos,t);
-			dir.xyz=mix(dir.xyz,next_dir.xyz,t);
-			cold=mix(cold,trails[neighbour].z,t);
-		}
-		serial = mod(serial-floor(shift),4096.);
-	}
 	float age = parcel.w;
 	float hash = fract(serial*0.1031);
 	hash *= hash+33.33;
 	float seed = fract(2.*hash*hash)*79.+phase*4.93;
 	vec3 pos = parcel.xyz;
+	float roll = sin(phase + serial*.194);
+	if (inner) {
+		// Constant fraction for the whole lifetime, including lift-off.
+		// Drift is radial, never a pull towards a moving gun.
+		float speed = .752+.072*roll+.127*sin(seed);
+		pos -= dir.xyz*(1.-speed);
+		age *= speed;
+		seed += 15.74;
+	}
 	float travel = length(dir.xyz);
 	vec3 forward = dir.xyz/max(0.00001,travel);
-	float opacity = smoothstep(0.,0.04,age)*(1.-smoothstep(0.90,1.15,age));
+	float opacity = smoothstep(0.,0.04,age);
 	float frame = 0.;
 	float angle = 0.;
 	float thermal = 0.;
 	vec2 size = vec2(0.);
-	float radius = trail.w*travel;
-	// Two scales of moving vortices. Neighbouring parcels turn together,
-	// while droplets and folds have independent spin and crosswind.
+	float radius = trail.w*travel*(.91+.093*sin(seed));
+	// Turbulence distorts a lobe around its own ray.
 	float spin = (11.8+2.35*sin(phase))*age-3.04*timer+phase+off*3.2;
 	float curl = sin(spin)+0.43*sin(21.5*age+timer*2.53+phase*2.12);
-	float pulse = 0.98 + 0.19*cos(spin*1.87+phase) + 0.095*sin(3.23*spin+phase*.83);
-	pulse *= 1.0+.095*sin(9.7*age+phase*1.64-timer*3.4);
+	float pulse = 0.98 + 0.105*cos(spin*1.87+phase) + 0.054*sin(3.23*spin+phase*.83);
+	pulse *= 1.0+.055*sin(9.7*age+phase*1.64-timer*3.4);
+	pulse *= 1.+.107*roll;
+	if (kind > .5 && kind < 1.5 && !inner) pulse=max(.92,pulse);
 	vec3 up = vec3(0.,1.,0.);
 	vec3 across = cross(forward,up);
-	pos += across*radius*(curl*.36+(.13+.28*cold)*sin(seed+age*4.));
-	pos.y += radius*(.17+.24*age+.27*cos(spin)+(.13+.25*cold)*sin(seed*2.+age*5.));
+	pos += across*radius*(.16*sin(seed*2.1)+.087*sin(age*4.+seed)+.107*curl);
+	pos.y += radius*(.12+.21*age+.11*cos(spin)+.16*sin(seed*2.+age*5.));
 	pos.y = max(pos.y,0.08);
 	if (kind < 0.5) {
 		// Soot rolls back from the leading edge and drifts above the flame.
@@ -83,36 +78,50 @@ void vertex() {
 		size = vec2(2.57,2.30)*radius*pulse;
 		pos += up*radius*(0.46+0.35*cos(3.6*age+seed));
 		pos += across*radius*0.45*sin(seed*4.);
-		opacity *= (.70*smoothstep(.38,1.,age)+.34*smoothstep(.08,.57,cold))*(1.-smoothstep(.45,1.,cold));
+		opacity *= (.235*smoothstep(.52,1.,age)+.55*smoothstep(.15,.64,cold))*(1.-smoothstep(.45,1.,cold));
 		size *= 1.+cold*.31;
 	} else if (kind < 1.5) {
 		// The combustion fronts grow from folded fuel into rolling heads.
 		frame = 2.4+5.65*age+1.45*sin(seed)+3.9*smoothstep(0.79,1.16,age)+cold*4.7;
-		angle = 0.6*sin(seed)+age*sin(seed*15.)*1.22;
-		size = vec2(1.05+radius*2.68,0.28+radius*2.44)*pulse;
-		thermal = .84-.32*age+.09*sin(1.41*spin)-.50*cold;
-		opacity *= .97*(1.-smoothstep(.16,.85,cold));
-		size *= 1.-.47*cold;
+		angle = 0.42*sin(seed)+age*sin(seed*15.)*1.10;
+		size = vec2(.83+radius*2.28,.32+radius*2.17)*pulse;
+		if (inner) {
+			angle += .48*cos(seed);
+			frame += 1.56;
+			size *= vec2(1.08,.79);
+			pos.y += radius*(.09+.26*sin(seed+age));
+		}
+		thermal = .83-.245*age+.077*sin(1.41*spin)+.064*roll-.398*cold;
+		opacity *= (inner ? .36 : .68)*(1.-smoothstep(.095,.79,cold));
+		if (inner) {
+			opacity *= smoothstep(.0,.14,age)*(1.-smoothstep(.04,.57,cold));
+			thermal += .013;
+		}
+		size *= 1.+.13*sin(3.14*cold)-.26*cold;
 	} else if (kind < 2.5) {
 		// Strips of hot fuel peel off the rolling surface. The flame atlas
 		// rises from its bottom edge, so its top faces downstream.
 		frame = mod(seed*3.6+age*22.,64.);
-		angle = 0.10*curl+age*0.58*sin(seed+age*3.6);
-		size = vec2(1.54+radius*1.46,0.21+radius*1.03)*pulse;
-		pos += across*radius*0.48*cos(seed*3.2+age*4.);
-		pos.y += radius*0.27*cos(seed*8.+age*6.2);
-		thermal = 1.03-0.30*age;
-		opacity *= (0.84-0.46*age)*(1.-smoothstep(0.54,0.98,age));
+		float wake = travel*(.26+.076*sin(seed*2.));
+		angle = 0.043*curl+age*0.12*sin(seed+age*3.6);
+		// This filament stretches behind its own moving front. It never
+		// points back at a displaced nozzle or towards a newer flame.
+		pos -= forward * (.5*wake);
+		size = vec2(.72+radius*1.22+wake,.21+radius*1.46)*pulse;
+		pos += across*radius*0.22*cos(seed*3.2+age*4.);
+		pos.y += radius*0.14*cos(seed*8.+age*6.2);
+		thermal = .97-0.32*age;
+		opacity *= (.41-.22*age)*(1.-smoothstep(.21,.83,age));
 	} else if (kind < 3.5) {
 		// A short atomising spray anchors the moving parcels to the nozzle.
 		seed = id*7.78+burst*3.41;
 		forward = axis;
 		age = id*0.023;
-		float run = min(reach,1.73);
+		float run = min(reach,.76);
 		pos = MODEL_MATRIX[3].xyz+axis*(run*(0.135+id*0.152));
 		frame = mod(seed+timer*24.,64.);
 		angle = .06*sin(id*1.42+timer*13.+burst);
-		size = vec2(run*(0.41+id*0.19),min(1.,run*2.)*(0.109+0.082*id));
+		size = vec2(run*(0.50+id*0.17),min(1.,run*2.)*(0.097+0.046*id));
 		opacity = injecting;
 		thermal = 1.21-id*0.073;
 	} else {
@@ -122,7 +131,7 @@ void vertex() {
 		angle = 0.27*sin(seed*2.)+0.14*curl;
 		thermal = 0.86-0.35*age+0.23*sin(seed+age*4.);
 		size = vec2(0.19+0.09*cos(seed),0.051+0.017*sin(seed));
-		opacity *= smoothstep(0.08,0.43,age);
+		opacity *= .57*smoothstep(0.08,0.43,age);
 	}
 	// Screen-space tangent works for the game's orthographic views in
 	// both directions. The depth bias keeps the lower swirl off the floor.
@@ -134,10 +143,9 @@ void vertex() {
 	VERTEX = pos + along*q.x + side*q.y + eye*(size.y*0.235);
 	if (kind > 1.5 && kind < 2.5) opacity*=1.-smoothstep(.06,.65,cold);
 	if (kind > 3.5) opacity*=1.-smoothstep(.25,.8,cold);
-	if (kind < 2.5 || kind > 3.5) opacity *= smoothstep(0.,6.,float(slot));
 	if (opacity < 0.001) { VERTEX = MODEL_MATRIX[3].xyz; }
 	layer = vec4(kind,opacity,frame,thermal);
-	packet = vec3(age,seed,spin);
+	packet = vec4(age,seed,spin,cold);
 }
 
 vec4 sheet(sampler2D tex, vec2 uv, vec2 grid, float frame) {
@@ -178,7 +186,13 @@ void fragment() {
 			vec4 f = sheet(billow,uv,vec2(5.),layer.z);
 			float brightness = dot(f.rgb,vec3(0.45,0.42,0.13));
 			temp = layer.w + 0.53*(brightness-0.51) + rough*0.62 + fold*0.52;
-			alpha *= f.a*(1.-smoothstep(0.80,1.0,dot(q,q)));
+			// A soft interior stays luminous even between atlas tongues.
+			// This density is local to the same eddy, never a strip to the muzzle.
+			float core = .715*(1.-smoothstep(.13,.61,dot(q,q)));
+			float heat = 1.-smoothstep(.04,.70,packet.w);
+			float belly = .598+.193*rough+.17*fold+.255*(brightness-.44);
+			temp = mix(temp,max(temp,belly),heat);
+			alpha *= max(core, f.a)*(1.-smoothstep(.67,1.0,dot(q,q)));
 		} else {
 			vec4 f = sheet(atlas,vec2(uv.y,1.-uv.x),vec2(16.,4.),layer.z);
 			temp = layer.w+0.35*(f.g-0.65)+0.34*rough+0.33*fold;

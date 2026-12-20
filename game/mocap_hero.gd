@@ -4,6 +4,9 @@ signal foot_planted(at: Vector3)
 
 const MODEL_PATH := "res://game/art/Rifle.scn"
 const MODEL_SCALE := 1.33
+const Fall42 := preload("res://game/hero_fall42.gd")
+const DEATH_DURATION42 := Fall42.DURATION
+var _fall42: Fall42
 # Backward ankle speed during the stable support phases of the in-place clips.
 const WALK_CLIP_SPEED := 1.16
 const JOG_CLIP_SPEED := 2.85
@@ -206,7 +209,21 @@ func _is_torso_track(bone_name: String) -> bool:
 	return false
 
 
+func play_death42(elapsed: float, direction: Vector3) -> void:
+	if _fall42 == null:
+		_fall42 = Fall42.new()
+		_fall42.begin(self,direction)
+	_fall42.sample(self,elapsed)
+
+
+func reset_death42() -> void:
+	if _fall42 == null: return
+	_fall42.restore(self)
+	_fall42 = null
+
+
 func move(step: Vector3, jogging: bool, delta: float, yaw_rate := 0.0) -> void:
+	reset_death42()
 	release_cut()
 	_release_arms()
 	if reload_applied:

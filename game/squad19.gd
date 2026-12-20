@@ -362,24 +362,20 @@ func _controls(run, m: Member, i: int, delta: float) -> void:
 	var look := Vector2.ZERO
 	var fire := false
 	var reload_now := false
-	var sprint := false
 	if m.pad >= 0:
 		movement = _stick(Vector2(Input.get_joy_axis(m.pad, JOY_AXIS_LEFT_X), Input.get_joy_axis(m.pad, JOY_AXIS_LEFT_Y)))
 		look = _stick(Vector2(Input.get_joy_axis(m.pad, JOY_AXIS_RIGHT_X), Input.get_joy_axis(m.pad, JOY_AXIS_RIGHT_Y)))
 		fire = Input.get_joy_axis(m.pad, JOY_AXIS_TRIGGER_RIGHT) > 0.35
-		sprint = Input.is_joy_button_pressed(m.pad, JOY_BUTTON_LEFT_SHOULDER)
 		m.helping = Input.is_joy_button_pressed(m.pad, JOY_BUTTON_A)
 		reload_now = Input.is_joy_button_pressed(m.pad, JOY_BUTTON_X)
 	if i == 1:
 		movement = (movement + Input.get_vector("team2_left", "team2_right", "team2_up", "team2_down")).limit_length()
 		fire = fire or Input.is_action_pressed("team2_fire")
-		sprint = sprint or Input.is_action_pressed("team2_sprint")
 		m.helping = m.helping or Input.is_action_pressed("team2_help")
 		reload_now = reload_now or Input.is_action_just_pressed("team2_reload")
 	if m.helping:
 		fire = false
-	var speed: float = run.JOG_SPEED if sprint else run.WALK_SPEED
-	var desired: Vector3 = run._screen_direction(movement) * speed
+	var desired: Vector3 = run._screen_direction(movement.normalized()) * run.JOG_SPEED
 	var gap: Vector3 = run.player.position - m.actor.position
 	if gap.length_squared() > 6.5 * 6.5:
 		# Follow the bend when terrain blocks the direct path to the leader.
@@ -424,7 +420,7 @@ func _controls(run, m: Member, i: int, delta: float) -> void:
 	var old_yaw: float = m.actor.rotation.y
 	m.actor.rotation.y = rotate_toward(old_yaw, atan2(-m.aim.x, -m.aim.z), delta * 16.0)
 	if m.actor.mocap != null:
-		m.actor.mocap.move(step, m.velocity.length() > run.JOG_ENTER_SPEED, delta, angle_difference(old_yaw, m.actor.rotation.y) / delta)
+		m.actor.mocap.move(step, step.length_squared() > 0.00000001, delta, angle_difference(old_yaw, m.actor.rotation.y) / delta)
 		var rig = m.actor.mocap
 		var desired_aim: Vector3 = rig.aim_pivot().direction_to(goal) if goal.is_finite() else m.aim
 		var swing := Quaternion(-m.marker.global_basis.z.normalized(), desired_aim)
@@ -432,7 +428,7 @@ func _controls(run, m: Member, i: int, delta: float) -> void:
 			swing = Quaternion.IDENTITY.slerp(swing, 0.58 / swing.get_angle())
 		rig.rotate_upper_body(Basis(swing))
 	else:
-		run._animate_fighter(m.actor, step.length() / (delta * speed), delta, step.length() * 3.0)
+		run._animate_fighter(m.actor, step.length() / (delta * run.JOG_SPEED), delta, step.length() * 3.0)
 	if ready and -m.actor.basis.z.dot(m.aim) > 0.95:
 		_shoot(run, m, i, goal)
 

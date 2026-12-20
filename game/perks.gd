@@ -49,7 +49,7 @@ const PERKS := [
 	{"id": "shock", "name": "Şok Dalgası", "group": "KAOS", "max": 2,
 		"ranks": ["Doldururken çevrendeki zombiler geri savrulur.", "Dalga genişler ve çarptığı zombileri yaralar."]},
 ]
-## Offered only when fewer than three perks can still rank up.
+## One repeatable reward when fewer upgrades remain than the hand can hold.
 const SUPPLY := {"id": "supply", "name": "Takviye", "group": "BEDEN", "max": 999, "ranks": ["35 can ve 500 puan."]}
 
 var level := 1
@@ -108,30 +108,40 @@ func offer_count() -> int:
 
 ## Different perks to choose from, spread over the groups where possible.
 func offer(rng: RandomNumberGenerator) -> Array[String]:
-	# A banked choice owns its offer, including when its picker is dismissed.
-	if pending > 0 and not _pending_offer.is_empty():
-		return _pending_offer.duplicate()
 	var picks := _offer_picks(rng)
 	if shown.is_empty():
 		last_opening = picks.duplicate()
 	for id in picks:
-		shown[id] = int(shown.get(id, 0)) + 1
+		if pending <= 0 or not _pending_offer.has(id):
+			shown[id] = int(shown.get(id, 0)) + 1
 	if pending > 0:
 		_pending_offer = picks.duplicate()
 	return picks
 
 
+func _can_upgrade(perk: Dictionary) -> bool:
+	return not perk.is_empty() and rank(perk.id) < int(perk.max)
+
+
 func _offer_picks(rng: RandomNumberGenerator) -> Array[String]:
 	var count := offer_count()
-	var open: Array[String] = []
+	var pool: Array[String] = []
 	for perk: Dictionary in PERKS:
-		if rank(perk.id) < int(perk.max):
-			open.append(perk.id)
+		if _can_upgrade(perk):
+			pool.append(perk.id)
 	var picks: Array[String] = []
 	var groups := {}
+	# Reopening a banked hand keeps its valid cards without spending RNG.
+	# Remove each retained ID from the pool so stale duplicates cannot return.
+	if pending > 0:
+		for id in _pending_offer:
+			if picks.size() == count: break
+			if not pool.has(id): continue
+			pool.erase(id)
+			picks.append(id)
+			groups[str(info(id).group)] = true
 	# Perks shown least so far come first, so every perk comes round before any repeats;
 	# among those, a group not yet in the offer where one is left.
-	var pool := open.duplicate()
 	# Keep the previous opening out of the first hand only. It is eligible again on hand two.
 	if shown.is_empty() and pool.size() >= count + last_opening.size():
 		for id in last_opening:
@@ -156,16 +166,25 @@ func _offer_picks(rng: RandomNumberGenerator) -> Array[String]:
 	return picks
 
 
-func take(id: String) -> void:
+func can_take(id: String) -> bool:
 	if pending <= 0:
-		return
-	if not _pending_offer.is_empty() and not _pending_offer.has(id):
-		return
+		return false
+	# Before the first deal a run may grant a starting perk directly.
+	# Afterwards a second callback must wait until another hand is dealt.
+	if not _pending_offer.has(id) and (not shown.is_empty() or not _pending_offer.is_empty() or id == SUPPLY.id):
+		return false
+	return id == SUPPLY.id or _can_upgrade(info(id))
+
+
+func take(id: String) -> bool:
+	if not can_take(id):
+		return false
 	pending -= 1
 	_pending_offer.clear()
 	if id != SUPPLY.id:
 		ranks[id] = rank(id) + 1
 	taken.append(id)
+	return true
 
 
 ## What the next rank of a perk does, for its card.

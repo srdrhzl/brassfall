@@ -6,6 +6,40 @@ const WIDTH := 96.0
 const COLUMNS := 320
 const STRIDE := COLUMNS + 1
 static var _mesh: ArrayMesh
+# Reuse the exact vertex grid built for the two visible banks. Their rows
+# run in opposite orders and each cell shares a B–C diagonal.
+static var _grid := PackedVector3Array()
+static var _back_rows := 0
+static var _front_rows := 0
+const BANK_EDGE := 3.5
+const ROW_STEP := .30
+const BANK_ROWS := 97
+const BREAK := BANK_EDGE + (BANK_ROWS - 1) * ROW_STEP
+const FAR_STEP := .87
+
+
+static func snow_plane(at: Vector3) -> Plane:
+	var depth := absf(at.z)
+	if _grid.is_empty() or depth < BANK_EDGE or depth > 60.14:
+		return Plane(Vector3.ZERO,0.)
+	var x := fposmod(at.x + WIDTH * .5, WIDTH) * COLUMNS / WIDTH
+	var z := (depth - BANK_EDGE) / ROW_STEP if depth <= BREAK else BANK_ROWS - 1. + (depth - BREAK) / FAR_STEP
+	var stride := _front_rows
+	var start := _back_rows * STRIDE
+	if at.z < 0.:
+		start = 0
+		stride = _back_rows
+		z = stride - 1. - z
+	var ix := mini(floori(x), COLUMNS - 1)
+	var iz := clampi(floori(z),0,stride - 2)
+	var a := start + ix * stride + iz
+	# Use precisely the same of the two triangles as _append_bank.
+	var third := a if x-ix+z-iz <= 1. else a+stride+1
+	var result := Plane(_grid[a+stride],_grid[a+1],_grid[third])
+	if result.normal.y < 0.:
+		result = -result
+	result.d += result.normal.x * (at.x - (x * WIDTH / COLUMNS - WIDTH * .5))
+	return result
 
 const GLACIER := """
 shader_type spatial;
@@ -156,14 +190,17 @@ static func _make_mesh() -> ArrayMesh:
 	for back in [true, false]:
 		var start := xyz.size()
 		var rows := PackedFloat32Array()
-		for i in 97:
-			rows.append(3.5 + 0.30*i)
+		for i in BANK_ROWS:
+			rows.append(BANK_EDGE + ROW_STEP*i)
 		for i in range(1, 33):
-			rows.append(32.3 + 0.87*i)
+			rows.append(BREAK + FAR_STEP*i)
 		if back:
 			for i in range(1, 20):
 				rows.append(60.14 + 1.85*i)
 			rows.reverse()
+			_back_rows = rows.size()
+		else:
+			_front_rows = rows.size()
 		for col in STRIDE:
 			var x := WIDTH*(float(col)/COLUMNS - 0.5)
 			# A single turn around a noise cylinder matches both height and slope.
@@ -258,6 +295,7 @@ static func _make_mesh() -> ArrayMesh:
 					y = lerpf(y,-9.76 + .31*(x-31.) + .63*basin + .34*fold + .16*grit,terrace)
 				xyz.append(Vector3(x,y,z))
 		_append_bank(start, rows.size(), xyz, normals, tint, faces)
+	_grid = xyz
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = xyz

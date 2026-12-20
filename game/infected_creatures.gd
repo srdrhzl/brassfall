@@ -2,6 +2,7 @@ extends Node3D
 # Infected animals: fast pack hunters that run in, crouch, lunge and bite.
 # Each kind is a CC0 Quaternius model (game/creatures/CREDITS.md) loaded from FBX at run
 # time, so new kinds only need a model file and a row in KINDS.
+const HoundPose42 := preload("res://game/hound_pose42.gd")
 const ShotGeometry := preload("res://game/shot_geometry.gd")
 
 const KINDS := {
@@ -23,6 +24,7 @@ class Creature extends Node3D:
 	var hp := 1.0
 	var model: Node3D
 	var anim: AnimationPlayer
+	var gait42 := HoundPose42.new()
 	var walk_clip: StringName
 	var idle_clip: StringName
 	var state := 0
@@ -31,7 +33,11 @@ class Creature extends Node3D:
 	var lunge_from := Vector3.ZERO
 	var lunge_to := Vector3.ZERO
 	var bitten := false
-	var weave := 0.0
+	var flank := 1.0
+	var approach := .0
+	var last_prey42 := Vector3.INF
+	var prey_velocity := Vector3.ZERO
+	var takeoff := Vector3.FORWARD
 	var length := 1.0
 	var height := 0.6
 	var speed := 5.0
@@ -156,7 +162,8 @@ func spawn(kind: StringName, at: Vector3, facing: Vector3) -> Creature:
 	creature.height = template.height
 	creature.speed = float(info.speed) * random.randf_range(0.92, 1.08)
 	creature.stride = info.stride
-	creature.weave = random.randf_range(0.0, TAU)
+	creature.flank = -1. if living.size()%2==0 else 1.
+	creature.approach = random.randf_range(.09,.23)
 	add_child(creature)
 	creature.position = at
 	creature.rotation.y = atan2(-facing.x, -facing.z)
@@ -177,6 +184,7 @@ func spawn(kind: StringName, at: Vector3, facing: Vector3) -> Creature:
 	for mesh in model.find_children("*", "MeshInstance3D", true, false):
 		(mesh as MeshInstance3D).material_override = _fur(info.fur)
 	creature.hp = 1.0
+	creature.gait42.setup(creature)
 	living.append(creature)
 	if arena_inside.is_valid():
 		creature.reset_physics_interpolation()
@@ -228,89 +236,125 @@ func advance(delta: float, prey: Vector3) -> void:
 	for creature in living:
 		var victim: Node3D = team_target.call(creature.position) if team_target.is_valid() else null
 		_hunt(creature, delta, victim.position if victim != null else prey, victim)
-		_pose(creature)
+		creature.gait42.track(creature, victim.position if victim != null else prey, delta)
 	for index in range(bodies.size() - 1, -1, -1):
 		_rot(bodies[index], delta, index)
 
 
 func _bite_clear(creature: Creature, prey: Vector3) -> bool:
-	return not arena_inside.is_valid() or (arena_clear.is_valid() and arena_clear.call(creature.position, prey))
+	# The tower also has line-of-sight limits but no inside callback.
+	return not arena_clear.is_valid() or arena_clear.call(creature.position, prey)
 
 
 func _hunt(creature: Creature, delta: float, prey: Vector3, victim: Node3D = null) -> void:
-	var offset := prey - creature.position
-	offset.y = 0.0
+	if delta <= 0.: return
+	var offset := (prey-creature.position).slide(Vector3.UP)
 	var distance := offset.length()
-	var toward := offset / maxf(distance, 0.001)
+	var toward := offset/distance if distance>.001 else -creature.basis.z
 	var info: Dictionary = KINDS[creature.kind]
-	creature.timer = maxf(0.0, creature.timer - delta)
-	creature.stagger = maxf(0.0, creature.stagger - delta)
+	var reach := float(info.reach)
+	var side := Vector3.UP.cross(toward)*creature.flank
+	# Estimate the prey's motion, rejecting teleports and a change of target.
+	if creature.last_prey42.is_finite():
+		var dv := (prey-creature.last_prey42).slide(Vector3.UP)/delta
+		creature.prey_velocity = creature.prey_velocity.lerp(dv,1.-exp(-delta*12.)) if dv.length_squared()<144. else Vector3.ZERO
+	creature.last_prey42 = prey
+	creature.timer = maxf(0.,creature.timer-delta)
+	creature.stagger = maxf(0.,creature.stagger-delta)
 	match creature.state:
 		State.CHASE:
-			creature.weave += delta * 5.0
-			# Even close prey can be behind the inside corner of a bend.
+			var direct := distance <= reach and _bite_clear(creature,prey)
+			# Lead a moving target by a short step. Approach from a consistent
+			# flank, then close directly. Never aim through terrain.
 			var route := toward
-			if arena_route.is_valid() and (distance > float(info.reach) or not _bite_clear(creature, prey)):
-				var point: Vector3 = arena_route.call(creature.position, prey)
-				route = (point - creature.position).slide(Vector3.UP).normalized()
-			var side := Vector3.UP.cross(route)
-			var heading := route + side * sin(creature.weave) * clampf(distance / 8.0, 0.0, 0.45)
+			if not direct and arena_route.is_valid():
+				var point: Vector3 = arena_route.call(creature.position,prey)
+				route = (point-creature.position).slide(Vector3.UP).normalized()
+			var line := route.dot(toward)>.99
+			var heading := route
+			if line:
+				var flank_weight := smoothstep(reach,reach+3.6,distance)
+				heading += side*creature.approach*flank_weight
+				heading += creature.prey_velocity.slide(route)*minf(.075,.32/maxf(distance,1.))
 			for other in living:
-				if other == creature:
-					continue
-				var apart := creature.position - other.position
-				apart.y = 0.0
-				var gap := apart.length()
-				if gap < 0.9 and gap > 0.001:
-					heading += apart / gap * (0.9 - gap) * 2.2
-			# Never run into the prey: circle at biting distance until the lunge.
-			var keep := 0.45 + creature.length * 0.55
-			if distance < keep:
-				heading = heading.slide(toward) - toward * (keep - distance) * 3.0
-			heading = heading.normalized()
-			var pace := creature.speed * (0.3 if creature.stagger > 0.0 else 1.0)
-			creature.velocity = creature.velocity.lerp(heading * pace, 1.0 - exp(-delta * 6.0))
-			_turn(creature, creature.velocity, delta, 9.0)
-			_step(creature, creature.velocity * delta)
-			var facing := -creature.basis.z
-			if (distance < float(info.reach) and facing.dot(toward) > 0.9
-					and creature.stagger <= 0.0 and _bite_clear(creature, prey)):
-				creature.state = State.WINDUP
-				creature.timer = WINDUP
+				if other==creature: continue
+				var apart := (creature.position-other.position).slide(Vector3.UP)
+				var gap2 := apart.length_squared()
+				if gap2<1.15:
+					var gap := sqrt(gap2)
+					var away := apart/gap if gap>.001 else side
+					heading += away*(1.08-gap)*(.58 if direct else 1.45)
+			if direct: heading = heading.lerp(toward,.64)
+			if heading.is_zero_approx(): heading=toward
+			heading=heading.normalized()
+			# The chest must turn before the dog can accelerate. Slow for
+			# tight corners instead of translating sideways at full gallop.
+			var steer := lerpf(10.7,4.65,clampf(creature.velocity.length()/creature.speed,0.,1.))
+			_turn(creature,heading,delta,steer)
+			var forward := -creature.basis.z
+			var pace := creature.speed * smoothstep(-.2,.89,forward.dot(heading))
+			if line: pace *= lerpf(.22,1.,smoothstep(reach-.41,reach+1.4,distance))
+			if creature.stagger>0.: pace *= .23
+			if direct and distance<.35+creature.length*.52: pace=0.
+			var acceleration := 29. if creature.velocity.length_squared()>pace*pace else 18.
+			creature.velocity = creature.velocity.move_toward(forward*pace,delta*acceleration)
+			var start := creature.position
+			_step(creature,creature.velocity*delta)
+			creature.velocity = (creature.position-start)/delta
+			if direct and forward.dot(toward)>.91 and creature.stagger<=0.:
+				creature.state=State.WINDUP
+				creature.timer=WINDUP
 		State.WINDUP:
-			creature.velocity = creature.velocity.move_toward(Vector3.ZERO, delta * 30.0)
-			_turn(creature, toward, delta, 14.0)
-			if creature.timer <= 0.0:
-				if not _bite_clear(creature, prey):
-					creature.state = State.CHASE
+			creature.velocity=creature.velocity.move_toward(Vector3.ZERO,delta*22.)
+			if distance>.48+creature.length*.50:
+				_step(creature,creature.velocity*delta)
+			_turn(creature,toward,delta,9.)
+			if creature.timer<=0.:
+				if not _bite_clear(creature,prey) or (-creature.basis.z).dot(toward)<.62 or distance>reach+1.32:
+					creature.state=State.CHASE
 					return
-				creature.state = State.LUNGE
-				creature.timer = LUNGE
-				creature.bitten = false
-				creature.lunge_from = creature.position
-				creature.lunge_to = prey - toward * (0.30 + creature.length * 0.45)
+				var lead:= (offset+creature.prey_velocity*.13).normalized()
+				creature.takeoff=toward.lerp(lead,.65).normalized() if lead.dot(toward)>.65 else toward
+				var extension:=clampf((offset+creature.prey_velocity*.13).dot(creature.takeoff)-(.30+creature.length*.30),0.,reach-.23)
+				creature.lunge_from=creature.position
+				creature.lunge_to=creature.position+creature.takeoff*extension
+				creature.state=State.LUNGE
+				creature.timer=LUNGE
+				creature.bitten=false
+				creature.velocity=Vector3.ZERO
 		State.LUNGE:
-			var phase := 1.0 - creature.timer / LUNGE
-			var next := creature.lunge_from.lerp(creature.lunge_to, smoothstep(0.0, 1.0, phase))
-			_step(creature, next - creature.position)
-			if (not creature.bitten and phase > 0.45 and creature.position.distance_to(prey) < 0.95
-					and _bite_clear(creature, prey)):
-				creature.bitten = true
-				if victim != null and team_bite.is_valid():
-					team_bite.call(victim, int(info.bite))
-				elif bite_player.is_valid():
-					bite_player.call(int(info.bite))
-			if creature.timer <= 0.0:
-				creature.state = State.RECOVER
-				creature.timer = RECOVER
-				# Hit and run: spring back out of reach before circling in again.
-				creature.velocity = (-toward + Vector3.UP.cross(toward) * random.randf_range(-0.7, 0.7)).normalized() * 3.4
+			# Once the rear paws leave the ground, the dog cannot steer.
+			var phase:=1.-creature.timer/LUNGE
+			var next:=creature.lunge_from.lerp(creature.lunge_to,phase*(1.5-.5*phase))
+			var start:=creature.position
+			_turn(creature,creature.takeoff,delta,5.5)
+			_step(creature,(next-start).limit_length(1.5*delta*reach/LUNGE))
+			# Don't snap past another animal if it blocked the jump.
+			if (creature.position-next).length_squared()>.0004:
+				creature.lunge_to=creature.position
+				creature.lunge_from=creature.position
+			creature.velocity=(creature.position-start)/delta
+			var gap:=(prey-creature.position).slide(Vector3.UP)
+			if not creature.bitten and phase>=.36 and phase<=.93 and gap.length_squared()<.95*.95 and gap.dot(-creature.basis.z)>.54*gap.length()-.06 and _bite_clear(creature,prey):
+				creature.bitten=true
+				if victim!=null and team_bite.is_valid():team_bite.call(victim,int(info.bite))
+				elif bite_player.is_valid():bite_player.call(int(info.bite))
+			if creature.timer<=0.:
+				creature.state=State.RECOVER
+				creature.timer=RECOVER
+				if creature.bitten:creature.velocity=Vector3.ZERO
+				else:creature.velocity=creature.velocity.limit_length(2.45)
 		State.RECOVER:
-			creature.velocity = creature.velocity.move_toward(Vector3.ZERO, delta * 4.0)
-			_turn(creature, toward, delta, 6.0)
-			_step(creature, creature.velocity * delta)
-			if creature.timer <= 0.0:
-				creature.state = State.CHASE
+			var phase:=1.-creature.timer/RECOVER
+			# Plant the front feet, absorb momentum, then sidestep and reset.
+			var reset:=side*1.17-toward*maxf(0.,1.52-distance)*1.7
+			var pace:=smoothstep(.13,.38,phase)*(1.-smoothstep(.71,1.,phase))
+			creature.velocity=creature.velocity.move_toward(reset*pace,delta*15.)
+			_turn(creature,toward,delta,lerpf(1.3,8.,smoothstep(.08,.56,phase)))
+			_step(creature,creature.velocity*delta)
+			if creature.timer<=0.:
+				creature.flank = -creature.flank
+				creature.state=State.CHASE
 
 
 func _turn(creature: Creature, direction: Vector3, delta: float, rate: float) -> void:
@@ -320,43 +364,33 @@ func _turn(creature: Creature, direction: Vector3, delta: float, rate: float) ->
 
 
 func _step(creature: Creature, amount: Vector3) -> void:
+	# Limit the closing component before resolving walls, including at
+	# takeoff and landing. A blocked leap stops instead of sliding sideways.
+	for other in living:
+		if other==creature: continue
+		var away:=(creature.position-other.position).slide(Vector3.UP)
+		var gap2:=away.length_squared()
+		if gap2>2.56 or gap2<.000001: continue
+		var gap:=sqrt(gap2)
+		var normal:=away/gap
+		var room:=(creature.length+other.length)*.245
+		var closing:=-amount.dot(normal)
+		var allowed:=maxf(0.,gap-room)
+		if closing<=allowed: continue
+		if creature.state==State.LUNGE:
+			amount*=allowed/closing
+		else:
+			amount+=normal*(closing-allowed)
 	var next := creature.position + amount
 	if arena_step.is_valid():
 		next = arena_step.call(creature.position, next)
 	creature.position = next
 
 
-# The skeleton is posed every rendered frame; it is not physics interpolated.
+# Speed and direction come from the displacement that survived wall collisions.
 func _process(delta: float) -> void:
 	for creature in living:
-		if creature.anim.current_animation == "":
-			continue
-		var ground_speed := Vector2(creature.velocity.x, creature.velocity.z).length()
-		var rate := clampf(ground_speed / creature.stride, 0.0, 3.0) if creature.state == State.CHASE else (0.4 if creature.state == State.WINDUP else 2.4)
-		creature.anim.advance(delta * maxf(rate, 0.25))
-
-
-# Body language on the model node, set on physics ticks so it is interpolated with the body.
-func _pose(creature: Creature) -> void:
-	var ground_speed := Vector2(creature.velocity.x, creature.velocity.z).length()
-	var phase := 0.0
-	var bob := 0.0
-	var pitch := 0.0
-	match creature.state:
-		State.WINDUP:
-			phase = 1.0 - creature.timer / WINDUP
-			bob = -0.10 * creature.length * smoothstep(0.0, 1.0, phase)
-			pitch = -0.16 * phase
-		State.LUNGE:
-			phase = 1.0 - creature.timer / LUNGE
-			bob = 0.32 * creature.length * sin(PI * phase)
-			pitch = 0.35 * cos(PI * phase)
-		_:
-			var gallop := creature.anim.current_animation_position / maxf(0.01, creature.anim.current_animation_length)
-			bob = absf(sin(gallop * TAU * 2.0)) * 0.05 * creature.length * clampf(ground_speed / 4.0, 0.0, 1.0)
-			pitch = -0.06 * clampf(ground_speed / creature.speed, 0.0, 1.0)
-	creature.model.position.y = bob
-	creature.model.rotation.z = pitch
+		creature.gait42.advance(creature,delta)
 
 
 # Shots resolve against the animal's footprint: a tall ellipsoid standing on its outline, so a

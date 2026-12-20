@@ -164,6 +164,7 @@ var lights: Array[OmniLight3D] = []
 var quad := QuadMesh.new()
 var shader := Shader.new()
 var body_flames := 0
+var embers42 := preload("res://game/embers42.gd").new()
 
 
 func setup(view: Camera3D, rng: RandomNumberGenerator) -> void:
@@ -176,6 +177,8 @@ func setup(view: Camera3D, rng: RandomNumberGenerator) -> void:
 	small = _sheet("res://game/vfx/explosion_small.webp", Vector2(5, 5), 25)
 	flame = _sheet("res://game/vfx/flame.webp", Vector2(16, 4), 64)
 	smoke = _sheet("res://game/vfx/smoke.webp", Vector2(8, 8), 64)
+	add_child(embers42)
+	embers42.setup(view.global_position-view.global_basis.z*4.,flame.texture,smoke.texture)
 	for i in LIGHTS:
 		var light := OmniLight3D.new()
 		light.shadow_enabled = false
@@ -278,7 +281,7 @@ func burn_body(body: Node3D, seconds: float) -> void:
 		return
 	body_flames += 1
 	for i in 2:
-		var tongue := _flame_at(body.global_position, (2.0 if i == 0 else 1.4) * random.randf_range(0.9, 1.1), seconds+.05-.05*i, 0.05 * i)
+		var tongue := _flame_at(body.global_position, (2.0 if i == 0 else 1.4) * random.randf_range(0.9, 1.1), seconds+.34-.05*i, 0.05 * i)
 		tongue.fade_out = .42
 		tongue.fps *= .58 if i == 0 else .72
 		tongue.flicker = .035
@@ -287,6 +290,17 @@ func burn_body(body: Node3D, seconds: float) -> void:
 		tongue.follow_offset = Vector3(random.randf_range(-0.15, 0.15), 0.1 + 0.3 * i, random.randf_range(-0.15, 0.15))
 		tongue.shrink = 0.6
 		tongue.set_meta(&"body", i == 0)
+
+func burn_remains(corpse:Node3D, body:Node3D, bulk:float, surface:Callable)->void:
+	if not ready_to_draw():return
+	# Crossfade the upright sheets into a single GPU batch attached to
+	# the torso. Also release these cards promptly for early weapon kills.
+	for sprite in sprites:
+		if sprite.has_meta(&"body") and sprite.follow==body:
+			sprite.follow=null
+			sprite.life=minf(sprite.life,sprite.age+.23)
+			sprite.fade_out=.24
+	embers42.ignite(corpse,body,bulk,surface)
 
 
 ## Light wisps at the actual contact point. Leave the silhouette exposed.
@@ -332,6 +346,7 @@ func warm(at: Vector3) -> Array[Node]:
 
 
 func clear() -> void:
+	if embers42.multimesh!=null:embers42.clear()
 	for sprite in sprites:
 		if is_instance_valid(sprite.node):
 			sprite.node.queue_free()

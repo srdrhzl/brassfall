@@ -1,0 +1,119 @@
+BRASSFALL    /    v43.0
+Windows için kişisel oyun testi
+
+ZIP'i yeni bir klasöre çıkar ve Brassfall_v43.exe dosyasını aç.
+Tüm sesler, müzik ve oyun verileri içindedir. Önceki sürümleri kurman gerekmez.
+
+KONTROLLER
+
+WASD           Otomatik koşu
+Sol tık        Ateş
+Sağ tık        Bıçak
+Ctrl           Çömelme
+R              Şarjör değiştir
+Tab            Silah değiştir
+G              El bombası için basılı tut, atmak için bırak
+T / orta tık   M4A1 takılıyken T40 bombaatar
+Q              Bekleyen kart seçimi
+
+Oyun kolunda sol çubukla koş, sağ çubukla nişan al.
+Bıçak için sağ çubuğa bas. Yön tuşlarında aşağı el bombasını,
+sağ ise T40'ı kullanır.
+
+Koşu için Shift veya ikinci oyuncuda O gerekmez. Standart koşu hızı
+saniyede 5,2 oyun birimidir. Ağır makineli, çömelme, sabit taret ve
+hız kartlarının etkileri korunur.
+
+BIÇAK
+
+Bıçak hep yanında. Yakın hedefe doğru nişan al ve sağ tıkla.
+Her basışta bir kez savurursun. Mermi harcamaz, silah yuvası kaplamaz.
+Savurma 0,46 saniye sürer. Darbe 175 milisaniye sonra, bıçak hedefin
+önünden geçerken hesaplanır. Tek savurmada bir hedefe vurur. Köpeklere,
+kurtlara ve sürünen düşmanlara öncelik verir. Büyük düşmanlar daha
+dayanıklıdır. Savurma ve isabet sesleri ayrıdır.
+
+KÖPEKLER VE KURTLAR
+
+Sürü iki yandan yaklaşır. Dönüşlerde hayvanlar adımlarını kısaltır.
+Baş ve omuzlar alçalınca hamle geliyor. Sıçradığı anda yönünü kilitler.
+O sırada yana kaçarsan ısırığı boşa çıkarabilirsin. İnişte ön patileriyle
+frenleyip sonraki hamle için yeniden pozisyon alır. Her hamle en fazla
+bir kez hasar verir. Köpek 9, kurt 15 hasar verir.
+
+KARTLAR VE HAYATTA KALMA
+
+Son kademeye ulaşan perk yeni tekliflerden ve bekleyen seçimlerden
+çıkar. Geçersiz bir seçim hakkını tüketmez. Bütün yetenekler dolunca
+kalan kart hakkına karşılık Takviye seçilebilir. 35 cana kadar iyileştirir
+ve 500 puan kazandırır.
+
+Savaş kartları ve etkin destekler dalganın kalan bölümüne ek zombi
+getirir. Düşmanlar zamana yayılır. Kartların sayı artışı en fazla %18,
+süreli desteklerinki %10. Hız artışı sırasıyla en fazla %9 ve %5.
+Geçici desteğin etkisi bittiğinde hız kademeli düşer.
+
+                      Normal     En yüksek kart etkisi     Kart + tam destek
+24. dalga               215               253                     274
+30. dalga               245               289                     313
+
+Son sütun dalganın başından itibaren desteğin tam güçte kaldığı
+testi gösterir. Kısa destekler daha az zombi getirir. Aynı anda
+sahadaki düşman sınırı 72. Doğma süresi 60 saniye. Puan çarpanı
+ve seçilmemiş kartlar zorluğu yükseltmez. Hikâye ve tahliye akışları
+bu değişikliğin dışında.
+
+KOR
+
+Döndüğünde namludan yeni çıkan alevler yeni yöne ilerler. Önceden
+püskürttüğün alevler ulaştıkları yerde dağılıp söner. Her atışta
+alevin biçimi değişir. Tetiği bıraktığında havadaki alevler kısa
+sürede söner. Tutuşan hedefler iki saniye sonra yere yığılır.
+Yerdeki alevler bir süre daha yanar, ardından kor ve duman kalır.
+Bu son aşama görseldir. Ek hasar vermez, aynı hedef için yeniden
+puan kazandırmaz.
+
+KOVANLAR VE ZEMİN
+
+Ayaz Surları'nda korkuluğu aşan kovanlar aşağıdaki kar yüzeyine
+düşer. Surda ve Zirve Kulesi'nde desteklenmeyen boşluklarda kovan
+ve kan izi birikmesi engellendi. Düşme sesi, kovanın çarptığı yerin
+malzemesine ve darbe şiddetine göre seçilir. Her yüzey için tüfek
+ve pompalı kovanlarına ait üçer kayıt vardır. Aynı anda gelen çok
+sayıda ses birleştirilir. Karışık zeminlerde taş, çim, kar ve kum
+sınırları arazi biçimine göre yaklaşık belirlenir.
+Sur dibindeki dekoratif iskelet, payanda ve merdivenler ayrı çarpışma
+yüzeyleri değildir. Bakış açına göre kovanları örtebilirler.
+
+SON DARBE VE SONUÇ EKRANI
+
+Öldürücü vuruşta puan ve süre durur. Karakter darbenin yönüne,
+hareketine ve duruşuna göre düşer, silah elinden kayar. Nefes, diz ve
+gövde sesleri ayrı oynatılır. Yaklaşık iki saniye sonra sonuç ekranı
+açılır. Son Nefes kartı ve takım kurtarması önce çalışır. Normal
+zaferde bu bekleme yoktur. Puan, rekor ve seviye üstte görünür.
+Uzun perk sırası ikinci satıra geçer. Ana menüde haritalar en üstte.
+
+MÜZİK VE SES KAYNAKLARI
+
+Menüdeki 2 dakika 52 saniyelik parça oyun başlayınca duraklar ve
+menüye dönüldüğünde aynı noktadan devam eder. Sonuna gelince yeniden
+başlar. v40 obüs kayıtları korunur.
+
+Yeni seslerde kullanılan Freesound kayıtları (CC0 1.0)
+randbsoundbites   https://freesound.org/people/randbsoundbites/sounds/798649/
+courtneyeck       https://freesound.org/people/courtneyeck/sounds/673424/
+kooust            https://freesound.org/people/kooust/sounds/455536/
+
+Kovan sesleri özel üretim metal ve plastik sesleriyle mevcut Kenney
+zemin kayıtlarından oluşturuldu. Projeye sağlanan müzik ve özel silah
+kayıtlarının ticari yayın hakları bu kişisel test için doğrulanmadı.
+
+TEST NOTLARI
+
+Paketli testlerde hayvan modelleri yüklenirken dosya okuma uyarısı
+görülebiliyor. Köpek ve kurt hareket ve isabet testlerini geçti.
+Bazı düşme açılarında çantanın altı zemine birkaç santimetre girebilir.
+
+Brassfall_v43.exe SHA-256
+8b14e8e008d6497867385a60b879e7bb8e7cc8a4ec9189703602f26e1b8a95bb

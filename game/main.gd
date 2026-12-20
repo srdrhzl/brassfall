@@ -22,6 +22,10 @@ const CREAM := Color("#f6e8d1")
 const GOLD := Color("#e3aa62")
 const MUTED := Color("#a9b6b2")
 const FPS_CHOICES := [0, 60, 120, 144, 165, 240]
+const HOME_MARGIN := 36
+const MAP_ROW_TOP := 18
+const MAP_CARD_HEIGHT := 128
+const HOME_CONTENT_TOP := MAP_ROW_TOP + MAP_CARD_HEIGHT + 22
 var interface := CanvasLayer.new()
 var curtain := CanvasLayer.new()
 var fader: ColorRect
@@ -176,6 +180,7 @@ func _bind_inputs() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause_game") and is_instance_valid(run) and screen != "loading":
 		get_viewport().set_input_as_handled()
+		if run.get("ended"): return
 		if game_paused: _resume()
 		else: _pause()
 	elif event.is_action_pressed("ui_cancel") and screen in ["chapters","scores","brief","credits","settings"]:
@@ -384,18 +389,20 @@ func _page(id: String, kicker: String, title: String) -> void:
 	scroll.offset_left = 56
 	scroll.offset_right = -56
 	if id == "home":
+		scroll.offset_left = HOME_MARGIN
 		scroll.anchor_right = 0.56
-		scroll.offset_bottom = -153
+		scroll.offset_bottom = -16
 	elif id in ["pause", "result", "settings"]:
 		scroll.anchor_left = 0.5
 		scroll.anchor_right = 0.5
-		scroll.offset_left = -300
-		scroll.offset_right = 300
+		var half_width := 338 if id == "result" else 300
+		scroll.offset_left = -half_width
+		scroll.offset_right = half_width
 		scroll.offset_bottom = -24
 	else:
 		scroll.anchor_right = 0.62
 		scroll.offset_bottom = -24
-	scroll.offset_top = 34
+	scroll.offset_top = HOME_CONTENT_TOP if id == "home" else 34
 	if id != "home":
 		scroll.offset_bottom = -24
 	scroll.follow_focus = true
@@ -465,16 +472,16 @@ func _focus_later(button_id: int) -> void:
 func _home() -> void:
 	mode = "survival"
 	_page("home", "", "")
-	# The wordmark sits top right over the live map; the left column is the map and the run.
+	# The map cards span the top. Both columns begin below them.
 	var brand := VBoxContainer.new()
 	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	brand.alignment = BoxContainer.ALIGNMENT_END
 	page.add_child(brand)
 	brand.anchor_left = 1.0
 	brand.anchor_right = 1.0
-	brand.offset_left = -520
-	brand.offset_right = -56
-	brand.offset_top = 30
+	brand.offset_left = -HOME_MARGIN - 376
+	brand.offset_right = -HOME_MARGIN
+	brand.offset_top = HOME_CONTENT_TOP - 4
 	brand.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	var title := Label.new()
 	title.text = "BRASSFALL"
@@ -573,9 +580,9 @@ func _session_panel(play: Button, pickers: Control, presets: Control) -> void:
 	page.add_child(panel)
 	panel.anchor_left = 1.0
 	panel.anchor_right = 1.0
-	panel.offset_left = -432
-	panel.offset_right = -56
-	panel.offset_top = 151
+	panel.offset_left = -HOME_MARGIN - 376
+	panel.offset_right = -HOME_MARGIN
+	panel.offset_top = HOME_CONTENT_TOP + 127
 	var stack := VBoxContainer.new()
 	stack.add_theme_constant_override("separation", 6)
 	var inset := MarginContainer.new()
@@ -661,13 +668,10 @@ func _map_strip() -> void:
 	page.add_child(strip)
 	strip.anchor_left = 0.0
 	strip.anchor_right = 1.0
-	strip.anchor_top = 1.0
-	strip.anchor_bottom = 1.0
-	strip.offset_left = 56
-	strip.offset_right = -56
-	strip.offset_top = -150
-	strip.offset_bottom = -14
-	strip.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	strip.offset_left = HOME_MARGIN
+	strip.offset_right = -HOME_MARGIN
+	strip.offset_top = MAP_ROW_TOP
+	strip.offset_bottom = MAP_ROW_TOP + MAP_CARD_HEIGHT
 	var row := HBoxContainer.new()
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_theme_constant_override("separation", 8)
@@ -681,7 +685,6 @@ func _map_strip() -> void:
 		if str(info.id) == map_id:
 			strip.ensure_control_visible.call_deferred(card)
 		row.add_child(card)
-		card.position.y = 40
 		card.modulate.a = 0.0
 		var tween := create_tween()
 		tween.tween_interval(0.08 + index * 0.05)
@@ -695,7 +698,7 @@ func _map_card(info: Dictionary, group: ButtonGroup, number: int) -> Button:
 	card.toggle_mode = true
 	card.button_group = group
 	# Seven cards fit the 960-wide logical canvas. Scroll on narrower windows.
-	card.custom_minimum_size = Vector2(114, 128)
+	card.custom_minimum_size = Vector2(114, MAP_CARD_HEIGHT)
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.focus_mode = Control.FOCUS_ALL
 	card.add_theme_stylebox_override("normal", UiTheme.box(Color(0.04, 0.05, 0.05, 0.86), Color("#2c3533"), 1, 8))
@@ -908,7 +911,7 @@ func _brief(which: String, index: int) -> void:
 		_text("En iyi 10 koşu bu cihazın skor tablosuna kaydedilir.", 17, GOLD)
 	_text("F / A sandık aç veya silah değiştir · R / X doldur · Tab / Y silah seç · Esc / Menü duraklat", 15)
 	_text("Bıçak · Sağ tık veya sağ çubuğa bas. El bombası · G veya yön tuşu aşağı. T40 · T, orta tık veya yön tuşu sağ.", 15)
-	_text("Shift / LB ile koş. Fareyle nişan al. Tekerlek, + ve - tuşlarıyla adım adım yakınlaştır veya uzaklaştır. Kumandada sağ çubukla nişan alırken baş için RB, bacak için LT basılı tut.", 15)
+	_text("WASD veya sol çubukla otomatik koş. Fare ya da sağ çubukla nişan al. Tekerlek, + ve - ile yakınlığı ayarla. Kumandada baş için RB, bacak için LT basılı tut.", 15)
 	_button("Başlat", _launch)
 	_button("Geri", _home)
 
@@ -1045,64 +1048,97 @@ func _finish(victory: bool, score: int, wave: int) -> void:
 		if config.save(PROGRESS)!=OK: push_warning("Bölüm ilerlemesi kaydedilemedi")
 	_remove_run()
 	_page("result", "BRASSFALL  ·  " + str(last_stats.get("map", "")), ("Tahliye tamamlandı" if evac_run else "Alan temiz") if victory else "Koşu sona erdi")
+	# The entire report must fit the 960 x 540 canvas. Otherwise focusing
+	# replay scrolls the heading and the points out of view.
+	column.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.alignment = BoxContainer.ALIGNMENT_CENTER
 	if evac_run and victory:
 		_text("SOS çağrısına yetiştin. Ekip güvende." if sos_ok else "Ekip helikoptere ulaştı.", 17, GOLD)
-	var total := _text("0", 46, GOLD)
+	var headline := HBoxContainer.new()
+	headline.add_theme_constant_override("separation", 16)
+	column.add_child(headline)
+	var total := _result_label(headline, "0", 44, GOLD)
+	total.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	total.add_theme_font_override("font", title_font)
 	var count_up := total.create_tween()
 	count_up.tween_method(func(value: float): total.text = "%d puan" % roundi(value), 0.0, float(score), 1.2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	if ranked and score > best and score > 0:
-		var record := _text("YENİ REKOR!", 22, Color("#ff7a52"))
-		record.add_theme_font_override("font", UiTheme.spaced(800, 4))
+		var record := _result_label(headline, "YENİ REKOR!", 20, Color("#ff7a52"))
+		record.add_theme_font_override("font", UiTheme.spaced(800, 2))
 		var flash := record.create_tween().set_loops(4)
 		flash.tween_property(record, "modulate:a", 0.35, 0.25)
 		flash.tween_property(record, "modulate:a", 1.0, 0.25)
+	if int(last_stats.get("level", 0)) > 0:
+		_result_label(headline, "SEVİYE  %d" % int(last_stats.level), 19, GOLD)
 	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 36)
-	grid.add_theme_constant_override("v_separation", 6)
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
 	column.add_child(grid)
 	var shots := int(last_stats.get("shots", 0))
 	var seconds := int(last_stats.get("time", 0.0))
 	var rows := [["AŞAMA" if evac_run else "DALGA", str(wave)], ["LEŞ", str(last_stats.get("kills", 0))], ["KAFADAN VURUŞ", str(last_stats.get("headshots", 0))],
 		["İSABET", "%d%%" % roundi(100.0 * minf(1.0, float(last_stats.get("hits", 0)) / maxf(1.0, shots))) if shots > 0 else "-"],
 		["EN İYİ KOMBO", "×%d" % int(last_stats.get("best_combo", 0))], ["SÜRE", "%d:%02d" % [seconds / 60, seconds % 60]]]
-	if int(last_stats.get("level", 0)) > 0:
-		rows.append(["SEVİYE", str(last_stats.level)])
 	for pair: Array in rows:
-		var key := Label.new()
-		key.text = str(pair[0])
-		key.add_theme_font_size_override("font_size", 14)
-		key.add_theme_color_override("font_color", MUTED)
-		grid.add_child(key)
-		var value := Label.new()
-		value.text = str(pair[1])
-		value.add_theme_font_size_override("font_size", 22)
-		grid.add_child(value)
-	var chosen: Dictionary = last_stats.get("perks", {})
-	if not chosen.is_empty():
-		# The perks this run ended with, as a strip of emblems with ranks.
-		var strip := Control.new()
-		strip.custom_minimum_size = Vector2(0, 48)
-		column.add_child(strip)
-		strip.draw.connect(func():
-			var x := 0.0
-			for perk: Dictionary in Perks.PERKS:
-				var rank := int(chosen.get(perk.id, 0))
-				if rank == 0:
-					continue
-				var tint := Perks.color(perk.id)
-				var box := Rect2(x, 4, 40, 40)
-				strip.draw_rect(box, Color(0.05, 0.07, 0.07, 0.85))
-				strip.draw_rect(box, Color(tint, 0.5), false, 1.0)
-				PerkIcons.draw(strip, perk.id, box.get_center(), 14.0, tint)
-				if int(perk.max) > 1:
-					strip.draw_string(strip.get_theme_default_font(), Vector2(x + 29, 41), str(rank), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, CREAM)
-				x += 46.0)
+		var cell := PanelContainer.new()
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(cell)
+		var stat := HBoxContainer.new()
+		cell.add_child(stat)
+		var key := _result_label(stat, str(pair[0]), 14, MUTED)
+		key.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_result_label(stat, str(pair[1]), 22, CREAM)
+	_result_perks(last_stats.get("perks", {}))
 	column.add_child(HSeparator.new())
-	_button("Yeniden oyna", _launch)
-	_button("Harita seçimi", _home)
-	_button("Çıkış", get_tree().quit)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 8)
+	column.add_child(actions)
+	for entry: Array in [["Yeniden oyna", _launch], ["Harita seçimi", _home], ["Çıkış", get_tree().quit]]:
+		var action := _button(entry[0], entry[1], false, actions)
+		action.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		action.custom_minimum_size.y = 44
+		action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	first_button.add_theme_stylebox_override("normal", UiTheme.box(Color("#663b1b"), GOLD, 1, 4))
+
+
+func _result_label(parent: Control, value: String, font_size: int, color: Color) -> Label:
+	var label := Label.new()
+	label.text = value
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	parent.add_child(label)
+	return label
+
+
+func _result_perks(chosen: Dictionary) -> void:
+	if chosen.is_empty():
+		return
+	# 13 badges per line, with room for all 20 upgrades on two lines.
+	var badges := HFlowContainer.new()
+	badges.add_theme_constant_override("h_separation", 8)
+	badges.add_theme_constant_override("v_separation", 6)
+	column.add_child(badges)
+	for perk: Dictionary in Perks.PERKS:
+		var id := str(perk.id)
+		var rank := int(chosen.get(id, 0))
+		if rank <= 0:
+			continue
+		var badge := Control.new()
+		badge.custom_minimum_size = Vector2(44, 44)
+		badge.tooltip_text = str(perk.name)
+		badges.add_child(badge)
+		var tint := Perks.color(id)
+		badge.draw.connect(func():
+			var box := Rect2(Vector2.ONE, badge.size - Vector2.ONE * 2)
+			badge.draw_rect(box, Color(0.05, 0.07, 0.07, 0.9))
+			badge.draw_rect(box, Color(tint, 0.6), false, 1.0)
+			PerkIcons.draw(badge, id, box.get_center(), 15.0, tint))
+		if int(perk.max) > 1:
+			var number := _result_label(badge, str(rank), 13, CREAM)
+			number.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			number.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+			number.position -= Vector2(4, 2)
 
 
 func _scores() -> void:
