@@ -12,8 +12,15 @@ const MAX_ZOOM := 1.54
 const OFFSET := Vector3(0,36,43)
 const INNER := 10.55
 const OUTER := 18.85
+# Inner wall footing and first strip of the marble balustrade, in tower_model28.
+const PAVING_MIN := 10.24
+const PAVING_MAX := 18.92
 static var _meshes: Array = []
 static var _textures := {}
+
+static func floor_clearance(at: Vector3) -> float:
+	var radius := sqrt(at.x * at.x + at.z * at.z)
+	return minf(radius - PAVING_MIN, PAVING_MAX - radius)
 
 static func inside(at: Vector3,margin := 0.) -> bool:
 	var r2:=at.x*at.x+at.z*at.z

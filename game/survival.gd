@@ -13,6 +13,68 @@ const OPENING_WAVES := [
 	Vector2i(50, 15), Vector2i(70, 30), Vector2i(80, 50)
 ]
 
+# One budget per survival wave. Never compound a bonus against an already
+# increased quota or charge a newly selected card for elapsed spawn time.
+class Reinforcements:
+	const WEIGHT := {
+		"armor": 2.5, "fastshot": 2., "plague": 2., "poison": 1.5,
+		"fastloader": 1., "caliber": 1., "mag": .75, "altweapon": 1.,
+		"regen": 1., "runner": 1.5, "toughreload": 1., "leech": 1.,
+		"skin": 1., "secondwind": .75, "adrenaline": .75,
+		"coldblood": 1., "embers": 1.25, "shock": 1.
+	}
+	var base := 0
+	var points := 0.0
+	var permanent := 0
+	var temporary := 0
+	var _start := 0.0
+	var _credit := 0.0
+	var _boost := 0.0
+	var _fraction := 0.0
+
+	func speed_scale() -> float:
+		return 1.0 + .01 * points + .05 * _boost
+
+	func _progress(t: float) -> float:
+		if t >= SPAWN_SECONDS: return float(permanent)
+		return lerpf(_start, permanent, clampf((t-_credit)/(SPAWN_SECONDS-_credit),0.,1.))
+
+	func cards(ranks: Dictionary, clock: float) -> int:
+		var weight := 0.0
+		for id in ranks:
+			weight += float(WEIGHT.get(id,0.)) * int(ranks[id])
+		weight = clampf(weight,0.,9.)
+		if weight <= points: return 0
+		var previous := points
+		points = weight
+		if clock >= SPAWN_SECONDS: return 0
+		_fraction += (points-previous) * .02 * base * (1. - clock/SPAWN_SECONDS)
+		# One early-wave extra even if the first card adds less than half a slot.
+		var total := mini(floori(base*.18),maxi(roundi(_fraction),1 if clock < SPAWN_SECONDS*.5 else 0))
+		if total <= permanent: return 0
+		var increase := total-permanent
+		_start = _progress(clock)
+		_credit = clock
+		permanent = total
+		return increase
+
+	var _timed_credit := 0.0
+	func advance(power: float, delta: float, clock: float) -> int:
+		# The clock stops at 60. Count only the part of this tick that was
+		# actually available, even if enemies are queued behind the live cap.
+		_boost = move_toward(_boost, power, delta*1.2)
+		if power <= 0. or clock >= SPAWN_SECONDS: return 0
+		_timed_credit += minf(delta,SPAWN_SECONDS-clock) * maxf(.37,base*.32/SPAWN_SECONDS) * power
+		var slots := mini(floori(base*.1),roundi(_timed_credit))
+		var increase := slots-temporary
+		temporary = slots
+		return increase
+
+	func due(clock: float, quota: int) -> int:
+		if clock >= SPAWN_SECONDS: return quota
+		var original := quota-permanent-temporary
+		return mini(quota, floori(clock*original/SPAWN_SECONDS+_progress(clock)+.00001)+temporary)
+
 static func composition(wave: int) -> Vector2i:
 	var index := clampi(wave, 1, MAX_WAVE) - 1
 	if index < OPENING_WAVES.size():

@@ -14,7 +14,7 @@ const KEYS := {
 }
 const PLAY_ACTIONS := [
 	"move_left", "move_right", "move_up", "move_down", "aim_left", "aim_right", "aim_up", "aim_down",
-	"fire", "throw_grenade", "underbarrel", "switch_weapon", "sprint", "crouch", "aim_head", "aim_low",
+	"fire", "knife", "throw_grenade", "underbarrel", "switch_weapon", "sprint", "crouch", "aim_head", "aim_low",
 	"interact", "perk_menu", "reload"
 ]
 

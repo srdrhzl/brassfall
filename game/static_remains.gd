@@ -77,7 +77,7 @@ func forget_far(center: Vector3, radius: float) -> void:
 		if tile.has("kind"):movable_cells[tile.kind].erase(tile.cell)
 		tiles.erase(id)
 
-func scuff(key: String, at: Vector3, heading: Vector3, tile_size: float) -> void:
+func scuff(key: String, at: Vector3, heading: Vector3, tile_size: float, floor_clearance := Callable()) -> void:
 	if not movable_cells.has(key) or not at.is_finite() or not heading.is_finite():return
 	var by_cell:Dictionary=movable_cells[key]
 	var center := Vector2i(floori(at.x/tile_size),floori(at.z/tile_size))
@@ -92,6 +92,8 @@ func scuff(key: String, at: Vector3, heading: Vector3, tile_size: float) -> void
 				var pose: Transform3D = tile.poses[i]
 				if pose.origin.distance_squared_to(local)>0.11: continue
 				pose.origin += heading*0.09
+				if floor_clearance.is_valid() and floor_clearance.call(batch.to_global(pose.origin)) < .12:
+					continue
 				pose.basis = pose.basis.rotated(Vector3.UP,0.38)
 				tile.poses[i] = pose
 				batch.multimesh.set_instance_transform(i,pose)

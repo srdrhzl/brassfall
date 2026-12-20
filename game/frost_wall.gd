@@ -6,9 +6,19 @@ const Photos := preload("res://game/ground_photos.gd")
 const OFFSET := Vector3(-27.8, 28.3, 28.4)
 const FOCUS := Vector3(8.57, 0.60, 8.43)
 const SIZE := 25.0
+# The stones at z=±2.79 are 0.66 deep with up to 0.07 lateral jitter.
+# Keep loose objects on the walkable face between their inner edges.
+const WALK_EDGE := 2.39
+const TILE_LENGTH := 96
+const HALF_SPAN := 1.5 * TILE_LENGTH
+static var parapet_tops := PackedFloat32Array()
 static var masonry: ArrayMesh
 static var platform: ArrayMesh
 static var surface: ShaderMaterial
+
+
+static func floor_clearance(at: Vector3) -> float:
+	return minf(HALF_SPAN - absf(at.x), WALK_EDGE - absf(at.z))
 
 
 static func build(parent: Node3D) -> void:
@@ -24,13 +34,15 @@ static func build(parent: Node3D) -> void:
 				surface.set_shader_parameter(pair[0], set_maps[0])
 				surface.set_shader_parameter(pair[0] + "_n", set_maps[1])
 	if masonry == null:
-		masonry = Builder.new().build_wall()
+		var builder := Builder.new()
+		masonry = builder.build_wall()
+		parapet_tops = builder.tops
 		platform = Builder.new().build_landing()
 		masonry.surface_set_material(0, surface)
 		platform.surface_set_material(0, surface)
 	for segment in [-1, 0, 1]:
 		var tile := Node3D.new()
-		tile.position.x = 96.0 * segment
+		tile.position.x = TILE_LENGTH * segment
 		root.add_child(tile)
 		Cliffs.build(tile)
 		var wall := MeshInstance3D.new()
@@ -122,6 +134,7 @@ void fragment(){
 
 
 class Builder:
+	var tops := PackedFloat32Array()
 	var rng := RandomNumberGenerator.new()
 	var weather := RandomNumberGenerator.new()
 	var points := PackedVector3Array()
@@ -266,6 +279,7 @@ class Builder:
 						var cap := rng.randf_range(.20,.38)
 						block(Vector3(x,top+cap*.5,z),Vector3(.99,cap,.76),.59,.49,.15,rng.randf_range(-.146,.146))
 						top += cap
+				tops.append(top)
 				if weather.randf() < .72:
 					_drift(Vector3(x,top,z),1.05,.77,weather.randf_range(.065,.16))
 				if side > 0. and raised > .1 and weather.randf() < .51:

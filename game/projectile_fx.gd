@@ -142,6 +142,9 @@ var streak_material: ShaderMaterial
 var camera: Camera3D
 var ground_surface: StringName = &"earth"
 var surface_at: Callable
+# Optional horizontal distance to the nearest side of an elevated floor.
+# Negative means there is no ground here at the stain height.
+var floor_clearance: Callable
 var droplets: Array[Droplet] = []
 var droplet_batch: MultiMesh
 var drop_material := ShaderMaterial.new()
@@ -202,7 +205,7 @@ func _ready() -> void:
 		spray_material.set_shader_parameter("spray",directional)
 		spray_mesh.material = spray_material
 	stain_material = wet
-	stain_batch = _create_batch(ground, wet, MAX_STAINS, true, "Blood Stains")
+	stain_batch = _create_batch(ground, wet, MAX_STAINS, true, "Blood Stains", floor_clearance.is_valid())
 	impacts.setup(_create_batch)
 
 
@@ -434,6 +437,10 @@ func _advance_droplets(delta: float) -> void:
 
 
 func _deposit(at: Vector3, velocity: Vector3, radius: float, hardness: float, primary: bool) -> void:
+	# Main drops can emit sound and launch secondary splashes. A drop past
+	# the parapet has no floor contact and must do neither.
+	if primary and floor_clearance.is_valid() and floor_clearance.call(at) <= 0.0:
+		return
 	if surface_at.is_valid() and surface_at.call(at-Vector3.BACK*radius*5.0)==&"water":
 		if primary and surface_at.call(at)==&"water" and water_clouds.size()<12:
 			if water_mesh==null:
@@ -479,9 +486,20 @@ func _deposit(at: Vector3, velocity: Vector3, radius: float, hardness: float, pr
 
 func _add_stain(at: Vector3, forward: Vector3, width: float, length: float, hardness: float, momentum: float, opacity: float) -> void:
 	if surface_at.is_valid() and surface_at.call(at-Vector3.BACK*maxf(width,length)) == &"water": return
+	var room := INF
+	if floor_clearance.is_valid():
+		room = floor_clearance.call(at) - .001
+		if room <= 0.0: return
+		# The plane extends one unit to either side of its origin. Its half
+		# diagonal bounds every corner even after the random rotation.
+		var extent_sq := width*width + length*length
+		if room*room < extent_sq:
+			var fit := room/sqrt(extent_sq)
+			width *= fit
+			length *= fit
 	var cell := Vector2i(floori(at.x/4.0),floori(at.z/4.0))
 	if not stain_tiles.has(cell):
-		var batch := stain_batch if stain_tiles.is_empty() else _create_batch(stain_batch.mesh,stain_material,MAX_STAINS,true,"Blood Stains")
+		var batch := stain_batch if stain_tiles.is_empty() else _create_batch(stain_batch.mesh,stain_material,MAX_STAINS,true,"Blood Stains",floor_clearance.is_valid())
 		# Cull each tile by its own ground area, wherever the fight has moved.
 		batch.custom_aabb = AABB(Vector3(cell.x * 4.0 - 6.0, -3.0, cell.y * 4.0 - 6.0), Vector3(16.0, 18.0, 16.0))
 		stain_tiles[cell]={"mesh":batch,"next":0}
@@ -500,34 +518,51 @@ func _add_stain(at: Vector3, forward: Vector3, width: float, length: float, hard
 	var h:=ceili(length*4.)
 	var du:=maxf(8.*width,.01)
 	var dv:=maxf(8.*length,.01)
+	# Sample rounding can reach beyond a tiny decal. Only check individual
+	# grid cells near an edge (one-eighth metre cells, .089 m half diagonal).
+	var check_edge := room < .089 + .125*sqrt(float(w*w+h*h))
 	for x in range(-w,w+1):
 		for z in range(-h,h+1):
 			var sample := pose * Vector3(x / du, 0, z / dv)
-			wet_cells[Vector2i(floori(sample.x * 8.0), floori(sample.z * 8.0))] = true
+			var key := Vector2i(floori(sample.x * 8.0), floori(sample.z * 8.0))
+			if not check_edge or on_floor_cell(key):
+				wet_cells[key] = true
+
+func on_floor_cell(cell: Vector2i) -> bool:
+	return not floor_clearance.is_valid() or floor_clearance.call(Vector3((cell.x+.5)*.125,FLOOR_Y,(cell.y+.5)*.125)) > 0.0
 
 # Nearby drips feed a single patch. Keep its orientation and outline stable as its area grows.
 func _grow_pool(at: Vector3, radius: float) -> void:
+	var room := INF
+	if floor_clearance.is_valid():
+		room = floor_clearance.call(at) - .001
+		if room <= 0.0: return
 	var cell := Vector2i(roundi(at.x*2.0),roundi(at.z*2.0))
 	var tile := Vector2i(floori(cell.x/8.0),floori(cell.y/8.0))
 	if not pool_tiles.has(tile):
-		pool_tiles[tile]=_create_batch(stain_batch.mesh,stain_material,64,true,"Pooling Blood")
+		pool_tiles[tile]=_create_batch(stain_batch.mesh,stain_material,64,true,"Pooling Blood",floor_clearance.is_valid())
 		(pool_tiles[tile] as MultiMesh).custom_aabb = AABB(Vector3(tile.x * 4.0 - 5.0, -3.0, tile.y * 4.0 - 5.0), Vector3(14.0, 18.0, 14.0))
 	var batch: MultiMesh=pool_tiles[tile]
 	if not pools.has(cell):
 		var index := batch.visible_instance_count
 		batch.visible_instance_count=index+1
-		pools[cell]={"index":index,"area":0.01,"at":Vector3(at.x,FLOOR_Y+0.004,at.z),"angle":random.randf()*TAU}
+		# The pool stays centred on its first drop. Size later growth against
+		# that origin, even when a subsequent drop is further from the edge.
+		var limit := minf(1.4, room*room/(1.0+.8*.8))
+		pools[cell]={"index":index,"area":0.0,"limit":limit,"at":Vector3(at.x,FLOOR_Y+0.004,at.z),"angle":random.randf()*TAU}
 		batch.set_instance_color(index,Color.WHITE)
 		batch.set_instance_custom_data(index,Color(0.02,random.randf(),0.5,0.0))
 	var pool: Dictionary=pools[cell]
-	if float(pool.area)>=1.4:
+	if float(pool.area)>=float(pool.limit):
 		return
-	pool.area=minf(1.4,float(pool.area)+radius*radius*5.0)
+	pool.area=minf(float(pool.limit),maxf(.01,float(pool.area))+radius*radius*5.0)
 	var width := sqrt(float(pool.area))
 	var pose := Transform3D(Basis(Vector3.UP,pool.angle).scaled_local(Vector3(width,1,width*0.8)),pool.at)
 	batch.set_instance_transform(pool.index,global_transform.affine_inverse()*pose)
 
 func wet_at(at: Vector3) -> bool:
+	if floor_clearance.is_valid() and floor_clearance.call(at) <= 0.0:
+		return false
 	var key := Vector2i(floori(at.x * 8.0), floori(at.z * 8.0))
 	for x in range(-1, 2):
 		for z in range(-1, 2):

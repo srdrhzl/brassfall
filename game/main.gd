@@ -110,10 +110,11 @@ func _ready() -> void:
 	_bind_inputs()
 	menu_music = AudioStreamPlayer.new()
 	menu_music.bus = Mix32.SCORE
-	var theme_song := Assets.sound("res://game/art/music/intro.mp3")
-	if theme_song is AudioStreamMP3:
-		theme_song = theme_song.duplicate()
-		(theme_song as AudioStreamMP3).loop = true
+	# The combat intro is only the opening four bars. Keep the complete
+	# arrangement in its own decoder and loop only after the final tail.
+	var theme_song := AudioStreamMP3.load_from_file("res://game/menu41.mp3")
+	if theme_song != null:
+		theme_song.loop = true
 	menu_music.stream = theme_song
 	menu_music.volume_db = -60.0
 	add_child(menu_music)
@@ -128,7 +129,7 @@ func _bind_inputs() -> void:
 		"aim_low": [], "aim_head": [], "aim_left": [], "aim_right": [], "aim_up": [], "aim_down": [],
 		"fire": [KEY_SPACE], "reload": [KEY_R], "interact": [KEY_F],
 		"switch_weapon": [KEY_TAB], "pause_game": [KEY_ESCAPE], "perk_menu": [KEY_Q],
-		"throw_grenade": [KEY_G]
+		"throw_grenade": [KEY_G], "knife": [], "underbarrel": [KEY_T]
 	}
 	for action: String in bindings:
 		if not InputMap.has_action(action):
@@ -140,14 +141,11 @@ func _bind_inputs() -> void:
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_LEFT
 	InputMap.action_add_event("fire", click)
-	var lob := InputEventMouseButton.new()
-	lob.button_index = MOUSE_BUTTON_RIGHT
-	InputMap.action_add_event("throw_grenade", lob)
-	# With the M4A1 in hand the same button fires its T40 launcher instead (run.gd decides).
-	if not InputMap.has_action("underbarrel"):
-		InputMap.add_action("underbarrel", 0.18)
+	var blade := InputEventMouseButton.new()
+	blade.button_index = MOUSE_BUTTON_RIGHT
+	InputMap.action_add_event("knife", blade)
 	var launcher_click := InputEventMouseButton.new()
-	launcher_click.button_index = MOUSE_BUTTON_RIGHT
+	launcher_click.button_index = MOUSE_BUTTON_MIDDLE
 	InputMap.action_add_event("underbarrel", launcher_click)
 	var axes := {
 		"move_left": [JOY_AXIS_LEFT_X,-1], "move_right": [JOY_AXIS_LEFT_X,1],
@@ -162,7 +160,8 @@ func _bind_inputs() -> void:
 		axis.axis_value = axes[action][1]
 		InputMap.action_add_event(action, axis)
 	var buttons := {"crouch":JOY_BUTTON_B, "interact":JOY_BUTTON_A, "reload":JOY_BUTTON_X, "switch_weapon":JOY_BUTTON_Y, "pause_game":JOY_BUTTON_START,
-		"sprint":JOY_BUTTON_LEFT_SHOULDER, "aim_head":JOY_BUTTON_RIGHT_SHOULDER, "perk_menu":JOY_BUTTON_BACK}
+		"sprint":JOY_BUTTON_LEFT_SHOULDER, "aim_head":JOY_BUTTON_RIGHT_SHOULDER, "perk_menu":JOY_BUTTON_BACK,
+		"knife":JOY_BUTTON_RIGHT_STICK, "underbarrel":JOY_BUTTON_DPAD_RIGHT}
 	for action: String in buttons:
 		var button := InputEventJoypadButton.new()
 		button.button_index = buttons[action]
@@ -330,12 +329,14 @@ func _music(on: bool) -> void:
 		music_fade.kill()
 	music_fade = create_tween()
 	if on:
+		menu_music.stream_paused = false
 		if not menu_music.playing:
 			menu_music.play()
 		music_fade.tween_property(menu_music, "volume_db", Mix32.MENU, 1.2)
 	else:
 		music_fade.tween_property(menu_music, "volume_db", -60.0, 0.5)
-		music_fade.tween_callback(menu_music.stop)
+		# Preserve the exact sample when the player returns from a run.
+		music_fade.tween_callback(func(): menu_music.stream_paused = true)
 
 
 # ---------------------------------------------------------------- pages
@@ -906,6 +907,7 @@ func _brief(which: String, index: int) -> void:
 		_text(str(info.desc))
 		_text("En iyi 10 koşu bu cihazın skor tablosuna kaydedilir.", 17, GOLD)
 	_text("F / A sandık aç veya silah değiştir · R / X doldur · Tab / Y silah seç · Esc / Menü duraklat", 15)
+	_text("Bıçak · Sağ tık veya sağ çubuğa bas. El bombası · G veya yön tuşu aşağı. T40 · T, orta tık veya yön tuşu sağ.", 15)
 	_text("Shift / LB ile koş. Fareyle nişan al. Tekerlek, + ve - tuşlarıyla adım adım yakınlaştır veya uzaklaştır. Kumandada sağ çubukla nişan alırken baş için RB, bacak için LT basılı tut.", 15)
 	_button("Başlat", _launch)
 	_button("Geri", _home)

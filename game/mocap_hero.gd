@@ -68,6 +68,7 @@ var arms_posed := false
 var dual_guns: Array = []
 var dual_basis := Basis.IDENTITY
 var grip_turn := Basis.IDENTITY
+var _cut_saved: Array[Quaternion] = []
 ## How far out the wrists go, as a share of the arm's length: nearly straight arms.
 const DUAL_REACH := 0.9
 const LAUNCHER_REST := Vector3(0.0, 0.0, 0.10)
@@ -206,6 +207,7 @@ func _is_torso_track(bone_name: String) -> bool:
 
 
 func move(step: Vector3, jogging: bool, delta: float, yaw_rate := 0.0) -> void:
+	release_cut()
 	_release_arms()
 	if reload_applied:
 		skeleton.set_bone_pose_rotation(left_arm,arm_rest)
@@ -554,6 +556,50 @@ func _reach(upper: int, lower: int, hand: int, target: Vector3, pole: Vector3) -
 	b = skeleton.get_bone_global_pose(lower).origin
 	c = skeleton.get_bone_global_pose(hand).origin
 	_rotate_bone(lower, Quaternion((c - b).normalized(), (target - b).normalized()))
+
+
+func release_cut() -> void:
+	if _cut_saved.is_empty(): return
+	for i in 6:
+		skeleton.set_bone_pose_rotation(arm_bones[i], _cut_saved[i])
+	skeleton.set_bone_pose_rotation(spine, _cut_saved[6])
+	skeleton.set_bone_pose_rotation(upper_spine, _cut_saved[7])
+	_cut_saved.clear()
+	_sync_weapon_mount()
+
+
+# The foot cycle keeps running underneath the cut. The two wrists are
+# solved after the torso turn so the knife follows the actual hand.
+func cut_pose(forward: Vector3, arc: Vector3, drive: float, turn: float, lift: float, edge: Basis) -> Vector3:
+	release_cut()
+	_release_arms()
+	if arm_bones.is_empty():
+		for key in ["RightArm", "RightForeArm", "RightHand", "LeftArm", "LeftForeArm", "LeftHand", "RightShoulder"]:
+			arm_bones.append(skeleton.find_bone(key))
+	if arm_bones.has(-1) or spine < 0 or upper_spine < 0: return weapon_mount.global_position
+	for i in 6:
+		_cut_saved.append(skeleton.get_bone_pose_rotation(arm_bones[i]))
+	_cut_saved.append(skeleton.get_bone_pose_rotation(spine))
+	_cut_saved.append(skeleton.get_bone_pose_rotation(upper_spine))
+	var right := forward.cross(Vector3.UP)
+	var inv := skeleton.global_transform.affine_inverse()
+	var rot := inv.basis.orthonormalized()
+	var up := rot * Vector3.UP
+	var across := rot * right
+	var lowered := .72 if clip in [&"W2_CrouchWalk_Aim_F_Loop",&"W2_Crouch_Aim_Idle_v2"] else 1.
+	_rotate_bone(spine, Quaternion(across,-.90*drive*lowered)*Quaternion(up,.56*turn))
+	_rotate_bone(upper_spine, Quaternion(across,-.21*drive*lowered)*Quaternion(up,.44*turn))
+	var guard := skeleton.get_bone_global_pose(arm_bones[3]).origin
+	var shoulder := skeleton.get_bone_global_pose(arm_bones[0]).origin
+	var retreat := guard + rot * (-right*.18 + forward*(.24-.36*drive) - Vector3.UP*.30)
+	_reach(arm_bones[3],arm_bones[4],arm_bones[5],retreat,guard-rot*(right*.36+forward*.28+Vector3.UP*.30))
+	var thrust := arc*(.39 + .41*drive) - right*.17*drive + Vector3.UP*lift
+	var reach := shoulder + inv.basis*thrust
+	_reach(arm_bones[0],arm_bones[1],arm_bones[2],reach,shoulder+rot*(right*.52-Vector3.UP*.34-forward*.14))
+	var hand := skeleton.get_bone_global_pose(arm_bones[2])
+	var wanted := (rot*edge*Basis(Vector3.BACK, Vector3.RIGHT, Vector3.UP)).orthonormalized()
+	_rotate_bone(arm_bones[2],(wanted*hand.basis.orthonormalized().transposed()).get_rotation_quaternion())
+	return skeleton.to_global(hand.origin)
 
 
 func equip_rifle(enabled: bool) -> void:

@@ -1,0 +1,73 @@
+BRASSFALL    /    v41.0    •    20 Aralık 2026
+Windows için kişisel oyun testi
+
+ZIP'i yeni bir klasöre çıkar ve Brassfall_v41.exe dosyasını aç.
+Önceki sürüm ayrı kalabilir. Sesler ve müzik oyuna dahil.
+
+KONTROLLER
+
+Sağ tık        Bıçak
+G              El bombası için basılı tut, atmak için bırak
+T / orta tık   M4A1 takılıyken T40 bombaatar
+Sol tık        Ateş
+
+Oyun kolunda bıçak için sağ çubuğa bas. Yön tuşlarında aşağı el
+bombasını, sağ ise T40'ı kullanır.
+
+BIÇAK
+
+Bıçak hep yanında. Yaklaşan hedefe doğru nişan al ve sağ tıkla.
+Her basışta bir kez savurursun. Mermi harcamaz, silah yuvası kaplamaz.
+Savurma 0,46 saniye sürer. Darbe 175 milisaniye sonra, bıçak hedefin
+önünden geçerken hesaplanır. Yetişemeyen veya arka tarafta kalan
+hedeflere vurmaz. Tek savurmada tek hedefe vurur. Köpeklere, kurtlara
+ve sürünen düşmanlara öncelik verir. Büyük düşmanlar daha dayanıklıdır.
+Bıçağın metal parıltısı, kısa hareket izi, savurma ve isabet sesleri var.
+
+HAYATTA KALMA
+
+Seçilen savaş kartları ve etkin destekler dalganın kalan bölümüne
+ek zombi getirir. Yeni düşmanlar zamana yayılır. Kartların sayı artışı
+en fazla %18, geçici desteklerinki %10. Hız artışı sırasıyla en fazla
+%9 ve %5. Geçici desteğin etkisi bittiğinde hız kademeli düşer.
+
+24. dalga örneği     Normal   En yüksek kart etkisi   Kart + tam destek
+Dalga toplamı          215             253                    274
+
+Son sütun, dalganın başından itibaren desteğin tam güçte kaldığı
+testi gösterir. Gerçek oyunda kısa destekler daha az zombi getirir.
+Aynı anda sahadaki düşman sınırı 72. Doğma süresi 60 saniye.
+Puan çarpanı ve henüz seçilmemiş kartlar zorluğu yükseltmez.
+Hikâye ve tahliye akışları bu değişikliğin dışında.
+
+KOR
+
+Her tetik çekişinde alevin kıvrımları ve yoğunluğu değişir. Tetiği
+bıraktığında yeni yakıt ve doğrudan hasar kesilir. Havada kalan alev
+önden ve arkadan farklı zamanlarda soğuyarak dumana dönüşür.
+Zaten tutuşmuş hedeflerde iki saniyelik yanma ve yığılma devam eder.
+
+GİRİŞ MÜZİĞİ
+
+Menüde parçanın tam 2 dakika 52 saniyelik kaydı çalar. Oyun başlayınca
+duraklar ve menüye dönüldüğünde aynı noktadan devam eder. Parçanın
+sonunda başa döner. v40 obüs kayıtları korundu. Müziğin ve sağlanan
+ses kayıtlarının ticari yayın hakları bu kişisel test için doğrulanmadı.
+
+SUR VE KULE
+
+Kovanlar zemine ve korkuluklara çarpar. Dışarıya taşanlar düşer.
+Zeminde kalanların görüntüsü korunur. Kan izleri de yürüyüş yüzeyiyle
+sınırlı. Ayaz Surları'nda aynı sahneyle yapılan karşılaştırmada, sur
+dışında asılı kalan 126 kovan ve 37 kan izi v41'de sıfıra indi.
+
+TEST NOTU
+
+Paketlenmiş oyunda dokuz silahla bıçak ve şarjör geçişleri, müzik
+döngüsü, 24. ve 30. dalga hesapları ve üç alev rütbesi sınandı.
+Hayvan modelleri yüklenirken dosya okuma uyarısı, hızlı kapatma
+testinde iki nesnenin kapanışta bellekte kaldığı uyarısı görüldü.
+Köpek ve kurt test kaydında göründü, hareket etti ve darbe aldı.
+
+Brassfall_v41.exe SHA-256
+42cd799395aed3486b5a80931901a26a7723caf2918dcaa671231e5404657640

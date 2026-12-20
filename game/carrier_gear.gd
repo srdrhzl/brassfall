@@ -22,7 +22,7 @@ const ARRIVALS := ["", "Dönüşmüş asker yaklaşıyor · RPG-7", "Mühimmatç
 const DROP_TAGS := ["", "RPG-7", "EL BOMBASI", "M4A1 + T40", "ÇİFT UZİ", "AĞIR MAKİNELİ", "KOR · ALEV SİLAHI", "DRAGON’S BREATH", "SUSTURUCULU AR", "SWAT · KALKAN", "AK-47"]
 const DROP_NOTES := ["", "RPG-7 düştü", "El bombaları düştü", "M4A1 düştü", "Çift Uzi düştü", "Ağır makineli düştü",
 	"KOR alev silahı düştü", "Dragon’s Breath fişekleri düştü", "Susturuculu AR düştü", "SWAT tüfeği ve kalkan düştü", "AK-47 bırakıldı"]
-const TAKE_NOTES := ["", "RPG-7 alındı", "El bombaları alındı", "M4A1 alındı · Sağ tık T40 bombaatar", "Çift Uzi alındı · İki elde", "Ağır makineli alındı · Ağır adım",
+const TAKE_NOTES := ["", "RPG-7 alındı", "El bombaları alındı", "M4A1 alındı · T veya orta tuş ile T40", "Çift Uzi alındı · İki elde", "Ağır makineli alındı · Ağır adım",
 	"KOR alındı · Ateşe basılı tut", "Dragon’s Breath fişekleri alındı", "Susturuculu AR alındı", "SWAT tüfeği ve kalkan alındı", "AK-47 alındı"]
 ## Full model inventory, used to warm the mesh cache only.
 const ORDER := [Kind.M4A1, Kind.ROCKET, Kind.UZI, Kind.GRENADE, Kind.HMG, Kind.FLAME, Kind.DRAGON, Kind.SCOUT, Kind.SWAT]

@@ -89,7 +89,7 @@ const RIFLE_MUZZLES := {Loadout.FLAME:Vector3(0,.075,-.68),Loadout.SCOUT:Vector3
 const HEAVY_MG_PACE := 0.72
 const HEAVY_MG_RELOAD := 1.9
 const UZI_RELOAD := 1.2
-## T40: the M4A1's under-barrel launcher. Right click fires one 40 mm round, which bursts on
+## T40: the M4A1's under-barrel launcher. T or middle click fires one 40 mm round, which bursts on
 ## contact like a hand grenade.
 const T40_PICKUP := 6
 const T40_INTERVAL := 1.0
@@ -302,6 +302,7 @@ var _separation_buckets: Array[Array] = []
 var wave_spawned := 0
 var kill_count := 0
 var wave_quota := 0
+var reinforcements := Survival.Reinforcements.new()
 var chapter_wave_size := 0
 var wave_delay := 1.4
 var spawn_delay := 0.1
@@ -444,6 +445,12 @@ var perk_picker: PerkPicker
 var choosing := false
 var echo_trail := preload("res://game/echo_trail.gd").new()
 var fire_lock := false
+const Knife41 := preload("res://game/knife41.gd")
+var knife41 := Knife41.new()
+var knife_time41 := -1.0
+var knife_direction41 := Vector3.FORWARD
+var sweep_voice41 := AudioStreamPlayer.new()
+var strike_voice41 := AudioStreamPlayer.new()
 var adrenaline := 0.0
 var second_wind_used := false
 var bursting := false
@@ -593,6 +600,13 @@ func _ready() -> void:
 		if layout==0: wagon = find_child("Abandoned station wagon",true,false)
 	projectile_fx = ProjectileFX.new()
 	projectile_fx.camera = camera
+	if frost:
+		projectile_fx.floor_clearance = Frost.floor_clearance
+		casings.rampart(Frost.WALK_EDGE, Frost.HALF_SPAN, Frost.parapet_tops)
+	elif tower:
+		projectile_fx.floor_clearance = Tower.floor_clearance
+		casings.ring(Tower.PAVING_MIN, Tower.PAVING_MAX)
+	casings.floor_clearance = projectile_fx.floor_clearance
 	add_child(projectile_fx)
 	fragments38.setup(projectile_fx)
 	combat_glow.camera = camera
@@ -639,6 +653,8 @@ func _ready() -> void:
 		layer.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_warm_infected()
 	player = _create_fighter(false, true)
+	add_child(knife41)
+	knife41.setup(player)
 	player.position = Vector3.ZERO if frost or glacier or city else Vector3(-1.2,0,4.2)
 	if grove:
 		player.position = Grove.START
@@ -938,7 +954,7 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and event.relative.length_squared() > 0.25:
 		using_pad = false
 		last_mouse_aim = age
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+	elif event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT] and event.pressed:
 		using_pad = false
 		last_mouse_aim = age
 	elif event is InputEventKey and event.pressed:
@@ -970,6 +986,7 @@ func _physics_process(delta: float) -> void:
 	if not squad.leader_down:
 		_move_player(delta)
 	else:
+		_stop_knife41()
 		player_velocity = Vector3.ZERO
 	squad.advance(self, delta)
 	if ended: return
@@ -1169,7 +1186,7 @@ func _move_player(delta: float) -> void:
 	player_jogging = speed > (JOG_EXIT_SPEED if player_jogging else JOG_ENTER_SPEED)
 	aiming_at_cursor = false
 	# While the trigger is held with the mouse, stick drift must not take over.
-	var mouse_fire := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	var mouse_fire := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 	if mouse_fire:
 		using_pad = false
 	if not mouse_fire and aim_stick.length_squared() > 0.01:
@@ -1487,6 +1504,99 @@ func _wagon_waypoint(start: Vector3, goal: Vector3) -> Vector3:
 	return waypoint
 
 
+# A melee swing is an action independent of the equipped gun. Aiming low
+# makes even an animal standing inside the muzzle's minimum range selectable.
+func _start_knife41(direction: Vector3) -> void:
+	if ended or squad.leader_down or knife_time41 >= 0.: return
+	knife_direction41 = direction.slide(Vector3.UP).normalized()
+	if knife_direction41.is_zero_approx(): knife_direction41 = -player.global_basis.z.normalized()
+	knife_time41 = 0.
+	grenade_aiming = false
+	rocket_fx.show_preview(Vector3.ZERO,ROCKET_RADIUS,false)
+	if loadout == Loadout.M4A1: m4_audio.release()
+	player.rotation.y = atan2(-knife_direction41.x,-knife_direction41.z)
+	knife41.pose(0.,knife_direction41)
+	sweep_voice41.pitch_scale = 1.0 + sin(age*5.)*.055
+	sweep_voice41.play()
+
+
+func _stop_knife41() -> void:
+	if knife_time41 < 0.: return
+	knife41.finish()
+	knife_time41 = -1.
+
+
+func _advance_knife41(delta: float) -> bool:
+	if knife_time41 < 0. and InputMap.has_action("knife") and Input.is_action_just_pressed("knife"):
+		var direction := aim
+		if not using_pad:
+			var point := _cursor_aim_point(get_viewport().get_mouse_position(),player.global_position.y+.42)
+			var offset := (point-player.global_position).slide(Vector3.UP)
+			if offset.length_squared() > .0025: direction = offset.normalized()
+		_start_knife41(direction)
+	if knife_time41 < 0.: return false
+	var before := knife_time41
+	knife_time41 += delta
+	player.rotation.y = atan2(-knife_direction41.x,-knife_direction41.z)
+	knife41.pose(minf(knife_time41,Knife41.DURATION),knife_direction41)
+	if before < Knife41.IMPACT and knife_time41 >= Knife41.IMPACT:
+		_knife_contact41()
+	if knife_time41 >= Knife41.DURATION:
+		_stop_knife41()
+		return false
+	return true
+
+
+func _knife_contact41() -> void:
+	# One cut, one target. Prefer low threats inside the sweep. Preserve
+	# normal scoring, drops and death effects without simulating a bullet.
+	var origin := player.global_position
+	var target: Node3D
+	var best := INF
+	var point := Vector3.ZERO
+	var direction := knife_direction41
+	for group in [creatures.living,enemies]:
+		for unit in group:
+			if not is_instance_valid(unit) or unit.hp <= 0: continue
+			var offset: Vector3 = (unit.global_position-origin).slide(Vector3.UP)
+			var distance := offset.length()
+			if distance > 1.85: continue
+			var toward := offset/distance if distance>.001 else knife_direction41
+			var facing := toward.dot(knife_direction41)
+			if facing < .469 and distance>.26: continue
+			var low: bool = unit is InfectedCreatures.Creature or unit.crawling
+			var priority := distance + (1.-facing)*.65 + (0. if low else 2.4)
+			if priority >= best: continue
+			var height := .45 if low else 1.08
+			var start := origin + Vector3.UP*height
+			if tower and not Tower.clear(start,start+offset): continue
+			if distance>.04 and not _surface_contact(start,toward,distance-.035).is_empty(): continue
+			best = priority
+			target = unit
+			direction = toward
+			point = start + offset - toward*minf(.16,distance*.25)
+	if target == null: return
+	strike_voice41.pitch_scale = 1. + .08*sin(age*3.)
+	strike_voice41.play()
+	projectile_fx.blood_spray(point,direction.rotated(Vector3.UP,.78),14,.63)
+	camera_shake = maxf(camera_shake,.067)
+	if target is InfectedCreatures.Creature:
+		creatures.hurt(target,.86,direction,point)
+		return
+	var victim := target as Fighter
+	var damage := ceili(_walker_health()*.56)
+	if victim.crawling and not victim.giant and victim != boss19.target:
+		damage = victim.hp
+	victim.hp -= damage
+	if victim.hp <= 0:
+		_kill(victim,direction,point)
+	else:
+		if hud_fx != null: hud_fx.hit(false,false)
+		victim.stagger = maxf(victim.stagger,.19)
+		_play_hit(victim)
+		if is_instance_valid(victim.zombie_rig): victim.zombie_rig.react_to_hit(direction,.21)
+
+
 func _process_weapon(delta: float) -> void:
 	if loadout == Loadout.M4A1:
 		if not Input.is_action_pressed("fire") or Input.is_action_just_pressed("fire") or reload_delay > 0.0 or fire_lock:
@@ -1506,6 +1616,13 @@ func _process_weapon(delta: float) -> void:
 	if Input.is_action_just_pressed("reload"):
 		_start_reload()
 	if player.mocap != null: player.mocap.reload_left = maxf(0.0,reload_delay)
+	if _advance_knife41(delta):
+		_advance_shotgun_cycle(delta)
+		_jet36(delta,false)
+		grenade_delay = maxf(0.,grenade_delay-delta)
+		t40_delay = maxf(0.,t40_delay-delta)
+		fire_delay = maxf(0.,fire_delay)
+		return
 	_aim_weapon()
 	_advance_shotgun_cycle(delta)
 	# A click that picked a perk card does not also fire when the run resumes.
@@ -2480,9 +2597,6 @@ func _process_grenade_input(delta: float) -> void:
 	if launcher_up and InputMap.has_action("underbarrel") and Input.is_action_just_pressed("underbarrel"):
 		_fire_t40()
 	var throwing := Input.is_action_pressed("throw_grenade")
-	if launcher_up and InputMap.has_action("underbarrel") and Input.is_action_pressed("underbarrel"):
-		# The right button belongs to the launcher now: only the grenade key throws.
-		throwing = Input.is_physical_key_pressed(KEY_G) or _pad_throw_held()
 	var held := throwing and grenades > 0 and not ended
 	if held:
 		grenade_aiming = true
@@ -2586,14 +2700,6 @@ func _detonate_grenade(at: Vector3, node: Node3D, grade:=1, hand:=true) -> void:
 		payload.pellet_count = 1
 		fragments38.burst(self, center, radius, payload)
 	camera_shake = maxf(camera_shake, 0.42)
-
-
-func _pad_throw_held() -> bool:
-	if squad.active: return false
-	for pad in Input.get_connected_joypads():
-		if Input.is_joy_button_pressed(pad, JOY_BUTTON_DPAD_DOWN):
-			return true
-	return false
 
 
 ## The T40 fires one 40 mm round from under the M4A1's barrel toward the aim point, in a flat arc.
@@ -3185,6 +3291,10 @@ func _prepare_wave() -> void:
 	wave_clock = 0.0
 	wave_quota = Survival.quota(wave) if mode == "survival" else chapter_wave_size + mini(3, wave - 1)
 	if squad.active: wave_quota = squad.scale_quota(wave_quota)
+	if mode == "survival":
+		reinforcements = Survival.Reinforcements.new()
+		reinforcements.base = wave_quota
+		if perks != null: wave_quota += reinforcements.cards(perks.ranks,0.)
 	spawn_delay = 0.15
 	wave_delay = 1.4 if wave == 1 else 1.2
 	waiting_relay = false
@@ -3213,6 +3323,19 @@ func _story_wave_size(chapters: Array) -> int:
 	return quota
 
 
+# Score multipliers and unspent card choices grant no combat advantage.
+func _active_support() -> float:
+	if power_ups == null: return 0.
+	var power := 0.
+	if power_ups.active(PowerUps.Kind.ARTILLERY): power += 1.
+	if power_ups.active(PowerUps.Kind.DRAGON): power += .9
+	if power_ups.active(PowerUps.Kind.BULLET_TIME): power += .8
+	if power_ups.active(PowerUps.Kind.FREEZE): power += .8
+	if power_ups.active(PowerUps.Kind.SHIELD): power += .75
+	if power_ups.active(PowerUps.Kind.MEND): power += .45
+	return minf(1.,power)
+
+
 func _process_wave(delta: float) -> void:
 	if evacuation:
 		evac.advance(self, delta)
@@ -3226,8 +3349,9 @@ func _process_wave(delta: float) -> void:
 		wave_delay -= delta
 		return
 	if mode == "survival":
+		wave_quota += reinforcements.advance(_active_support(),delta,wave_clock)
 		wave_clock = minf(Survival.SPAWN_SECONDS, wave_clock + delta)
-		var due := floori(wave_clock * wave_quota / Survival.SPAWN_SECONDS + 0.00001)
+		var due := reinforcements.due(wave_clock,wave_quota)
 		# Drain the due queue over physics ticks, including after a crowded fight.
 		if wave_spawned < due and enemies.size()<LIVE_LIMIT:
 			_spawn_enemy()
@@ -3442,9 +3566,10 @@ func _spawn_enemy() -> void:
 	var officer := wave == 1 and wave_spawned == 0
 	var enemy := _create_fighter(officer)
 	enemy.position = _offscreen_point()
+	var mix_quota := maxi(1,wave_quota-reinforcements.permanent-reinforcements.temporary)
 	if mode == "survival":
 		var fierce := Survival.composition(wave).y
-		enemy.sprinter = floori((wave_spawned+1)*fierce/float(wave_quota)) > floori(wave_spawned*fierce/float(wave_quota))
+		enemy.sprinter = floori((wave_spawned+1)*fierce/float(mix_quota)) > floori(wave_spawned*fierce/float(mix_quota))
 	enemy.gait = random.randf_range(0.0, TAU)
 	enemy.pace = random.randf_range(0.91, 1.12) * (1.08 if officer else 1.0)
 	var offset := player.position - enemy.position
@@ -3459,7 +3584,7 @@ func _spawn_enemy() -> void:
 			if not cargo.is_empty() and cargo.source in [S.CARRIER,S.ELITE]:
 				_arm_carrier(enemy,cargo.kind,cargo.rank,cargo.source==S.ELITE)
 				if enemy.bonus!=0:arsenal36.confirm(supply_clock36)
-		enemy.leaper = wave >= 3 and enemy.sprinter and floori((wave_spawned+1)*Survival.composition(wave).y/float(maxi(1,wave_quota))) % 3 == 1
+		enemy.leaper = wave >= 3 and enemy.sprinter and floori((wave_spawned+1)*Survival.composition(wave).y/float(mix_quota)) % 3 == 1
 		if enemy.leaper: enemy.zombie_rig.make_leaper()
 		if mode == "survival" and not officer and enemy.bonus == 0 and not enemy.leaper and not enemy.sprinter and random.randf() < Survival.giant_share(wave):
 			_make_giant(enemy)
@@ -3691,7 +3816,7 @@ func _move_enemies(delta: float) -> void:
 	var pose_clock := drawn_frame if behind else frame
 	var chase_range := lerpf(7.0, 10.3, pressure) * intensity
 	var hunger_step := delta * lerpf(0.48, 1.24, pressure) * intensity
-	var gait_gain := 1.0 + 0.35 * log(intensity)
+	var gait_gain := (1.0 + 0.35 * log(intensity)) * reinforcements.speed_scale()
 	var walk_rate := lerpf(0.98, 1.25, pressure)
 	var crawl_rate := lerpf(0.84, 1.11, pressure)
 	var chase_rate := lerpf(0.88, 1.19, pressure)
@@ -4200,6 +4325,7 @@ func _prune_effect_nodes(nodes: Array[Node3D]) -> void:
 func _finish(victory: bool) -> void:
 	if ended:
 		return
+	_stop_knife41()
 	ended = true
 	flame36.advance(1.0,false,Vector3.ZERO,Vector3.FORWARD,0.,1)
 	cinema.stop()
@@ -4380,6 +4506,7 @@ func _is_rifle(slot: int) -> bool:
 
 
 func _set_weapon(index: int, profile := -1) -> void:
+	_stop_knife41()
 	var next_loadout: int = _slot_loadout(index) if profile < 0 else profile
 	if loadout == Loadout.M4A1 and next_loadout != Loadout.M4A1:
 		m4_audio.silence()
@@ -4602,6 +4729,12 @@ func _stamp_body39(at: Vector3, axis: Vector3) -> void:
 					if absi(x)<=1 and absi(z)<=1 and (before.x>1 or before.y>1): body.append(offset)
 			_print_offsets39[step]=[wet,body]
 		var strips: Array = _print_offsets39[step]
+		if projectile_fx.floor_clearance.is_valid() and projectile_fx.floor_clearance.call(c) < .45:
+			for delta: Vector2i in strips[0]:
+				if projectile_fx.on_floor_cell(cell+delta): projectile_fx.wet_cells[cell+delta]=true
+			for delta: Vector2i in strips[1]:
+				if projectile_fx.on_floor_cell(cell+delta): body_cells[cell+delta]=true
+			continue
 		for delta: Vector2i in strips[0]: projectile_fx.wet_cells[cell+delta]=true
 		for delta: Vector2i in strips[1]: body_cells[cell+delta]=true
 
@@ -4945,6 +5078,12 @@ func _show_feedback(message: String) -> void:
 
 
 func _create_audio() -> void:
+	sweep_voice41.stream = Assets.sound("res://game/sweep41.wav")
+	strike_voice41.stream = Assets.sound("res://game/strike41.wav")
+	for blade_voice in [sweep_voice41,strike_voice41]:
+		blade_voice.bus = Mix32.FOLEY
+		blade_voice.volume_db = -6.5
+		add_child(blade_voice)
 	level_voice = AudioStreamPlayer.new()
 	level_voice.bus = Mix32.CUES
 	level_voice.volume_db = -11.0
@@ -5300,6 +5439,8 @@ func _perk_chosen(id: String) -> void:
 
 
 func _apply_perk_effect(id: String) -> void:
+	if mode == "survival" and not evacuation and perks != null:
+		wave_quota += reinforcements.cards(perks.ranks,wave_clock)
 	match id:
 		"supply":
 			player.hp = mini(100, player.hp + 35)

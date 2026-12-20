@@ -36,21 +36,93 @@ var shotgun_shape: ConvexPolygonShape3D
 var shadow_mesh: PlaneMesh
 var brass_physics: PhysicsMaterial
 var hull_physics: PhysicsMaterial
+var floor_clearance: Callable
+var _rails := PackedVector3Array()
+var _slabs: Array[CollisionShape3D] = []
+const DECK_DEPTH := .48
+
+
+func _quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	_rails.append_array(PackedVector3Array([a,b,c,a,c,d]))
+
+
+func _slab(shape: Shape3D, center: Vector3, yaw := 0.0) -> void:
+	var collider := CollisionShape3D.new()
+	collider.shape = shape
+	collider.rotation.y = yaw
+	collider.position = center + Vector3.UP * (FLOOR_HEIGHT - DECK_DEPTH*.5)
+	_slabs.append(collider)
+
+
+# Use only the walk and inner stone faces. Above the parapet a case
+# can clear the edge, and there is no horizontal plane under the drop.
+func rampart(width: float, span: float, tops: PackedFloat32Array) -> void:
+	var rows := tops.size() >> 1
+	assert(rows > 0)
+	# A solid slab catches short, low rebounds even at triangle seams.
+	var stone := BoxShape3D.new()
+	stone.size = Vector3(2.*span, DECK_DEPTH, 2.*width)
+	_slab(stone, Vector3.ZERO)
+	for side in 2:
+		var z := width if side == 1 else -width
+		for k in int(2. * span):
+			var start := Vector3(k-span,FLOOR_HEIGHT,z)
+			var end := start + Vector3.RIGHT
+			var height := Vector3.UP * (tops[side*rows + k%rows]-FLOOR_HEIGHT)
+			_quad(start,end,end+height,start+height)
+
+
+func ring(inner: float, outer: float) -> void:
+	# The tower is enclosed on the inside, with a low railing outside.
+	var base := Vector3.UP * FLOOR_HEIGHT
+	# Reuse one solid wedge at all angles. Its top and the railing use
+	# identical endpoints, leaving the outside drop and the central void open.
+	const N := 96
+	var mid := (inner + outer) * .5
+	var wedge := ConvexPolygonShape3D.new()
+	var vertices := PackedVector3Array()
+	for radius: float in [inner,outer]:
+		for sign_z: float in [-1.,1.]:
+			var pos := Vector3(radius*cos(PI/N)-mid, DECK_DEPTH*.5, sign_z*radius*sin(PI/N))
+			vertices.append(pos)
+			vertices.append(pos-Vector3.UP*DECK_DEPTH)
+	wedge.margin = .001
+	wedge.points = vertices
+	for i in N:
+		var yaw := TAU * (i+.5) / N
+		_slab(wedge, Vector3.RIGHT.rotated(Vector3.UP,yaw)*mid, yaw)
+		var r := Vector3.RIGHT.rotated(Vector3.UP, TAU*i/N)
+		var s := Vector3.RIGHT.rotated(Vector3.UP, TAU*((i+1)%N)/N)
+		var a := base + r*inner
+		var b := base + r*outer
+		var c := base + s*outer
+		var d := base + s*inner
+		_quad(a,d,d+Vector3.UP*9.,a+Vector3.UP*9.)
+		_quad(b,c,c+Vector3.UP*.96,b+Vector3.UP*.96)
 
 
 func _ready() -> void:
 	add_child(archive)
 	random.randomize()
-	# The photographed stages have no scene collider. A separate layer gives all
-	# stages the same casing contact plane without putting casings in the combat simulation.
+	# Keep casing geometry out of character and projectile collision layers.
 	var floor := StaticBody3D.new()
 	floor.name = "Casing Floor"
 	floor.collision_layer = FLOOR_LAYER
 	floor.collision_mask = 0
 	var collider := CollisionShape3D.new()
-	var boundary := WorldBoundaryShape3D.new()
-	boundary.plane = Plane(Vector3.UP, FLOOR_HEIGHT)
-	collider.shape = boundary
+	if _slabs.is_empty():
+		var boundary := WorldBoundaryShape3D.new()
+		boundary.plane = Plane(Vector3.UP, FLOOR_HEIGHT)
+		collider.shape = boundary
+	else:
+		for slab in _slabs:
+			floor.add_child(slab)
+		_slabs.clear()
+		var masonry := ConcavePolygonShape3D.new()
+		masonry.backface_collision = true
+		masonry.set_faces(_rails)
+		collider.shape = masonry
+		_rails.clear()
 	floor.add_child(collider)
 	add_child(floor)
 
@@ -82,7 +154,9 @@ func eject(port: Transform3D, rifle: bool, carrier_velocity: Vector3) -> void:
 	_restore_motion(slot)
 	body.continuous_cd = true
 	_update_shadow(slot)
-	slot.shadow.show()
+	# The same pool slot may have been several metres below the deck.
+	body.reset_physics_interpolation()
+	slot.shadow.reset_physics_interpolation()
 
 
 func _acquire(rifle: bool) -> Casing:
@@ -93,11 +167,14 @@ func _acquire(rifle: bool) -> Casing:
 		pool.append(recycled)
 		var pose := recycled.body.global_transform
 		var cell := Vector2i(floori(pose.origin.x),floori(pose.origin.z))
-		if settled.has(cell):
+		var resting: bool = settled.has(cell) and settled[cell].has(recycled)
+		if resting:
 			settled[cell].erase(recycled)
 			if settled[cell].is_empty(): settled.erase(cell)
-		pose.origin.y = FLOOR_HEIGHT+0.017
-		archive.stamp("rifle" if rifle else "shell",rifle_mesh if rifle else shotgun_mesh,pose,64,TILE_SIZE,true)
+		if not floor_clearance.is_valid() or (resting and recycled.body.visible and floor_clearance.call(pose.origin) >= 0.):
+			if not floor_clearance.is_valid():
+				pose.origin.y = FLOOR_HEIGHT+0.017
+			archive.stamp("rifle" if rifle else "shell",rifle_mesh if rifle else shotgun_mesh,pose,64,TILE_SIZE,true)
 		if not active.has(recycled): active.append(recycled)
 		return recycled
 	var slot := Casing.new()
@@ -149,11 +226,17 @@ func _physics_process(delta: float) -> void:
 	for i in range(active.size()-1, -1, -1):
 		var slot := active[i]
 		slot.age += delta
-		_update_shadow(slot)
 		var body := slot.body
+		if floor_clearance.is_valid() and body.global_position.y < FLOOR_HEIGHT-5.0:
+			_discard(i,slot)
+			continue
+		_update_shadow(slot)
 		slot.downward_speed = maxf(slot.downward_speed, -body.linear_velocity.y)
 		var awake_time := HURRIED_AWAKE_TIME if slot.hurried else MAX_AWAKE_TIME
 		if body.sleeping or (slot.age >= awake_time and body.get_contact_count() > 0 and body.linear_velocity.length_squared() < 0.12):
+			if floor_clearance.is_valid() and not _supported(body.global_position):
+				_discard(i,slot)
+				continue
 			body.freeze = true
 			active.remove_at(i)
 			var cell := Vector2i(floori(body.global_position.x), floori(body.global_position.z))
@@ -161,10 +244,22 @@ func _physics_process(delta: float) -> void:
 				settled[cell] = []
 			settled[cell].append(slot)
 
+
+func _supported(at: Vector3) -> bool:
+	return absf(at.y-FLOOR_HEIGHT) <= .15 and floor_clearance.call(at) >= 0.
+
+
+func _discard(index: int, slot: Casing) -> void:
+	active.remove_at(index)
+	slot.body.freeze = true
+	slot.body.hide()
+	slot.shadow.hide()
+
+
 func step_on(at: Vector3, heading: Vector3) -> void:
 	if not archive.tiles.is_empty():
-		archive.scuff("rifle",at,heading,TILE_SIZE)
-		archive.scuff("shell",at,heading,TILE_SIZE)
+		archive.scuff("rifle",at,heading,TILE_SIZE,floor_clearance)
+		archive.scuff("shell",at,heading,TILE_SIZE,floor_clearance)
 	var cell := Vector2i(floori(at.x), floori(at.z))
 	for x in range(-1, 2):
 		for z in range(-1, 2):
@@ -198,8 +293,10 @@ func _restore_motion(slot: Casing) -> void:
 func _on_floor_contact(_floor: Node, slot: Casing, rifle: bool) -> void:
 	if slot.body.freeze:
 		return
-	# Swept collision only matters for the fast fall from the port; a casing rolling on the
-	# floor plane cannot pass through it.
+	# Railing strikes are not landings. Keep swept collision on for the fall.
+	if floor_clearance.is_valid() and not _supported(slot.body.global_position):
+		return
+	# The thick solid floor now catches short rebounds without a second sweep.
 	slot.body.continuous_cd = false
 	var downward_speed := slot.downward_speed
 	slot.downward_speed = 0.0
@@ -215,7 +312,12 @@ func _on_floor_contact(_floor: Node, slot: Casing, rifle: bool) -> void:
 func _update_shadow(slot: Casing) -> void:
 	var at := slot.body.global_position
 	var height := maxf(0.0, at.y - FLOOR_HEIGHT)
-	slot.shadow.global_position = Vector3(at.x + height * 0.14, FLOOR_HEIGHT, at.z + height * 0.10)
+	var projected := Vector3(at.x + height * 0.14, FLOOR_HEIGHT, at.z + height * 0.10)
+	if floor_clearance.is_valid() and (at.y < FLOOR_HEIGHT-.01 or floor_clearance.call(at) < 0. or floor_clearance.call(projected) < .15):
+		slot.shadow.hide()
+		return
+	if not slot.shadow.visible: slot.shadow.show()
+	slot.shadow.global_position = projected
 	slot.shadow.set_instance_shader_parameter(&"opacity", lerpf(0.51, 0.06, clampf(height * 0.85, 0.0, 1.0)))
 
 
